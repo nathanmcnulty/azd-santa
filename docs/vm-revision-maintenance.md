@@ -144,7 +144,7 @@ pair produce a distinct operation without deleting any earlier journal.
 Keep other operators and automation away from the VM during the change.
 Reconcile any older flat journal before adopting this entry point. A legacy
 intent found in the selected journal root blocks new swaps without a matching
-observation."
+observation.
 Actual attach and boot remain live acceptance gates.
 
 After the candidate attachment is observed, start only the selected VM. Keep

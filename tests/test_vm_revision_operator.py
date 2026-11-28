@@ -3,6 +3,8 @@ import base64
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -31,6 +33,33 @@ class RevisionOperator(unittest.TestCase):
             operator.require_settled(second)
             self.assertEqual(prior.read_bytes(), raw)
             self.assertTrue(prior.with_suffix('.observed.json').is_file())
+
+    def test_separate_operator_process_cannot_enter_before_intent_is_durable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = [sys.executable, str(Path(operator.__file__)), '--journal', str(root),
+                    'disk-plan', '11111111-1111-4111-8111-111111111111', 'a'*64, 'upgrade']
+            code = """from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+import vm_revision_operator as op
+with op.lock(Path(sys.argv[2])):
+    print("held", flush=True)
+    input()
+"""
+            with subprocess.Popen([sys.executable, '-c', code, str(Path(operator.__file__).parent), str(root)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
+                try:
+                    self.assertEqual(holder.stdout.readline().strip(), 'held')
+                    with self.assertRaises(BlockingIOError):
+                        with operator.lock(root):
+                            self.fail('second operator crossed the mutation lock')
+                    contender = subprocess.run(args, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(contender.returncode, 1)
+                finally:
+                    holder.communicate('done\n', timeout=10)
+            with operator.lock(root):
+                self.assertTrue((root / '.operator.lock').exists())
 
     def test_unchanged_upstream_lock_rejected_before_cloud(self):
         source = Path(operator.__file__).parent
