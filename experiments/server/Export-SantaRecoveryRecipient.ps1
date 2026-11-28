@@ -28,15 +28,21 @@ if (-not [IO.Directory]::Exists($parent) -or [IO.File]::Exists($destination)) {
 }
 if (-not $PSCmdlet.ShouldProcess($destination, 'Export encrypted Santa recovery key')) { return }
 
+$passphraseRequirements = 'Use at least 16 characters and at most 512 UTF-8 bytes, without line breaks or NUL characters.'
 function Copy-Password([Security.SecureString]$Password) {
     if ($Password.Length -lt 16 -or $Password.Length -gt 512) {
-        throw 'Use a passphrase of 16 to 512 UTF-8 bytes.'
+        throw $passphraseRequirements
     }
     $marshal = [Runtime.InteropServices.Marshal]
     $pointer = $marshal::SecureStringToGlobalAllocUnicode($Password)
     try {
         $chars = [char[]]::new($Password.Length)
         $marshal::Copy($pointer, $chars, 0, $chars.Length)
+        if ([Text.Encoding]::UTF8.GetByteCount($chars) -gt 512 -or
+            $chars -contains [char]0 -or $chars -contains [char]10 -or $chars -contains [char]13) {
+            [Array]::Clear($chars)
+            throw $passphraseRequirements
+        }
         return ,$chars
     } finally {
         $marshal::ZeroFreeGlobalAllocUnicode($pointer)
@@ -70,9 +76,10 @@ try {
     [Array]::Clear($privateKey)
 
     if ($null -eq $Passphrase) {
+        Write-Host $passphraseRequirements
         $prompted = Read-Host 'Recovery key passphrase' -AsSecureString
-        $repeat = Read-Host 'Confirm recovery key passphrase' -AsSecureString
         $password = Copy-Password $prompted
+        $repeat = Read-Host 'Confirm recovery key passphrase' -AsSecureString
         $confirmation = Copy-Password $repeat
         if (-not [Linq.Enumerable]::SequenceEqual[char]($password, $confirmation)) {
             throw 'The recovery key passphrases differ.'
@@ -80,11 +87,6 @@ try {
     } else {
         $password = Copy-Password $Passphrase
     }
-    if ([Text.Encoding]::UTF8.GetByteCount($password) -gt 512 -or
-        $password -contains [char]0 -or $password -contains [char]10 -or $password -contains [char]13) {
-        throw 'Use a passphrase of 16 to 512 UTF-8 bytes without line breaks or NUL.'
-    }
-
     $parameters = [Security.Cryptography.PbeParameters]::new(
         'Aes256Cbc', [Security.Cryptography.HashAlgorithmName]::SHA256, 600000)
     $encrypted = $key.ExportEncryptedPkcs8PrivateKey($password, $parameters)
