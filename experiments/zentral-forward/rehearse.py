@@ -10,7 +10,7 @@ import time
 from types import SimpleNamespace
 import urllib.request
 
-from prepare import BASE, HERE, LOCK, SERVER, TARGET, need, sha
+from prepare import BASE, HERE, SERVER, TARGET, need, sha
 
 sys.path.insert(0, str(SERVER))
 import stage_runtime
@@ -54,6 +54,10 @@ def build(prepared, pin):
     need(row['Id'] == image and row['Architecture'] == 'amd64'
          and row['Config']['Labels']['org.opencontainers.image.revision'] == pin['commit'],
          'Image identity differs from build output')
+    command(DOCKER + ['run', '--rm', '--network', 'none', '--pull', 'never',
+        '--entrypoint', 'python', image, '-I', '-c',
+        "from pathlib import Path; assert not Path('/zentral/ee').exists(); "
+        "assert Path('/usr/share/doc/zentral/LICENSE').is_file()"])
     return image
 
 
@@ -118,9 +122,15 @@ def rehearse(prepared, runtime, source, target):
         command(manage(upgraded, 'shell', '--no-imports', '-c', VERIFY))
         command(compose(upgraded) + ['up', '-d', '--no-deps', '--no-recreate', '--pull', 'never', *APPS])
         readiness()
-        # The target harness has the same fixture contract and reads the target commit.
+        # The target harness checks its source commit as well as the Compose digest.
+        # The source transition already checked the preserved identities and binding.
+        prepared_fixture = json.loads(carried.read_text())
+        need(prepared_fixture['commit'] == BASE['commit'], 'Source fixture pin changed')
+        prepared_fixture['commit'] = TARGET['commit']
+        target_fixture = runtime/'fixture-target.json'
+        stage_runtime.write_private(target_fixture, prepared_fixture)
         command([sys.executable, str(prepared/'target-server/test_live_zentral.py'),
-            '--compose', str(upgraded), '--fixture', str(carried)], seconds=180)
+            '--compose', str(upgraded), '--fixture', str(target_fixture)], seconds=180)
         return {'migration_plan_sha256': digest, 'ordered_migrations': migrations,
                 'scim_backfill_verified': True, 'runtime_role_verified': True, 'synthetic_santa_verified': True,
                 'backing_container_ids_retained': True}
@@ -147,6 +157,7 @@ def artifacts(prepared, output, source, target, checks):
     with archive.open('xb') as stream:
         subprocess.run(['gzip', '-n', '-c', str(intermediate)], stdout=stream, check=True, timeout=320)
     intermediate.unlink()
+    command(DOCKER + ['image', 'rm', target])
     command(DOCKER + ['load', '--input', str(archive)], seconds=320)
     need(command(DOCKER + ['image', 'inspect', '--format', '{{.Id}}', target], capture=True).strip() == target,
          'Image tar readback differed')
