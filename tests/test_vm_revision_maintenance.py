@@ -2,7 +2,10 @@
 import copy
 import hashlib
 import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import test_https_edge as network_fixture
 import vm_revision_maintenance as maintenance
@@ -57,7 +60,8 @@ class RevisionMaintenance(unittest.TestCase):
         return maintenance.evaluate(action, self.evidence, self.pins)
 
     def test_revision_cutover_and_failed_candidate_rollback(self):
-        self.assertEqual(self.evaluate('upgrade')['command'][-1], self.pins['candidate_disk']['id'])
+        command = self.evaluate('upgrade')['command']
+        self.assertEqual(command[command.index('--os-disk') + 1], self.pins['candidate_disk']['id'])
         self.attach('candidate')
         observed = self.evaluate('observe')
         self.assertEqual(observed['revision_selected'], self.pins['candidate_revision'])
@@ -69,7 +73,8 @@ class RevisionMaintenance(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate('rollback')
         self.evidence['power_state'] = 'PowerState/deallocated'
-        self.assertEqual(self.evaluate('rollback')['command'][-1], self.pins['original_disk']['id'])
+        command = self.evaluate('rollback')['command']
+        self.assertEqual(command[command.index('--os-disk') + 1], self.pins['original_disk']['id'])
         self.attach('original')
         self.assertEqual(self.evaluate('observe')['revision_selected'], self.pins['original_revision'])
 
@@ -101,6 +106,30 @@ class RevisionMaintenance(unittest.TestCase):
         self.pins['candidate_revision'] = '4'*64
         with self.assertRaises(ValueError):
             maintenance.check_candidate(raw, self.pins)
+
+    def test_lost_azure_reply_leaves_one_intent_and_observe_does_not_replay(self):
+        original = copy.deepcopy(self.evidence)
+        self.attach('candidate')
+        candidate = copy.deepcopy(self.evidence)
+        plan = maintenance.evaluate('upgrade', original, self.pins)
+        reviewed = maintenance.plan_digest(plan, original, self.pins)
+        writes = []
+
+        def submit(argv, **_):
+            writes.append(argv)
+            raise TimeoutError('fixture: reply lost after successful disk change')
+
+        with tempfile.TemporaryDirectory() as temporary:
+            intent = Path(temporary) / (self.pins['vm_instance_id'] + '-upgrade.json')
+            with patch.object(maintenance, 'refresh', side_effect=[original, candidate]):
+                with self.assertRaises(TimeoutError):
+                    maintenance.apply_swap('upgrade', original, self.pins, reviewed, intent, submit)
+                self.assertTrue(intent.exists())
+                with self.assertRaises(ValueError):
+                    maintenance.apply_swap('upgrade', original, self.pins, reviewed, intent, submit)
+                observed = maintenance.observe_swap(original, self.pins, intent, submit)
+                self.assertTrue(observed['intent_target_observed'])
+            self.assertEqual(writes, [plan['command']])
 
     def test_authentication_must_bind_the_exact_selected_capture(self):
         as_bytes = lambda value: json.dumps(value).encode()

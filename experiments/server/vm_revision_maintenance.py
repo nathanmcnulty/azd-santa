@@ -1,7 +1,7 @@
 """Plan or verify a closed pilot's OS-disk revision change from private evidence.
 
-The operator collects fresh ARM readbacks and performs the reviewed Azure command.
-This tool neither contacts Azure nor starts a VM, listener, or migration.
+Plan from private readbacks. Explicit Apply refreshes ARM and submits one disk
+change. Observe can refresh ARM without a write. Neither starts a VM.
 """
 
 import argparse
@@ -9,9 +9,12 @@ import hashlib
 import json
 import re
 from pathlib import Path
+import subprocess
 
 from blob_retention import unique
 from certificate_ingress import plan as closed_network_plan
+from retained_image_operator import journal_read, journal_root
+from retained_image_sas import sync_directory, write_record
 
 HEX = r'[a-f0-9]{64}'
 GUID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
@@ -152,9 +155,83 @@ def evaluate(action, evidence, pins):
     need(action in ('upgrade', 'rollback'), 'Unknown maintenance action')
     source, target = ('original', 'candidate') if action == 'upgrade' else ('candidate', 'original')
     need(current == source, 'Unexpected source disk; observe and reconcile before proceeding')
-    result['command'] = ['az', 'vm', 'update', '--ids', vm['id'], '--subscription', facts['SubscriptionId'],
-                         '--os-disk', pins[target + '_disk']['id']]
+    result['command'] = ['az', 'vm', 'update', '--resource-group', facts['VmId'].split('/')[4],
+                         '--name', 'vm-santa-lab', '--subscription', facts['SubscriptionId'],
+                         '--os-disk', pins[target + '_disk']['id'], '--output', 'none', '--only-show-errors']
     result['expected_attachment'] = target
+    return result
+
+
+def plan_digest(plan, evidence, pins):
+    payload = {'plan': plan, 'facts': evidence['facts'], 'pins': pins,
+               'vm_etag': evidence['vm'].get('etag'), 'nsg_etag': evidence['nsg']['etag']}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def azure(command, *, timeout=40):
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, check=True)
+    need(len(result.stdout) <= 2 * 1024**2, 'Unexpected Azure response size')
+    return json.loads(result.stdout, object_pairs_hook=unique) if result.stdout.strip() else None
+
+
+def refresh(evidence, pins, cli):
+    # Validate every resource path before adding it to an authenticated request.
+    evaluate('observe', evidence, pins)
+    facts = evidence['facts']
+    subscription = facts['SubscriptionId']
+    account = cli(['az', 'account', 'show', '--subscription', subscription, '--output', 'json'])
+    need(account['tenantId'] == facts['TenantId'] and account['id'] == subscription
+         and account['environmentName'] == 'AzureCloud' and account['state'] == 'Enabled'
+         and account['user']['type'] == 'user'
+         and isinstance(pins['expected_account'], str) and '@' in pins['expected_account']
+         and account['user']['name'].casefold() == pins['expected_account'].casefold(),
+         'Select the expected cached commercial Azure operator context')
+    refreshed = {'facts': facts}
+    for name in ('vm', 'original', 'candidate', 'snapshot', 'nsg', 'nic', 'subnet'):
+        api = '2024-05-01' if name in ('nsg', 'nic', 'subnet') else '2024-11-01' if name == 'vm' else '2024-03-02'
+        resource = evidence[name]['id']
+        refreshed[name] = cli(['az', 'rest', '--method', 'get', '--url',
+            'https://management.azure.com' + resource + '?api-version=' + api,
+            '--subscription', subscription, '--output', 'json', '--only-show-errors'])
+        need(same_id(refreshed[name]['id'], resource), 'Resource readback changed identity')
+    view = cli(['az', 'rest', '--method', 'get', '--url',
+        'https://management.azure.com' + facts['VmId'] + '/instanceView?api-version=2024-11-01',
+        '--subscription', subscription, '--output', 'json', '--only-show-errors'])
+    powers = [status['code'] for status in view['statuses'] if status['code'].startswith('PowerState/')]
+    need(len(powers) == 1, 'Exact VM power status required')
+    refreshed['power_state'] = powers[0]
+    return refreshed
+
+
+def apply_swap(action, evidence, pins, expected, intent_path, cli=azure):
+    initial = evaluate(action, evidence, pins)
+    need(expected == plan_digest(initial, evidence, pins), 'Reviewed disk plan digest differs')
+    intent_path = Path(intent_path)
+    root = journal_root(intent_path.parent)
+    need(intent_path.name == pins['vm_instance_id'] + '-' + action + '.json',
+         'Use the stable intent name for this VM and direction')
+    need(not intent_path.exists() and not intent_path.is_symlink(), 'Existing disk intent requires observation')
+    fresh = refresh(evidence, pins, cli)
+    plan = evaluate(action, fresh, pins)
+    need(expected == plan_digest(plan, fresh, pins), 'Fresh disk, VM or network evidence differs from the review')
+    write_record(intent_path, {'plan_sha256': expected, 'target': plan['expected_attachment'],
+                               'vm_instance_id': pins['vm_instance_id']})
+    sync_directory(root)
+    # An error or timeout after reservation is unknown. Observe the existing intent.
+    cli(plan['command'], timeout=180)
+    after = evaluate('observe', refresh(fresh, pins, cli), pins)
+    need(after['attached'] == plan['expected_attachment'], 'Disk update requires exact fresh observation')
+    return after
+
+
+def observe_swap(evidence, pins, intent_path=None, cli=azure):
+    result = evaluate('observe', refresh(evidence, pins, cli), pins)
+    if intent_path:
+        path = Path(intent_path)
+        journal_root(path.parent)
+        intent = journal_read(path)
+        need(intent['vm_instance_id'] == pins['vm_instance_id'], 'Intent belongs to another VM')
+        result['intent_target_observed'] = result['attached'] == intent['target']
     return result
 
 
@@ -168,17 +245,34 @@ def read(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('upgrade', 'rollback', 'observe'))
-    for field in ('evidence', 'pins', 'request', 'completion', 'capture', 'authentication', 'candidate-review'):
+    for field in ('evidence', 'pins', 'request', 'completion', 'capture', 'authentication'):
         parser.add_argument('--' + field, required=True)
+    parser.add_argument('--candidate-review')
+    parser.add_argument('--live-read', action='store_true')
+    parser.add_argument('--apply-plan-sha256')
+    parser.add_argument('--intent-path')
     args = parser.parse_args()
     try:
         evidence, pins, authentication = (json.loads(read(path), object_pairs_hook=unique)
                                            for path in (args.evidence, args.pins, args.authentication))
         check_backup(read(args.request), read(args.completion), read(args.capture),
                      authentication, evidence['facts'], pins)
-        check_candidate(read(args.candidate_review), pins)
-        print(json.dumps(evaluate(args.action, evidence, pins), sort_keys=True))
-    except (KeyError, TypeError, ValueError, OSError):
+        if args.candidate_review:
+            check_candidate(read(args.candidate_review), pins)
+        if args.apply_plan_sha256:
+            need(args.action != 'observe' and args.intent_path and not args.live_read,
+                 'Swap submission needs a direction and stable local intent')
+            result = apply_swap(args.action, evidence, pins, args.apply_plan_sha256, args.intent_path)
+        elif args.live_read and args.action == 'observe':
+            result = observe_swap(evidence, pins, args.intent_path)
+        else:
+            need(not args.intent_path, 'Intent observation requires fresh ARM readback')
+            evidence = refresh(evidence, pins, azure) if args.live_read else evidence
+            result = evaluate(args.action, evidence, pins)
+            if args.action != 'observe':
+                result['plan_sha256'] = plan_digest(result, evidence, pins)
+        print(json.dumps(result, sort_keys=True))
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         parser.exit(1, 'Maintenance evidence rejected. Preserve the disks and reconcile the selection privately.\n')
 
 

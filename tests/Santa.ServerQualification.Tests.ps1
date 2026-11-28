@@ -77,6 +77,11 @@ Describe 'Private server qualification tooling' {
         $output = & python -m unittest discover -s (Join-Path $root 'tests') -p test_vm_revision_maintenance.py 2>&1
         $LASTEXITCODE | Should -Be 0 -Because ($output -join "`n")
     }
+    It 'stages a selected guest revision and handles migration failure through private evidence' {
+        if ($IsWindows) { Set-ItResult -Skipped -Because 'Linux guest lock and service semantics'; return }
+        $output = & python -m unittest discover -s (Join-Path $root 'tests') -p test_vm_candidate_runtime.py 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($output -join "`n")
+    }
     It 'does not accept partial stage rejection or mutated database state as credential safety' {
         $output = & python (Join-Path $root 'tests/test_lifecycle_harness.py') 2>&1
         $LASTEXITCODE | Should -Be 0 -Because ($output -join "`n")

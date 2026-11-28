@@ -5,12 +5,13 @@ SSD OS disk, Trusted Launch and no data disks. Keep the original VM resource
 and instance, network, OS disk and original application generation. Maintain the
 one-Mac Monitor boundary and deny-all ingress during maintenance.
 
-The repository supports generation-bound native capture and authenticated
-off-host backup. The revision planner checks a reviewed replacement disk,
-plans one OS-disk change and observes the attachment. Preparing and qualifying
-a replacement backend generation on a clone still requires a separate
-maintenance procedure. The synthetic Compose image transition has no authority
-to adopt the selected production-style project or run its migrations.
+The operator command plans and submits the OS-disk change. The guest adapter
+stages the new runtime on the candidate disk and admits it after the reviewed
+forward migration and runtime checks. This path supports the existing project,
+volume, configuration and database-role layout. It requires a reviewed
+compatible build and preserves the original application data on its disk.
+Application downgrades, dependency changes, migration squashes and new
+configuration layouts require a separate procedure.
 
 ## Capture and retain
 
@@ -50,91 +51,173 @@ original guest can use the installed `backup-resume --manifest ... --sha256 ...`
 from the same controller. It checks completion and the original generation
 before starting the unit. Observe uncertainties without submitting another start.
 
-## Preserve the original and prepare a candidate
+## Preserve the original and prepare candidate inputs
 
-While the captured runtime is cold, deallocate the exact VM and verify its
-power state. Set the VM OS disk deletion option to **Detach** in a separately
-reviewed Azure operation and verify the readback. Preserve a private incremental
-snapshot of the exact original disk in independent backup storage. Deny export
-and public access. Create the candidate OS disk as a copy of that snapshot.
-Preserve the original untouched. This keeps the database and app generation
-together for rollback. [Azure OS-disk swap](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/os-disk-swap)
+After successful cold capture, disable the stopped original service before
+snapshotting. Keep its exact unit file and retain the unarmed backup completion
+and local ciphertext. Install the reviewed guest adapter under
+`/var/lib/azd-santa-qualification` as root before snapshotting so it is available
+on either disk. Do this through existing trusted guest access.
 
-Prepare the new backend revision on the isolated candidate. A live acceptance
-run must prove a supported migration and deliberate admission of the target's
-manifest, generation and systemd unit. That staging and generation-rebinding
-adapter is still missing. Stop here if the only available input is an image
-tag, a successful fresh install, or a disk copy with the original generation.
-Keep the original disk disconnected from all other hosts, and keep all
-application ingress closed. Preserve reviewed candidate evidence before cutover.
+```bash
+systemctl disable azd-santa-runtime.service
+systemctl show azd-santa-runtime.service -p ActiveState -p SubState -p UnitFileState
+```
 
-## Plan, change and observe the attachment
+Require inactive, dead and disabled. Deallocate the selected VM, set the OS
+disk deletion option to **Detach**, and verify both settings. Copy the cold
+original disk to a private incremental snapshot in the independent backup
+group with export and public access denied. Create a compatible candidate OS
+disk from that snapshot. Keep the original disk detached and preserved after
+the change. Both disks must be Linux Gen2 Trusted Launch, 32 GiB Standard SSD,
+with platform-managed encryption and no Azure Disk Encryption.
+[Azure CLI disk swap and requirements](https://learn.microsoft.com/en-us/azure/virtual-machines/linux/os-disk-swap) · [Trusted Launch boot and VM guest state](https://learn.microsoft.com/en-us/azure/virtual-machines/trusted-launch-faq)
 
-Use a trusted private directory. Export fresh **ARM shape** resource GET responses
-as the following keys in the evidence file. Use the selected tenant/account and
-check the instance view independently before making the file. Keep any VM or
-disk identifiers private.
+On the workstation, package the reviewed **target revision** and retain the
+returned `candidate_revision` digest.
+
+```bash
+python3 experiments/server/vm_candidate_runtime.py pack \
+  --source "$reviewed_checkout/experiments/server" --output "$candidate_bundle"
+```
+
+Use a locally built or independently retained immutable target app image
+`sha256:…` from the same reviewed source and core build. Load it on the candidate
+disk after boot, using the [exact retained image import](offhost-ciphertext-retention.md).
+The guest verifies its ID, upstream revision, core label, role-separated
+entrypoint, admission and worker overlays against the bundle. The adapter
+does not build the image or modify the four dependency images.
+
+Review the forward migration list on an isolated restore of the same captured
+schema with the same target image. Pin SHA-256 over UTF-8 compact JSON of the
+ordered `[[app_label,migration_name],…]` list such as `[]` for a schema-neutral
+image revision. Review the migrations themselves as code. A matching plan
+does not establish data-preservation semantics.
+
+## Plan, apply and observe the disk change
+
+Use a private operator directory. Keep the following values in an evidence
+file using original ARM GET response shapes and independently reviewed pins.
 
 | Evidence key | Source |
 | --- | --- |
-| `facts` | Endpoint facts produced by [the maintained ARM selector](azure-https-endpoint.md) |
-| `vm`, `original`, `candidate`, `snapshot` | Exact ARM GETs for the VM, both disks and snapshot |
+| `facts` | [Maintained ARM endpoint selector](azure-https-endpoint.md) |
+| `vm`, `original`, `candidate`, `snapshot` | Exact ARM GETs for VM, disks and snapshot |
 | `nsg`, `nic`, `subnet` | Exact ARM GETs for the network resources in the VM's owned group |
-| `power_state` | The VM instance-view power status code, which must be `PowerState/deallocated` |
+| `power_state` | VM instance-view status `PowerState/deallocated` |
 
-The private pins file uses `vm_instance_id`, `original_disk` and
-`candidate_disk` (each with `id` and `unique_id`), `snapshot_id`,
-`snapshot_unique_id`, `original_manifest_sha256`,
-`original_generation_sha256`, `ciphertext_sha256`, `original_revision`,
-`candidate_revision` and `candidate_review_sha256`. Use reviewed source-bundle
-SHA-256 values for the revisions. Pin independently reviewed evidence. The
-candidate review is a private JSON record with scope
-`azd-santa-vm-candidate-disk-review-v1`, `disk` (same shape as the candidate
-disk pin), `snapshot_unique_id`, `original_generation_sha256`,
-`source_bundle_sha256`, `image_id`, `manifest_sha256` and `generation_sha256`.
-Create it from observed staging evidence after verifying the candidate.
-The planner validates its binding. ARM attachment readback alone cannot verify
-the guest revision or health.
+The pins file contains `expected_account` (cached Azure operator UPN),
+`vm_instance_id`, `original_disk` and `candidate_disk`
+(each with `id` and `unique_id`), `snapshot_id`, `snapshot_unique_id`,
+`original_manifest_sha256`, `original_generation_sha256`, `ciphertext_sha256`,
+`original_revision` and `candidate_revision`. The last two are the original
+reviewed source-bundle SHA-256 and the SHA-256 returned by candidate `pack`.
+The upgrade attaches the unmodified clone. It can be reversed even when there
+is no successful candidate receipt.
+
+On the workstation, capture the plan, review its digest, and explicitly apply.
 
 ```bash
-python3 experiments/server/vm_revision_maintenance.py upgrade \
-  --evidence "$evidence" --pins "$pins" --request "$request" \
-  --completion "$completion" --capture "$capture" --authentication "$authentication" \
-  --candidate-review "$candidate_review"
+swap=(python3 experiments/server/vm_revision_maintenance.py)
+inputs=(--evidence "$evidence" --pins "$pins" --request "$request"
+  --completion "$completion" --capture "$capture" --authentication "$authentication")
+"${swap[@]}" upgrade "${inputs[@]}" --live-read
+"${swap[@]}" upgrade "${inputs[@]}" --apply-plan-sha256 "$disk_plan_sha" \
+  --intent-path "$private_dir/$vm_instance-upgrade.json"
+"${swap[@]}" observe "${inputs[@]}" --live-read \
+  --intent-path "$private_dir/$vm_instance-upgrade.json"
 ```
 
-An upgrade plan names the exact Azure CLI argument vector. Save it privately,
-recheck all inputs immediately before running the reviewed command, and exclude
-concurrent ARM changes during the operation. The planner makes no network calls
-and performs no write. It expects the attached disk to report `Reserved` on
-the deallocated VM and the other disk to report `Unattached`. [Azure disk states](https://learn.microsoft.com/en-us/rest/api/compute/disks/update?view=rest-compute-2025-04-01#diskstate) If command acceptance is uncertain, collect fresh
-readbacks and use `observe` with the same pins before any new action. Observe
-reports the attachment and the revision pinned to that disk. Preserve evidence
-and stop on any third disk, changed VM instance, opened ingress or disk drift.
+The default plan uses local evidence. `--live-read` performs readback through
+the cached Azure user context. Apply rechecks the same VM, compatible disks,
+snapshot lineage, exact closed network and power status before recording
+exclusive intent and calling `az vm update --resource-group ... --name ...
+--os-disk <resource-id>`. A lost result requires Observe, with the same intent
+and no replay. An observation of the prior disk does not exclude a delayed
+write. Azure CLI does not expose a conditional disk swap through this command.
+Exclude concurrent operators and automation until the operation settles. The
+attached disk must report `Reserved` on the deallocated VM and the other disk
+`Unattached`. [Azure disk states](https://learn.microsoft.com/en-us/rest/api/compute/disks/update?view=rest-compute-2025-04-01#diskstate)
 
-## Validate and roll back
+After a confirmed attachment, explicitly start the selected VM and verify
+closed ingress again. The guest verifies its VM/instance and boot disk using
+IMDS before stage, apply and readback. ARM attachment alone does not prove a
+guest boot or revision. [Azure IMDS storage profile](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service?tabs=linux)
 
-Boot the candidate with closed ingress. Verify the actual VM and disk, new
-source and image, admitted manifest and generation, migrations and database
-census, Elasticsearch and queues, and loopback readiness. Verify trusted TLS,
-human MFA and one-Mac Monitor sync only in a separately approved bounded window.
-Do not accept live writes until the rollback decision is made. Rolling back
-restores the pre-upgrade point in time and discards candidate-only data and
-authority changes from the active service.
+## Stage and admit the new generation
 
-On a boot or health failure, close the window if opened, deallocate the VM,
-retain the candidate and gather fresh ARM evidence. Run the same planner with
-`rollback` and the same pins. Review and run its one disk-change command, then
-use `observe` and confirm the original disk. Boot closed and verify the original
-manifest, container identities and data. A cold-capture hold may require the
-completion-gated original resume described above. Verify current authority,
-TLS, MFA and the same Mac before accepting traffic. Keep the candidate and
-backup until the outcome is resolved.
+Transfer the packed bundle into a root-controlled absolute directory under
+`/var/lib/azd-santa-qualification` on the candidate boot. Load the reviewed image
+locally. Preserve the private selection as mode 0600 under that same root.
 
-Offline coverage checks exact backup receipt binding, candidate ancestry, the
-successful attachment transition and an unhealthy-candidate rollback after
-deallocation. Live qualification still needs one selected generation's
-capture and isolated restore, candidate preparation and migration, attachment
-and boot, an induced failure and original-generation recovery, then closed
-network and native Mac readback. The retired pilot snapshot's managed-disk
-recreation provides separate infrastructure evidence.
+| Selection keys | Value |
+| --- | --- |
+| `scope` | `azd-santa-vm-candidate-selection-v1` |
+| `vm_id`, `vm_instance_id` | Exact selected ARM VM resource ID and instance GUID |
+| `original_disk_id`, `candidate_disk_id`, `candidate_disk`, `snapshot_unique_id` | The reviewed disk and snapshot pins |
+| `original_controller`, `original_manifest` | Exact installed controller and manifest paths on the original |
+| `original_controller_sha256`, `original_manifest_sha256`, `original_generation_sha256`, `backup_request_sha256` | Evidence hashes from the stopped original generation |
+| `candidate_bundle`, `candidate_revision`, `image_id` | Installed bundle directory, manifest digest and target image ID |
+| `migration_env_sha256`, `migration_plan_sha256` | Original root-private `migration.env` hash and independently reviewed plan hash |
+
+Run the following as root on the selected guest through existing private
+access. Use the same reviewed adapter bytes and selection for all steps.
+
+```bash
+/usr/bin/python3 -I "$adapter" plan --selection "$selection"
+/usr/bin/python3 -I "$adapter" apply --selection "$selection" --plan-sha256 "$guest_plan_sha"
+/usr/bin/python3 -I "$adapter" observe --selection "$selection" --plan-sha256 "$guest_plan_sha"
+```
+
+Candidate Apply checks the unarmed completed capture and stops if retained
+container or disk identity has changed. It copies the verified configuration,
+starts the existing dependency containers, creates three stopped replacement app
+containers and runs one migration job as the original database owner. It
+compares the actual forward plan before invoking migrations. It checks the
+restricted runtime role afterwards and uses the maintained supervisor to admit
+the replacement generation and verify stores, consumers and loopback readiness.
+It never initializes fresh data or changes ingress. Keep the original disabled.
+The candidate service remains disabled for boot until a separate acceptance
+decision. Allow enough guest execution time for migration and the readiness
+check. On failure or loss of the response, use Observe and retain the same
+attempt directory. Then roll back the disk if the revision cannot be accepted.
+
+Take the completion receipt's `compose_path`, `compose_sha256` and `image_id`
+and the unchanged VM identifiers and origin into the existing
+`Complete-SantaBackendInstallation` read-only finalizer from the **target**
+checkout when refreshing the operator binding. Preserve the original binding
+for rollback. Skip azd reinstall against existing data. See the
+[installation readback contract](backend-installation-finalization.md).
+
+## Rollback and live acceptance
+
+Keep ingress closed while deciding whether to accept the revision. Verify
+database census, queued and indexed state, generation identity and closed
+loopback operation. Verify TLS, human MFA and the same Mac in Monitor only
+under a separate bounded window. Return to deny-all afterwards. Accept traffic
+only after the rollback decision. Restoring the original disk also restores the
+pre-upgrade data and authority. Candidate-only changes are absent after rollback.
+
+On induced migration or boot failure, deallocate and obtain fresh evidence
+while preserving both disks. Run `rollback` in place of `upgrade`, using a
+separately reviewed plan digest and `$vm_instance-rollback.json` as the stable
+intent name. Confirm the original attachment, start the VM closed, and make the
+same private selection available to the original adapter. Use the SHA-256 of the
+exact selection file, which is also the candidate guest plan digest.
+
+```bash
+/usr/bin/python3 -I "$adapter" resume-original --selection "$selection" --plan-sha256 "$guest_plan_sha"
+/usr/bin/python3 -I "$adapter" observe-original --selection "$selection" --plan-sha256 "$guest_plan_sha"
+```
+
+The original resume validates the original VM and disk through IMDS, verifies
+the completed capture and original generation, and delegates to the existing
+completion-gated backup resume. Observe can confirm that start without replay.
+Revalidate current authority and the native Mac before accepting traffic.
+
+The offline fixtures exercise recorded command sequencing, successful candidate
+admission, failure before admission, and lost disk replies with read-only
+reconciliation. Live qualification still needs actual candidate boot with
+Secure Boot and vTPM, a real forward migration on the restored data, reboot
+quiescence, actual failed-candidate disk reversal and original resume, and
+separate TLS, MFA and native Mac checks.

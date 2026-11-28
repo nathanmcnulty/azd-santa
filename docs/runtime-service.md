@@ -66,8 +66,8 @@ the pinned files and original container identities/running states every five
 seconds, stops its inspected container IDs on termination/failure and retries
 through systemd's bounded restart policy. It does not detect every application
 hang or prove continuous database/search/queue health. The [selected VM maintenance path](vm-revision-maintenance.md) uses native
-capture and a separate OS disk for revision cutover and rollback. Candidate
-preparation still requires deliberate new manifest and container admission.
+capture and a separate OS disk for revision cutover and rollback. The guest adapter stages the candidate from an approved image and forward
+migration plan, then uses the supervisor to admit the new generation.
 The selected clean restart, web-container failure, VM reboot and empty-data
 rejection passed actual qualification. Docker-daemon restart propagation and
 cancellation during startup still require separate live qualification.

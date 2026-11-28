@@ -8,6 +8,28 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/instanceView/read; Microsoft.Compute/virtualMachines/write; Microsoft.Compute/disks/read; Microsoft.Compute/snapshots/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/subnets/read",
+      "principal": "Explicit selected cached Azure CLI user with existing maintenance rights",
+      "phase": "deployment",
+      "feature": "optional-private-vm-generation-maintenance",
+      "defaultEnabled": false,
+      "scope": "Exact owned deallocated pilot VM, its two pinned managed OS disks, original private snapshot and closed network",
+      "rationale": "Plan is local by default. Explicit Apply refreshes the selected resources, records exclusive intent and submits one Azure CLI OS-disk update. Observe reads attachment without replay. Guest staging requires separate existing privileged guest access and validates the boot disk with IMDS. This workflow makes no permission grant or ingress change.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "experiments/server/vm_revision_maintenance.py",
+          "sha256": "084212739fc3666b35e48bacdb893c22fd5ed2eda1fb991c02f7d50a511029ab"
+        },
+        {
+          "path": "experiments/server/vm_candidate_runtime.py",
+          "sha256": "3b836f44113d35acd5d965a1fb26eec12744dc74f491f73f3a9ffca9e5471134"
+        }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
       "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit selected cached Azure CLI user (existing rights only)",
       "phase": "deployment",
