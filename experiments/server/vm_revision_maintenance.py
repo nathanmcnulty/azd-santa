@@ -73,7 +73,7 @@ def same_id(actual, expected):
     return isinstance(actual, str) and actual.lower() == expected.lower()
 
 
-def disk_identity(disk, expected_id, expected_unique, *, location, attached_vm=None):
+def disk_identity(disk, expected_id, expected_unique, *, location, attached_vm=None, running=False):
     props = disk['properties']
     security = props['securityProfile']
     disk_id = re.fullmatch(
@@ -94,11 +94,12 @@ def disk_identity(disk, expected_id, expected_unique, *, location, attached_vm=N
              and props['diskState'] == 'Unattached', 'Destination disk must be unattached')
     else:
         need(same_id(disk.get('managedBy'), attached_vm) and not disk.get('managedByExtended')
-             and props['diskState'] == 'Reserved', 'Current disk is not attached to the selected VM')
+             and props['diskState'] == ('Attached' if running else 'Reserved'), 'Current disk is not attached to the selected VM')
 
 
-def evaluate(action, evidence, pins):
+def evaluate(action, evidence, pins, *, running=False):
     facts, vm, snapshot = (evidence[key] for key in ('facts', 'vm', 'snapshot'))
+    need(not running or action == 'observe', 'Running evidence is read-only')
     # Reuse the exact owned subnet and deny-all rule verifier. Discard its open-policy proposal.
     closed_network_plan(facts, evidence['nsg'], evidence['subnet'], evidence['nic'])
     need(same_id(vm['id'], facts['VmId']) and vm['properties']['vmId'] == facts['VmInstanceId']
@@ -114,7 +115,7 @@ def evaluate(action, evidence, pins):
          and storage['osDisk']['deleteOption'] == 'Detach'
          and len(checks['networkProfile']['networkInterfaces']) == 1
          and same_id(checks['networkProfile']['networkInterfaces'][0]['id'], facts['NicId'])
-         and evidence['power_state'] == 'PowerState/deallocated',
+         and evidence['power_state'] == ('PowerState/running' if running else 'PowerState/deallocated'),
          'Expected the owned deallocated single-disk VM with OS-disk retention')
     old, new = pins['original_disk'], pins['candidate_disk']
     need(not same_id(old['id'], new['id']) and old['unique_id'] != new['unique_id']
@@ -128,7 +129,7 @@ def evaluate(action, evidence, pins):
     need(current is not None, 'Unexpected attached disk; stop and inspect')
     for name, selection in (('original', old), ('candidate', new)):
         disk_identity(evidence[name], selection['id'], selection['unique_id'],
-                      location=vm['location'], attached_vm=vm['id'] if name == current else None)
+                      location=vm['location'], attached_vm=vm['id'] if name == current else None, running=running)
     sp = snapshot['properties']
     snapshot_id = re.fullmatch(
         r'/subscriptions/' + GUID + r'/resourceGroups/[a-z0-9_.()\-]{1,90}/providers/Microsoft.Compute/snapshots/[a-z0-9_-]{1,80}',
@@ -177,7 +178,13 @@ def azure(command, *, timeout=40):
 def refresh(evidence, pins, cli):
     # Validate every resource path before adding it to an authenticated request.
     evaluate('observe', evidence, pins)
-    facts = evidence['facts']
+    return collect(evidence['facts'], {name: evidence[name]['id'] for name in RESOURCE_KEYS}, pins, cli)
+
+
+RESOURCE_KEYS = ('vm', 'original', 'candidate', 'snapshot', 'nsg', 'nic', 'subnet')
+
+
+def assert_account(facts, pins, cli):
     subscription = facts['SubscriptionId']
     account = cli(['az', 'account', 'show', '--subscription', subscription, '--output', 'json'])
     need(account['tenantId'] == facts['TenantId'] and account['id'] == subscription
@@ -186,10 +193,15 @@ def refresh(evidence, pins, cli):
          and isinstance(pins['expected_account'], str) and '@' in pins['expected_account']
          and account['user']['name'].casefold() == pins['expected_account'].casefold(),
          'Select the expected cached commercial Azure operator context')
+
+
+def collect(facts, ids, pins, cli):
+    assert_account(facts, pins, cli)
+    subscription = facts['SubscriptionId']
     refreshed = {'facts': facts}
-    for name in ('vm', 'original', 'candidate', 'snapshot', 'nsg', 'nic', 'subnet'):
+    for name in RESOURCE_KEYS:
         api = '2024-05-01' if name in ('nsg', 'nic', 'subnet') else '2024-11-01' if name == 'vm' else '2024-03-02'
-        resource = evidence[name]['id']
+        resource = ids[name]
         refreshed[name] = cli(['az', 'rest', '--method', 'get', '--url',
             'https://management.azure.com' + resource + '?api-version=' + api,
             '--subscription', subscription, '--output', 'json', '--only-show-errors'])

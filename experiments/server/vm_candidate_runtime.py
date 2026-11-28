@@ -446,7 +446,12 @@ def main():
             return
         old, new, policies, overlays = select(selection)
         plan = operation_plan(raw, selection, new.COMMIT)
-        work = Path(selection['original_manifest']).parent.parent / ('candidate-' + selection['candidate_revision'])
+        operation = selection.get('operation_id')
+        if operation is not None:
+            need(re.fullmatch(HEX, operation), 'Exact candidate operation ID required')
+            work = ROOT / ('revision-runtime-' + operation)
+        else:
+            work = Path(selection['original_manifest']).parent.parent / ('candidate-' + selection['candidate_revision'])
         if args.action == 'plan':
             old.load_manifest(selection['original_manifest'], selection['original_manifest_sha256'])
             print(json.dumps(plan, sort_keys=True))
