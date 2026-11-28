@@ -712,11 +712,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "58ec1dc5786bfe1ea02222d1c7312c461a3e588dde7ac88f8d60f7fde01c6fc1",
+          "sha256": "3b83794e323c5622abb7e8ce410a5f039f8edda603322702bc501820543a6c37",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "76fb14665de1c8261a0a2ce6fbf77345cf5ad796874b6dff36f8a87b0aea81e5",
+          "sha256": "5b1fab22768bde785523498196598ef203cb0b7953e223510c3c9e5153fb58bc",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -730,7 +730,7 @@
       "evidenceState": "code",
       "resource": "Microsoft Graph",
       "scope": "Exact existing owned configuration and unchanged static one-Mac pilot group/device in the selected tenant",
-      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply verifies exact cached identity and scope, source-reviewed private provider payload, fresh current hash and exclusive intent before one no-retry PATCH. No authentication, consent, profile creation or assignment mutation.",
+      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
       "permission": "DeviceManagementConfiguration.ReadWrite.All"
     },
     {
@@ -738,11 +738,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "58ec1dc5786bfe1ea02222d1c7312c461a3e588dde7ac88f8d60f7fde01c6fc1",
+          "sha256": "3b83794e323c5622abb7e8ce410a5f039f8edda603322702bc501820543a6c37",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "76fb14665de1c8261a0a2ce6fbf77345cf5ad796874b6dff36f8a87b0aea81e5",
+          "sha256": "5b1fab22768bde785523498196598ef203cb0b7953e223510c3c9e5153fb58bc",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -756,7 +756,7 @@
       "evidenceState": "code",
       "resource": "Microsoft Graph",
       "scope": "Exact existing owned configuration and unchanged static one-Mac pilot group/device in the selected tenant",
-      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply verifies exact cached identity and scope, source-reviewed private provider payload, fresh current hash and exclusive intent before one no-retry PATCH. No authentication, consent, profile creation or assignment mutation.",
+      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
       "permission": "Group.Read.All"
     },
     {
@@ -764,11 +764,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "58ec1dc5786bfe1ea02222d1c7312c461a3e588dde7ac88f8d60f7fde01c6fc1",
+          "sha256": "3b83794e323c5622abb7e8ce410a5f039f8edda603322702bc501820543a6c37",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "76fb14665de1c8261a0a2ce6fbf77345cf5ad796874b6dff36f8a87b0aea81e5",
+          "sha256": "5b1fab22768bde785523498196598ef203cb0b7953e223510c3c9e5153fb58bc",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -782,7 +782,7 @@
       "evidenceState": "code",
       "resource": "Microsoft Graph",
       "scope": "Exact existing owned configuration and unchanged static one-Mac pilot group/device in the selected tenant",
-      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply verifies exact cached identity and scope, source-reviewed private provider payload, fresh current hash and exclusive intent before one no-retry PATCH. No authentication, consent, profile creation or assignment mutation.",
+      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
       "permission": "Device.Read.All"
     }
   ],
