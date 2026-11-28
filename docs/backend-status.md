@@ -45,14 +45,18 @@ Detailed evidence: [private installation](private-vm-installation.md),
 to their exact source, image and layout; passing source tests does not qualify
 a rebuilt image or a physical Mac.
 
-The selected VM's existing Azure-managed hostname has also passed actual ARM
-ownership/linkage/DNS-property readback and resolved to the expected IP. The
-restricted pilot verified TLS and one native sync. General ingress remains held
-closed; separately authorized bounded source-IP trials have their own evidence
-and explicit closure requirements. The successful native capture is recorded in
-[its qualification report](private-native-capture-qualification.md). The
+The retired HTTPS pilot passed ARM ownership, DNS resolution, TLS and one native
+sync in a restricted window. Its OS disk was preserved in a separate private
+Azure snapshot. Azure recreated an equivalent managed disk from that snapshot
+and the temporary disk was removed without booting a VM. The Mac confirmed
+Monitor mode and the removal of its old sync settings. Future native tests will
+need a backend and an explicit Intune sync profile update.
+
+The application archive described in [the capture report](private-native-capture-qualification.md)
+came from an earlier lab. The HTTPS pilot snapshot preserves the separate native
+pilot state. The
 [off-host retention report](offhost-ciphertext-retention.md#azure-pilot-upload-and-independent-readback-2026-11-25)
-records the independent byte verification and subsequent archive authentication.
+records the application archive's independent byte verification and authentication.
 
 ## Development order
 
@@ -67,9 +71,9 @@ Administrators must not assemble JSON or copy local scripts to remote machines.
 Retain full backup/restore, current-authority recovery, supported upgrades and
 Container Apps parity as open requirements. Complete recovery before production
 or wider rollout, while deferring additional generic recovery machinery until
-the bounded native pilot demonstrates the core experience. Reuse the VM and
-existing Redis, keep idle test VMs deallocated, and include storage/recovery
-costs in the eventual comparison.
+the bounded native pilot demonstrates the core experience. Keep qualification
+on one VM where possible, retire unused labs, and include storage and recovery
+costs in the comparison.
 
 Administrator sign-in should move toward Entra Easy Auth rather than separate
 application password/OTP enrollment. [Roadmap #108](https://github.com/nathanmcnulty/azd-santa/issues/108)
