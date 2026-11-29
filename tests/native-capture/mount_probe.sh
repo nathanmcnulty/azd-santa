@@ -29,7 +29,7 @@ remove_probe_units() {
   for name in "${attempted_units[@]}"; do
     if ! state=$(timeout 10s systemctl show -p LoadState -p Description "$name"); then
       result=1
-    elif [[ "$state" == *'LoadState=not-found'* ]]; then
+    elif [[ $'\n'"$state"$'\n' == *$'\n'LoadState=not-found$'\n'* ]]; then
       continue
     elif [[ $'\n'"$state"$'\n' == *$'\n'Description="Santa mount probe $owner"$'\n'* ]]; then
       timeout 15s systemctl stop "$name" || result=1
@@ -89,7 +89,9 @@ if "$volatile_control"; then
   install -m 0600 "$repo/tests/native-capture/probe_loop.py" "$work/probe_loop.py"
   setup_volatile_control
   controls="$control_dir/runtime-manifest.json"
-  proof_args=("$backing" "$control_mount" "$loop" "$owner" "$(readlink /proc/self/ns/mnt)")
+  host_namespace=$(readlink /proc/self/ns/mnt)
+  host_tmp=$(stat -c %d:%i /tmp)
+  proof_args=("$backing" "$control_mount" "$loop" "$owner" "$host_namespace" "$host_tmp")
 fi
 touch "$controls"
 for volume in postgres_data redis_data rabbitmq_data elasticsearch_data media_data elasticsearch_snapshots; do

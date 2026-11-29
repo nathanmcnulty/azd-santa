@@ -55,9 +55,12 @@ def private_tmpfs(path, mounts, owner):
 
 def volatile_control(producer, controls, scratch, snapshot, volume_paths, mounts, args):
     backing, ancestor, loop = map(Path, args[:3])
-    owner, host_namespace = args[3:]
+    owner, host_namespace, host_tmp = args[3:]
     namespace = os.readlink('/proc/self/ns/mnt')
     require(namespace != host_namespace, 'actual systemd mount namespace')
+    tmp = Path('/tmp').stat()
+    private_tmp = sys.argv[6] == 'true'
+    require((f'{tmp.st_dev}:{tmp.st_ino}' != host_tmp) == private_tmp, 'actual PrivateTmp view')
     # Isolated mode omits the script directory from sys.path.
     helpers = runpy.run_path(str(Path(__file__).with_name('probe_loop.py')))
     extent = helpers['EXTENT']

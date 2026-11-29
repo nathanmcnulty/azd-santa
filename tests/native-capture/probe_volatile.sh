@@ -1,6 +1,7 @@
 # Sourced only by the opt-in disposable hosted runner.
 backing_root=
 backing=
+backing_identity=
 control_mount=
 loop=
 loop_attempted=false
@@ -13,7 +14,8 @@ owned_mount() {
     $5 == target {
       count++
       for (i = 7; i <= NF && $i != "-"; i++) {}
-      if ($4 == "/" && $(i+1) == filesystem && $(i+2) == source) id = $1
+      if ($4 == "/" && $(i+1) == filesystem && $(i+2) == source &&
+          (filesystem != "tmpfs" || ("," $(i+3) ",") ~ /,noswap,/)) id = $1
     }
     END {
       if (count == 0) exit 0
@@ -45,6 +47,7 @@ setup_volatile_control() {
   backing="$backing_root/control.img"
   (set -o noclobber; : > "$backing")
   fallocate -l 1G "$backing"
+  backing_identity=$(stat -c %d:%i -- "$backing")
   loop_attempted=true
   loop=$(losetup --find --show --nooverlap "$backing")
   [[ -n "$loop" && "$loop" == "$(python3 -I "$work/probe_loop.py" "$backing")" ]]
@@ -59,8 +62,11 @@ setup_volatile_control() {
 }
 
 cleanup_volatile_control() {
-  local current_loop device
+  local current_loop device current_mount current_identity
   if "$loop_attempted"; then
+    current_mount=$(owned_mount "$backing_root" tmpfs "$owner") || return 1
+    current_identity=$(stat -c %d:%i -- "$backing") || return 1
+    [[ "$current_mount" == "$backing_mount_id" && "$current_identity" == "$backing_identity" ]] || return 1
     current_loop=$(python3 -I "$work/probe_loop.py" "$backing") || return 1
     [[ -z "$loop" || "$current_loop" == "$loop" ]] || return 1
     loop=$current_loop
