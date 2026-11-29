@@ -18,26 +18,28 @@ with a non-ASCII character to exercise UTF-8 compatibility. Keep the plaintext
 private key in memory and give the fresh reader only the sealed backup and
 encrypted export.
 
-Use a private, owner-only directory with trusted ancestors and mode 0600
-files. Pin the input digests and public fingerprint after generation. On an
+Use a root-owned, mode 0700 directory under root-owned ancestors with no
+group or other write access. Use absolute canonical paths and root-owned,
+mode 0600 input files. Pin the input digests and public fingerprint after generation. On an
 approved Linux recovery host with the existing dependencies, run as root
-from an interactive terminal.
+from an interactive terminal in the trusted checkout.
 
 ```bash
-python3 -I -B experiments/server/verify_retained_backup.py \
+python3 -E -s -B experiments/server/verify_retained_backup.py \
   --backup "$sealed_backup" --backup-sha256 "$expected_backup_sha256" \
   --portable-key "$encrypted_recipient" \
   --portable-key-sha256 "$expected_recipient_file_sha256"
 ```
 
 Require exit zero, exact ciphertext digest and byte count, exact recipient
-fingerprint and `plaintext_released: false`. Require exit one and no success
-record for a wrong passphrase, wrong key digest and wrong backup digest.
-Use the correct key-file digest with an alternate synthetic key to exercise
+fingerprint and `plaintext_released: false`. Require exit one, the generic `Santa backup authentication failed` diagnostic
+on stderr, and empty stdout for a wrong passphrase, wrong key digest and wrong
+backup digest. Supply incorrect digests as valid 64-character lowercase
+hex strings. Use the correct key-file digest with an alternate synthetic key to exercise
 recipient rejection as a separate case. Verify that the input bytes and
 directory inventory are unchanged. Enter passphrases at the no-echo prompt
 and keep fixture files and terminal contents private. A regular unprivileged
-Linux process can qualify the loader and cipher functions using its own
+Linux process can qualify the loader and streaming authenticator using its own
 private directory. The root-only command must be exercised separately.
 
 ## Native Windows to Linux qualification
