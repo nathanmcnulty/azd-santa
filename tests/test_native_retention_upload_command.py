@@ -181,7 +181,12 @@ relay.unit_state = lambda name: dict(LoadState='loaded', ActiveState='activating
 """
                 script = script.replace("dir='/run'", f'dir={folder!r}').replace(
                     '            from native_retention_upload_guest import dispatch',
-                    f"""            import native_retention_upload_guest as job
+                    f"""            from types import SimpleNamespace
+            import native_retention_upload_guest as job
+            from subprocess import run
+            # Use the test interpreter's crypto dependency and keep the bridge's isolation flags.
+            job.subprocess = SimpleNamespace(
+                run=lambda argv, **kwargs: run([{sys.executable!r}, *argv[1:]], **kwargs))
             job.relay.ROOT = Path({str(guest)!r})
             job.blob.host_identity = lambda target: job.blob.need(target.instance_id == {target.instance_id!r})
             job.BRIDGE = job.BRIDGE.replace('import blob_capability_relay as relay', 'import blob_capability_relay as relay\\n' + {shim!r})
