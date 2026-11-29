@@ -239,8 +239,8 @@ forward every revocation and replace credentials whose status is uncertain.
 Keep issued credentials and test evidence in owner-private storage.
 
 For the same selected Santa enrollment, use the original deployment binding
-and the exact verified enrollment intent present on that disk. If the restored
-row is active, run the maintained [Revoke operation](one-mac-authority.md#issue-revoke-or-replace)
+and the retained, verified local enrollment intent that matches the restored
+guest checkpoint. If the restored row is active, run the maintained [Revoke operation](one-mac-authority.md#issue-revoke-or-replace)
 with that intent and obtain its verified receipt. Use Reissue only from the
 verified revoked intent when a fresh bearer is needed. Use new private output
 paths and leave both histories intact. If the intent, row, or outcome cannot
