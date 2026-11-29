@@ -1,0 +1,16 @@
+{
+  "producer_run": 46255264292,
+  "producer_commit": "e19ee84e40a86689a852658df0c1ca8607c2bc49",
+  "producer_workflow_id": 434172980,
+  "producer_workflow_path": ".github/workflows/qualify-zentral-forward.yml",
+  "repository": "nathanmcnulty/azd-santa",
+  "repository_id": 1380399702,
+  "artifact_name": "santa-zentral-forward-core",
+  "artifact_digest": "sha256:86aa0b2b97f2f48ccff28f54b338a2bb162503849862dd44d2769ad8066afca9",
+  "image_archive_sha256": "1acf9e23ae4296e26f895e3be3b76ae397f10461a54b412c6dd83e994f742c44",
+  "image_id": "sha256:09a2c01181d3fd975f36738608ca776f3a8a932002fa8e0fd2e9255ac83926ac",
+  "kombu": {
+    "kombu_version": "5.4.2",
+    "kombu_mixins_sha256": "63ae0460f89972e530f838a6a1eafdcf4ae41384e1377ee61e8bcca3c036c5d9"
+  }
+}

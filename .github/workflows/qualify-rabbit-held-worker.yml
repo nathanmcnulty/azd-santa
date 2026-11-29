@@ -1,0 +1,71 @@
+name: Qualify held RabbitMQ worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: 'Exact artifact ID from the reviewed producer run'
+        required: true
+        type: string
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  held-worker:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'qualify-rabbit-held-worker' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Stage explicitly selected images and qualify one held delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_ARTIFACT: ${{ inputs.artifact_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="$DISPATCH_ARTIFACT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            artifact=$(jq -er '.pull_request.body | split("\n") | map(rtrimstr("\r") |
+              select(startswith("RabbitMQ fixture artifact: ")) | ltrimstr("RabbitMQ fixture artifact: ")) |
+              select(length == 1) | .[0]' "$GITHUB_EVENT_PATH")
+          fi
+          [[ "$artifact" =~ ^[0-9]{1,18}$ ]]
+          lock=tests/rabbit_held_worker_provenance.json
+          producer=$(jq -er .producer_run "$lock")
+          zip_sha=$(jq -er .artifact_digest "$lock")
+          archive_sha=$(jq -er .image_archive_sha256 "$lock")
+          image=$(jq -er .image_id "$lock")
+          work=$(mktemp -d "$RUNNER_TEMP/santa-held.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$producer" > "$work/run.json"
+          timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > "$work/artifact.json"
+          python3 -B tests/rabbit_held_worker_fixture.py --verify-provenance \
+            "$artifact" "$work/run.json" "$work/artifact.json"
+          timeout 180s gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$work/artifact.zip"
+          printf '%s  %s\n' "${zip_sha#sha256:}" "$work/artifact.zip" | sha256sum --check
+          timeout 90s unzip -p "$work/artifact.zip" target-image.tar.gz > "$work/target-image.tar.gz"
+          printf '%s  %s\n' "$archive_sha" "$work/target-image.tar.gz" | sha256sum --check
+          timeout 15s docker image ls --all --no-trunc --quiet > "$work/images"
+          if grep -Fx -- "$image" "$work/images"; then
+            echo 'The selected image was already loaded' >&2
+            exit 1
+          fi
+          timeout 180s docker load --input "$work/target-image.tar.gz" | tee "$work/load.log"
+          grep -Fx -- "Loaded image ID: $image" "$work/load.log"
+          rabbit=$(jq -er .rabbitmq experiments/server/dependency-images.lock.json)
+          [[ "$rabbit" =~ ^rabbitmq@sha256:[a-f0-9]{64}$ ]]
+          timeout 90s docker pull "$rabbit"
+          printf 'Source %s, artifact %s, archive sha256:%s\n' "$(git rev-parse HEAD)" "$artifact" "$archive_sha"
+          timeout --signal=INT 115s python3 -B tests/rabbit_held_worker_fixture.py

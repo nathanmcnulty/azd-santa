@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path, PurePosixPath
+import signal
 import sys
 import tarfile
 import time
@@ -81,4 +82,6 @@ def run(root):
 
 
 if __name__ == '__main__':
+    # Let the owned-container contexts unwind when the hosted timeout sends TERM.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     run(Path(sys.argv[1]))

@@ -53,3 +53,25 @@ must additionally exercise real synchronous callback/ack failure and swallowed
 connection errors, ConsumerProducerMixin publish/ack ordering, late prefetched
 delivery requeue, reconnect/dead-broker deadline, normal crash/restart behavior,
 and final broker queue counts after all publishers/workers exit.
+
+## Held delivery against real RabbitMQ
+
+The opt-in **Qualify held RabbitMQ worker** workflow takes an explicit GitHub
+Actions artifact ID. To run on a same-repository draft PR, put the ID on a
+line beginning with `RabbitMQ fixture artifact: ` in the PR body, then apply the
+`qualify-rabbit-held-worker` label. The reviewed provenance file pins the
+successful producer run, workflow and source commit, the artifact name and
+ZIP digest, the inner archive and image ID, and the expected Kombu version
+and mixin hash. The workflow requires an available artifact matching those
+pins, verifies that Docker loaded the image during the run, and has no
+default artifact. A replacement producer or image requires review of the pins.
+
+The probe shares only the pinned broker's isolated network namespace, uses
+fresh credentials and publishes no ports. RabbitMQ reports one unacknowledged
+synthetic delivery before TERM. The callback acknowledges it after observing
+TERM, the worker exits cleanly, and RabbitMQ independently reports zero ready
+and unacknowledged messages after disconnect. The receipt records the exact
+worker image ID, Kombu version and mixin hash, lifecycle helper hash, and
+RabbitMQ digest. This covers the real AMQP acknowledgment of one delivery in
+the lifecycle helper. Application parent supervision, Celery, and backup
+acceptance remain separate gates.
