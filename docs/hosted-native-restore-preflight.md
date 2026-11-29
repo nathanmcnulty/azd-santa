@@ -1,7 +1,7 @@
 # Hosted native ciphertext restore preflight
 
-**Disposition: stopped at the producer guest identity prerequisite.** The
-requested exact capture and physical PostgreSQL restore were unexecuted.
+The producer guest identity gate has an established hosted synthetic fixture.
+The physical PostgreSQL restore remains pending.
 
 The public base is
 [`61e271058ad04a3bc263e76bd2091f0c819801e5`](https://github.com/nathanmcnulty/azd-santa/commit/61e271058ad04a3bc263e76bd2091f0c819801e5).
@@ -24,22 +24,30 @@ The controller pins Zentral source `88e67b3ce49033aab028029937a6e14f7c489073`.
   the selected resource ID and the VM instance ID. The producer disables
   proxies and redirects and offers no synthetic identity input. The stop,
   capture, final capture readback and resume authorization paths also call
-  the guard. The authorized hosted scope supplies no Azure workload identity.
+  the guard.
 - The separate reader gate at
   [`compatibility`](https://github.com/nathanmcnulty/azd-santa/blob/61e271058ad04a3bc263e76bd2091f0c819801e5/experiments/server/restore_quarantine.py#L84-L95)
   still requires historical producer digest
   `c61618d81dc53c1d9bbfad31526757be47bd88760ff12b7683cbdb4e51c86e78`.
   A fixture-only reader digest substitution would occur after capture and
-  cannot satisfy the earlier producer prerequisite.
+  applies independently of the producer prerequisite.
 
-The producer source and pins were checked offline. An offline unavailable
-transport fixture confirmed that the exact host identity function propagates
-the metadata failure. No metadata request left the process, and the fixture
-provided no identity response. There is no hosted identity result for this
-attempt.
+An offline test with unavailable transport confirmed that the exact producer
+propagates metadata failure. A previous
+[hosted rehearsal, run 46255264292](https://github.com/nathanmcnulty/azd-santa/actions/runs/46255264292)
+used the pinned `SyntheticMetadata` handler with two fixed fixture IDs and
+exercised the actual producer. This makes the offline result a negative test
+for the guard.
 
-No recipient keys, runtime services, or ciphertext were created. The
-same-ciphertext rejection and authenticated quarantine, original-generation
-resume, physical PostgreSQL copy, fresh census, and target-only mutation check
-remain open. Production code, reader policy and the opt-in workflow received
-no changes. This preflight grants no restore admission or current authority.
+The opt-in `synthetic_identity` input reuses that handler and invokes the
+unchanged producer's identity function from both systemd views. The fixed
+address is assigned inside a run-owned loopback-only network namespace. The
+listener and probes receive empty environments. No external metadata route
+is present in that namespace. The workflow then executes the existing
+volatile ext4 and output preflights.
+
+The identity and mount preflight creates no recipient keys, runtime services,
+or ciphertext. The same-ciphertext rejection and authenticated quarantine,
+original-generation resume, physical PostgreSQL copy, fresh census, and
+target-only mutation check remain open. This preflight grants no restore
+admission or current authority.
