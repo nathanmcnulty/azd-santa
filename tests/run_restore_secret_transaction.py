@@ -304,7 +304,7 @@ def run(root):
         with socket.socket(socket.AF_UNIX) as endpoint:
             endpoint.bind(str(recovery_socket))
 
-        def run_worker(request):
+        def run_worker(request, *, drop_reply=False):
             local_preview = type(request) is bytes
             raw = request if local_preview else blob.encoded(request)
             if local_preview:
@@ -367,6 +367,9 @@ def run(root):
                 else:
                     reply = database_command.dispatch(raw, directory=directory if is_apply else None,
                         carrier_root=carrier_root, recipient_root=recipient_root, _boot=read_boot)
+                if drop_reply:
+                    assert is_apply and reply['state'] == 'committed'
+                    return subprocess.CompletedProcess(args, 0, b'')
                 return subprocess.CompletedProcess(args, 0, blob.encoded(reply) + b'\n')
 
             with patch.object(worker, 'WORKER_SOCKET', target.socket_dir):
@@ -410,7 +413,7 @@ def run(root):
                 plan_digest=preview['plan_digest'], review_sha256=published(stage, baseline, context)['review_sha256'])
             return True
 
-        def sealed_apply(stage, baseline, preview):
+        def sealed_apply(stage, baseline, preview, *, drop_reply=False):
             selected_job = job()
             options = secret_options if stage == 'rewrap' else dict(cutoff=cutoff)
             inputs = published(stage, baseline)
@@ -548,14 +551,25 @@ def run(root):
                 raw = operator_approval.apply_request(selected_job, host, offer, plan, receipt, signing_key=signer,
                     fingerprint_key=KEY, offer_sha256=pin, plan_sha256=plan_sha,
                     approved_plan_digest=selection['plan_digest'], public_key_sha256=public_pin)
+            signed_request = json.loads(raw)
             try:
-                result = run_worker(json.loads(raw))
+                if drop_reply:
+                    reject(lambda: run_worker(signed_request, drop_reply=True), blob.RetentionRejected)
+                    result = None
+                else:
+                    result = run_worker(signed_request)
+                    assert result['plan_sha256'] == selection['plan_digest']
             finally:
                 writer.ensure_connection()
                 observer.ensure_connection()
-            assert result['plan_sha256'] == selection['plan_digest']
             assert not recipient_key.exists() and (recipient_key.parent / 'consumed.json').is_file()
-            reject(lambda: apply_file(receipt), sealed.InputRejected)
+            persisted = observe()
+            try:
+                reject(lambda: run_worker(signed_request), sealed.InputRejected)
+            finally:
+                writer.ensure_connection()
+                observer.ensure_connection()
+            assert observe().receipt['fingerprint'] == persisted.receipt['fingerprint']
             return result
 
         def unchanged(baseline):
@@ -630,9 +644,9 @@ def run(root):
             cursor.execute("UPDATE stores_store SET description='description'")
         unchanged(baseline)
         assert not list(directory.iterdir())
-        applied = sealed_apply('rewrap', baseline, reviewed_plan)
+        sealed_apply('rewrap', baseline, reviewed_plan, drop_reply=True)
+        applied = job().inspect(directory, fingerprint_key=KEY)
         assert applied['stages'] == {'rewrap': 'committed', 'quarantine': 'pending'}
-        assert applied['state'] == 'committed' and applied['database_changed']
         assert not applied['activation_allowed'] and not applied['current_authority_established']
         with observer.cursor() as cursor:
             cursor.execute("SELECT backend_kwargs #>> '{request_timeout}' FROM stores_store WHERE id=%s", (STORE,))
@@ -695,6 +709,7 @@ def run(root):
         print('Verified sealed SAS delivery to distinct sender and receiver boots before both database steps')
         print('Verified receiver files fed both PostgreSQL steps and changed files or plans failed before writes')
         print('Verified signed operator approval before both isolated PostgreSQL writes')
+        print('Verified committed rewrap by journal and PostgreSQL readback after a missing worker reply, with replay denied')
         print('Verified administrator reissue preview against the exact committed PostgreSQL census')
         print('Reopened and consumed boot-local recipients for both PostgreSQL writes')
         print('The guest command applied both signed stages through its local Django connections')

@@ -45,6 +45,15 @@ Detailed evidence: [private installation](private-vm-installation.md),
 to their exact source, image and layout; passing source tests does not qualify
 a rebuilt image or a physical Mac.
 
+The [synthetic signed transaction fixture](../tests/run_restore_secret_transaction.py)
+exercises a missing worker reply after the local database command commits
+rewrap and records its receipt. It checks the journal, reads the rewrapped
+values through an independent PostgreSQL connection, and rejects replay of
+the same signed request. Activation stays closed. This adds a fault case to
+the fixture alongside the historical signed authority drill above.
+[Independent tooling distribution qualification](offhost-ciphertext-retention.md)
+remains a separate gate.
+
 The retired HTTPS pilot passed ARM ownership, DNS resolution, TLS and one native
 sync in a restricted window. Its OS disk was preserved in a separate private
 Azure snapshot. Azure recreated an equivalent managed disk from that snapshot
