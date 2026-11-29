@@ -90,6 +90,13 @@ objects. References into `pg_catalog`, other `pg_*` namespaces,
 fall outside the census become private `unreviewed_reference` blockers.
 A custom table access method is one example. Unresolved identities also stop
 collection. The extension catalog supplies the existing extension observations.
+The same preflight blocks custom tablespaces referenced by an inventoried
+relation or by the current database's default. PostgreSQL stores these shared
+references in the relation and database catalogs, outside the dependency walk.
+The name alone does not attest the tablespace location or settings.
+[Relation catalog](https://www.postgresql.org/docs/18/catalog-pg-class.html)
+[Database catalog](https://www.postgresql.org/docs/18/catalog-pg-database.html)
+
 PostgreSQL's automatic dependency from a generated TOAST index to its own heap
 is treated as internal storage. These checks run before application row reads
 and prevent comparison even when two object names match. Recollect older
@@ -131,7 +138,9 @@ order, rollback/redaction, exact coverage, changes, unsupported objects and
 limits. The Linux check uses the pinned PostgreSQL 18 image with Docker networking
 disabled. It checks the exact outbound reference query and runs the full
 collector through a private Unix socket with Django 5.2.18 and psycopg2-binary
-2.9.11. The test pins those versions to the reviewed
+2.9.11. The SQL check includes a custom index tablespace, a custom database
+default tablespace, and an unused custom tablespace. The test pins the Python
+package versions to the reviewed
 [Zentral constraints](https://github.com/zentralopensource/zentral/blob/88e67b3ce49033aab028029937a6e14f7c489073/requirements_constraints.txt).
 The fixture uses Django's real auth and contenttypes migrations and synthetic
 Santa app labels and models. It checks migration graph and applied rows, exact
