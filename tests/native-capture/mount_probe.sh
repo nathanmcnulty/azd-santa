@@ -11,6 +11,7 @@ install -d -m 0700 "$root"
 volumes=()
 unit=
 scratch=
+scratch_mounted=false
 docker=(docker --host unix:///var/run/docker.sock)
 cleanup() {
   local result=$?
@@ -19,6 +20,7 @@ cleanup() {
     timeout 30s "${docker[@]}" volume rm "${volumes[@]}" >/dev/null || result=1
   fi
   if [[ -n "$unit" ]]; then rm -f -- "$unit" || result=1; fi
+  if "$scratch_mounted"; then umount -- "$scratch" || result=1; fi
   if [[ -n "$scratch" ]]; then rmdir -- "$scratch" || result=1; fi
   rm -rf -- "$root" || result=1
   if ((result == 0)); then echo 'Mount preflight scratch and six fixture volumes removed'; fi
@@ -28,6 +30,8 @@ trap cleanup EXIT
 work=$(mktemp -d "$root/mount.XXXXXXXX")
 unit=$(mktemp /etc/systemd/system/santa-mount-probe.XXXXXXXX)
 scratch=$(mktemp -d /run/santa-native-mount.XXXXXXXX)
+mount -t tmpfs -o size=2g,mode=0700,noswap,nosuid,nodev,noexec tmpfs "$scratch"
+scratch_mounted=true
 project=santa-mount-${work##*.}
 install -m 0600 "$producer/experiments/server/cold_backup.py" "$work/cold_backup.py"
 install -m 0600 "$repo/tests/native-capture/mount_probe.py" "$work/mount_probe.py"
