@@ -84,7 +84,12 @@ function New-SantaAzureSelectionFailure {
 function Get-SantaAzureSelectionCheck {
     param([Exception]$Exception)
     $check = $Exception.Data['SantaAzureSelectionCheck']
-    if ($check -is [string] -and $check -cin @('account', 'group', 'vm', 'binding')) { $check }
+    if ($check -isnot [string]) { return }
+    foreach ($allowedCheck in @('account', 'group', 'vm', 'binding')) {
+        if ([string]::Equals($check, $allowedCheck, [StringComparison]::Ordinal)) {
+            return $allowedCheck
+        }
+    }
 }
 
 function Read-SantaAzureSelection {

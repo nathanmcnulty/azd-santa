@@ -122,17 +122,21 @@ Describe 'Machine-produced installation readiness and binding' {
             Test-Path $arguments.InstallationReceiptPath | Should -BeFalse
             Test-Path $arguments.OperatorBindingPath | Should -BeFalse
         }
-        It 'keeps unknown selection errors generic even when their data contains a purported check' {
+        It 'keeps unknown selection errors generic for <Case>' -ForEach @(
+            @{ Case = 'an unknown check'; Check = 'synthetic-unknown-check' }
+            @{ Case = 'an account check containing NUL'; Check = "acc`0ount" }
+        ) {
+            $script:unknownSelectionCheck = $Check
             Mock Assert-SantaSetupAzureTarget {
                 $failure = [InvalidOperationException]::new('synthetic-unknown-exception')
-                $failure.Data['SantaAzureSelectionCheck'] = 'synthetic-unknown-check'
+                $failure.Data['SantaAzureSelectionCheck'] = $script:unknownSelectionCheck
                 throw $failure
             }
             try { Complete-SantaBackendInstallation @arguments; throw 'Expected selection failure.' }
             catch {
                 $_.Exception.Data['SantaInstallationPhase'] | Should -BeExactly 'azure-selection'
                 $_.Exception.Data.Contains('SantaAzureSelectionCheck') | Should -BeFalse
-                $_.Exception.Message | Should -Not -Match 'synthetic-unknown|Azure selection check'
+                $_.Exception.Message | Should -BeExactly 'Deployment is not ready for operator setup (phase: azure-selection). Preserve local artifacts and inspect the same installation; no setup action was submitted.'
                 $_.Exception.InnerException | Should -BeNullOrEmpty
             }
             Should -Invoke Invoke-SantaSetupAzJson -Times 0 -Exactly
