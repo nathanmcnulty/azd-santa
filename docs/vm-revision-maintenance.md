@@ -171,7 +171,7 @@ app containers, checks the actual forward plan before migrating, verifies the
 restricted runtime role and admits the new generation through the maintained
 supervisor. Verify loopback readiness, migrations, data census, queues and
 indexed state. Verify Trusted Launch Secure Boot and vTPM after boot. Refresh
-the candidate operator binding from the observed receipt's
+the candidate operator binding from the successful Observe result's nested receipt
 `compose_path`, `compose_sha256` and `image_id` using
 `Complete-SantaBackendInstallation` from the integrated checkout. Keep the original
 binding. Use a separately approved bounded window for TLS, human MFA and the

@@ -69,33 +69,6 @@ Use the [one-Mac credential and delivery sequence](one-mac-authority.md) for
 issuance, rotation and the independent Defender evidence. The selector below
 is shared by Preview, Apply, Observe and Remove.
 
-From the repository root, use [the enrollment command](pilot-enrollment-transport.md)
-with its default Plan action. Supply the private deployment binding, cached Azure
-account, administrator username/email, exact Mac serial and hardware UUID, and
-an absent private output path. Explicit Create produces the credential-bearing
-profile.
-
-```powershell
-$enrollment = @{
-    DeploymentBindingPath = $bindingPath
-    Account               = $azureAccount
-    Serial                = $macSerial
-    HardwareUuid          = $macHardwareUuid
-    OperatorUsername      = $operator
-    OperatorEmail         = $operatorEmail
-    PrivateOutputPath     = $privateProfile
-}
-./experiments/server/Invoke-SantaPilotEnrollment.ps1 @enrollment
-# After approving the plan and confirming human MFA on this runtime:
-./experiments/server/Invoke-SantaPilotEnrollment.ps1 @enrollment -Action Create -ReadbackOnUnknown
-```
-
-Reconcile any unknown attempt before another Create. Prepare and review the
-exact provider material using the [offline plan](provider-profile-planning.md).
-Use the maintained qualification generator in that sequence to bind the
-private export and the operator-supplied source review. The current export-to-Intune sequence requires live
-qualification on the selected VM and Mac.
-
 In PowerShell, keep the exact selector together for all four Intune actions.
 
 ```powershell
@@ -113,24 +86,14 @@ $target = @{
 $before = ./scripts/Invoke-SantaIntuneSyncProfile.ps1 @target -Action Inspect
 ```
 
-Inspect previews the current payload digest and validates the existing profile,
-assignment and sole group member. After reviewing the offline plan and digest,
-the explicitly approved write is:
-
-```powershell
-./scripts/Invoke-SantaIntuneSyncProfile.ps1 @target -Action Apply `
-  -ExpectedCurrentProfileSha256 $before.currentProfileSha256 -ExpectedSyncOrigin $origin `
-  -ProviderProfilePath $privateProfile -QualificationPath $qualification `
-  -ReviewEvidencePath $sourceReview -CheckpointPath $applyIntent
-```
-
-Use a fresh absolute checkpoint path for a new reviewed operation. If PATCH
-may have started, use `-Action Observe -CheckpointPath $applyIntent` with the
-same selector. Observe reads back that operation without replay. Confirm
-effective Monitor mode and sync on the selected Mac independently of Graph
-readback. The retired pilot proved policy receipt, controlled execution and a
-blocked-event counter. Full event indexing, retention and credential rotation
-remain open. [Publisher contract](intune-sync-profile-publisher.md) ·
+Inspect reads the current payload digest and verifies the owned profile,
+assignment and sole member. Use the [one-Mac profile sequence](one-mac-authority.md#review-and-deliver-the-owned-profile)
+with this selector for Preview, Apply and observation after an uncertain PATCH.
+Verify effective Monitor mode and native sync on the selected Mac using the
+independent endpoint sequence. The retired pilot proved policy receipt,
+controlled execution and a blocked-event counter. Full event indexing,
+retention and native credential rotation on the selected revision remain
+open. [Publisher contract](intune-sync-profile-publisher.md) ·
 [Native pilot evidence](native-pilot-delivery-qualification.md)
 
 ## 4. Remove sync and close the window

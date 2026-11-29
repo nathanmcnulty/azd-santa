@@ -27,9 +27,12 @@ profiles and baseline pin.
    ```powershell
    Import-Module ./experiments/server/SetupTransport.psm1 -Force
    $outputs = Get-Content -LiteralPath $originalBindingPath -Raw | ConvertFrom-Json -AsHashtable
-   $outputs.ComposePath = $guestObservation.compose_path
-   $outputs.ComposeSha256 = $guestObservation.compose_sha256
-   $outputs.ImageId = $guestObservation.image_id
+   if (-not $guestObservation.guest_verified -or $guestObservation.state -cne 'candidate-loopback-ready') {
+       throw 'Verify the selected candidate with guest-observe before creating its binding.'
+   }
+   $outputs.ComposePath = $guestObservation.receipt.compose_path
+   $outputs.ComposeSha256 = $guestObservation.receipt.compose_sha256
+   $outputs.ImageId = $guestObservation.receipt.image_id
    Complete-SantaBackendInstallation -InstallationOutputs $outputs -DeploymentId $deploymentId `
      -InstallationReceiptPath $candidateInstallReceipt -OperatorBindingPath $candidateBindingPath
    ```
