@@ -8,6 +8,36 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/instanceView/read; Microsoft.Compute/virtualMachines/write; Microsoft.Compute/virtualMachines/runCommand/action; Microsoft.Compute/disks/read; Microsoft.Compute/snapshots/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/subnets/read",
+      "principal": "Explicit selected cached Azure CLI user with existing maintenance rights",
+      "phase": "deployment",
+      "feature": "optional-private-vm-generation-maintenance",
+      "defaultEnabled": false,
+      "scope": "Exact owned deallocated pilot VM, its two pinned managed OS disks, original private snapshot and closed network",
+      "rationale": "Plan is local by default. Explicit Apply refreshes the selected resources, records exclusive intent and submits one Azure CLI OS-disk update. Observe reads attachment without replay. Explicit guest stages and readback use bounded Run Command on the selected VM and validate the boot disk with IMDS. This workflow makes no permission grant or ingress change.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "experiments/server/vm_revision_maintenance.py",
+          "sha256": "ccbf06f60d8837679edd7e6ae66edefffa684010f8affde464f3dbfdff798541"
+        },
+        {
+          "path": "experiments/server/vm_candidate_runtime.py",
+          "sha256": "274aefaab886f82feecf57e682e83efc67d5aeba19aa65745339ce9ea22d34b4"
+        },
+        {
+          "path": "experiments/server/vm_revision_operator.py",
+          "sha256": "8cd39a6260722820fac85a7ba7c8a7421efe2a4465d2d1244745cb87553cccca"
+        },
+        {
+          "path": "experiments/server/vm_revision_operator_guest.py",
+          "sha256": "98c83045eb2744d68b072ada00814c2f9620e3f241d99c70f38f04adac59b4f9"
+        }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
       "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit selected cached Azure CLI user (existing rights only)",
       "phase": "deployment",
