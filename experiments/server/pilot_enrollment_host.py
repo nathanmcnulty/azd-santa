@@ -61,7 +61,12 @@ except BaseException:
     assert len(records) == 1 and len(records[0]) <= 4096
     envelope = host.loads(records[0][len('SANTA_PILOT_ENVELOPE:'):])
     digest = hashlib.sha256(json.dumps(enrollment, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')).hexdigest()
-    assert set(envelope) == {'scope', 'context_sha256', 'recipient_sha256', 'configuration_id', 'enrollment_id', 'ciphertext_base64'}
-    assert envelope['scope'] == 'azd-santa-pilot-enrollment-v1' and envelope['context_sha256'] == digest
+    if enrollment.get('action') == 'revoke':
+        assert set(envelope) == {'scope', 'context_sha256', 'configuration_id', 'enrollment_id', 'revoked'}
+        assert envelope['scope'] == 'santa-pilot-revocation-v1' and envelope['revoked'] is True
+    else:
+        assert set(envelope) == {'scope', 'context_sha256', 'recipient_sha256', 'configuration_id', 'enrollment_id', 'ciphertext_base64'}
+        assert envelope['scope'] == 'azd-santa-pilot-enrollment-v1'
+    assert envelope['context_sha256'] == digest
     print(records[0])
     print('SANTA_PILOT_DONE:' + digest)

@@ -1,7 +1,7 @@
 # Managing the owned Santa sync profile
 
 `scripts/Invoke-SantaIntuneSyncProfile.ps1` defaults to `-Action Disabled` and
-makes no requests. `Inspect`, `Apply`, `Remove`, and `Observe` use an already authenticated
+makes no requests. `Inspect`, `Preview`, `Apply`, `Remove`, and `Observe` use an already authenticated
 Microsoft Graph delegated context; this command never signs in or requests consent.
 Use PowerShell 7.6 and Microsoft.Graph.Authentication in a dedicated process with
 no concurrent Graph work. It temporarily sets SDK MaxRetry=0 and ClientTimeout=30,
@@ -13,6 +13,11 @@ five-profile ownership receipt. Inspection verifies complete unpaginated members
 exactly one Mac, the device identity, one owned configuration, and its sole unchanged
 group assignment. It returns a current payload SHA-256 for review. It does not
 retrieve or report endpoint health.
+
+Use `-Action Preview` with the reviewed provider inputs below to read and
+merge the exact owned profile. It produces the current and proposed digests
+without a PATCH. Pass the proposed digest in `-ExpectedProposedProfileSha256`
+to bind Apply to the reviewed merge. [One-Mac sequence](one-mac-authority.md)
 
 For explicit `-Action Apply`, also supply `-ExpectedCurrentProfileSha256`,
 `-ExpectedSyncOrigin`, `-ProviderProfilePath`, `-QualificationPath`,
