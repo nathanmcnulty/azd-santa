@@ -5,7 +5,7 @@ Describe 'Windows Santa recovery recipient export' -Skip:(-not $IsWindows) {
         $key = [Security.Cryptography.RSA]::Create(3072)
         $purpose = 'Santa Windows recovery key test'
         $phrase = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) + 'é'
-        $python = (Get-Command python -CommandType Application -ErrorAction Stop).Source
+        $python = (Get-Command python -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
         $passphrase = ConvertTo-SecureString $phrase -AsPlainText -Force
         $protectedPath = Join-Path $TestDrive 'recipient.dpapi'
         $privateKey = $key.ExportPkcs8PrivateKey()
