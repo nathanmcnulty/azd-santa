@@ -91,6 +91,77 @@ Describe 'Machine-produced installation readiness and binding' {
             (Get-Content $arguments.InstallationReceiptPath -Raw) | Should -Not -Match 'recipient|username|password|setup_url|private_key'
             Should -Invoke Invoke-SantaSetupAzJson -Times 7 -Exactly # preflight + read-only command + fresh binding preflight
         }
+        It 'reports <Check> without reaching transport or writing local artifacts' -ForEach @(
+            @{ Check = 'account'; Calls = 1 }
+            @{ Check = 'group'; Calls = 2 }
+            @{ Check = 'vm'; Calls = 3 }
+            @{ Check = 'binding'; Calls = 3 }
+        ) {
+            Set-ReadyAzureMock
+            if ($Check -eq 'binding') {
+                Mock Invoke-SantaSetupAzJson {
+                    @{ id = $script:installerFacts.SubscriptionId; state = 'Enabled'
+                        tenantId = '44444444-4444-4444-8444-444444444444' }
+                } -ParameterFilter { $Arguments[0] -eq 'account' }
+            } else {
+                $script:failedSelector = $Check
+                Mock Invoke-SantaSetupAzJson { throw 'synthetic-cli-body synthetic-token' } -ParameterFilter {
+                    $Arguments[0] -eq $script:failedSelector
+                }
+            }
+            try { Complete-SantaBackendInstallation @arguments; throw 'Expected selection failure.' }
+            catch {
+                $_.Exception.Data['SantaInstallationPhase'] | Should -BeExactly 'azure-selection'
+                $_.Exception.Data['SantaAzureSelectionCheck'] | Should -BeExactly $Check
+                $_.Exception.Message | Should -Match "Azure selection check: $Check"
+                $_.Exception.Message | Should -Not -Match 'synthetic-cli-body|synthetic-token|44444444|11111111'
+                $_.Exception.InnerException | Should -BeNullOrEmpty
+            }
+            Should -Invoke Invoke-SantaSetupAzJson -Times $Calls -Exactly
+            Should -Invoke Invoke-SantaSetupAzJson -Times 0 -Exactly -ParameterFilter { $Arguments[1] -eq 'run-command' }
+            Test-Path $arguments.InstallationReceiptPath | Should -BeFalse
+            Test-Path $arguments.OperatorBindingPath | Should -BeFalse
+        }
+        It 'keeps unknown selection errors generic for <Case>' -ForEach @(
+            @{ Case = 'an unknown check'; Check = 'synthetic-unknown-check' }
+            @{ Case = 'an account check containing NUL'; Check = "acc`0ount" }
+        ) {
+            $script:unknownSelectionCheck = $Check
+            Mock Assert-SantaSetupAzureTarget {
+                $failure = [InvalidOperationException]::new('synthetic-unknown-exception')
+                $failure.Data['SantaAzureSelectionCheck'] = $script:unknownSelectionCheck
+                throw $failure
+            }
+            try { Complete-SantaBackendInstallation @arguments; throw 'Expected selection failure.' }
+            catch {
+                $_.Exception.Data['SantaInstallationPhase'] | Should -BeExactly 'azure-selection'
+                $_.Exception.Data.Contains('SantaAzureSelectionCheck') | Should -BeFalse
+                $_.Exception.Message | Should -BeExactly 'Deployment is not ready for operator setup (phase: azure-selection). Preserve local artifacts and inspect the same installation; no setup action was submitted.'
+                $_.Exception.InnerException | Should -BeNullOrEmpty
+            }
+            Should -Invoke Invoke-SantaSetupAzJson -Times 0 -Exactly
+            Test-Path $arguments.InstallationReceiptPath | Should -BeFalse
+            Test-Path $arguments.OperatorBindingPath | Should -BeFalse
+        }
+        It 'reports a failed fresh binding preflight and retains the existing receipt' {
+            Set-ReadyAzureMock
+            $script:accountReads = 0
+            Mock Invoke-SantaSetupAzJson {
+                $script:accountReads++
+                if ($script:accountReads -eq 2) { throw 'synthetic-second-read-token' }
+                @{ id = $script:installerFacts.SubscriptionId; tenantId = $script:installerFacts.TenantId; state = 'Enabled' }
+            } -ParameterFilter { $Arguments[0] -eq 'account' }
+            try { Complete-SantaBackendInstallation @arguments; throw 'Expected binding preflight failure.' }
+            catch {
+                $_.Exception.Data['SantaInstallationPhase'] | Should -BeExactly 'binding'
+                $_.Exception.Data['SantaAzureSelectionCheck'] | Should -BeExactly 'account'
+                $_.Exception.Message | Should -Not -Match 'synthetic-second-read-token'
+                $_.Exception.InnerException | Should -BeNullOrEmpty
+            }
+            Should -Invoke Invoke-SantaSetupAzJson -Times 5 -Exactly
+            Test-Path $arguments.InstallationReceiptPath | Should -BeTrue
+            Test-Path $arguments.OperatorBindingPath | Should -BeFalse
+        }
         It 'fails closed before persistence when source context runtime or readiness do not match' {
             Set-ReadyAzureMock
             foreach ($case in @('context', 'source', 'runtime', 'uninitialized')) {

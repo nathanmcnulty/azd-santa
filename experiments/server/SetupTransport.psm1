@@ -70,6 +70,36 @@ function Invoke-SantaSetupAzJson {
     catch { throw 'Azure response was not complete JSON; outcome requires inspection.' }
 }
 
+function New-SantaAzureSelectionFailure {
+    param([ValidateSet('account', 'group', 'vm', 'binding')][string]$Check, [switch]$BindingPreflight)
+    $message = if ($BindingPreflight) {
+        "Deployment is not ready for operator setup (Azure selection check: $Check). No binding was written; no setup action was submitted."
+    } else {
+        "Selected Azure target verification failed (check: $Check)."
+    }
+    $failure = [InvalidOperationException]::new($message)
+    $failure.Data['SantaAzureSelectionCheck'] = $Check
+    $failure
+}
+
+function Get-SantaAzureSelectionCheck {
+    param([Exception]$Exception)
+    $check = $Exception.Data['SantaAzureSelectionCheck']
+    if ($check -isnot [string]) { return }
+    foreach ($allowedCheck in @('account', 'group', 'vm', 'binding')) {
+        if ([string]::Equals($check, $allowedCheck, [StringComparison]::Ordinal)) {
+            return $allowedCheck
+        }
+    }
+}
+
+function Read-SantaAzureSelection {
+    param([scriptblock]$ReadAzure, [string[]]$Arguments)
+    # The first argument is a fixed selector supplied by the caller below.
+    try { & $ReadAzure -Arguments $Arguments }
+    catch { throw (New-SantaAzureSelectionFailure $Arguments[0]) }
+}
+
 function Get-SantaPrivateVmDeploymentTarget {
     [CmdletBinding()]
     param([Parameter(Mandatory)][guid]$SubscriptionId,
@@ -78,17 +108,17 @@ function Get-SantaPrivateVmDeploymentTarget {
     $b = @{ SubscriptionId = $SubscriptionId.ToString(); EnvironmentName = $EnvironmentName
         ResourceGroup = "rg-azd-santa-vm-$EnvironmentName"; VmName = 'vm-santa-lab' }
     $b.VmId = "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)/providers/Microsoft.Compute/virtualMachines/$($b.VmName)"
-    $account = & $read -Arguments @('account', 'show', '--subscription', $b.SubscriptionId)
+    $account = Read-SantaAzureSelection $read @('account', 'show', '--subscription', $b.SubscriptionId)
     $guidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    if ($account.id -ine $b.SubscriptionId -or $account.tenantId -cnotmatch $guidPattern -or $account.state -cne 'Enabled') { throw 'Cached selected enabled subscription unavailable.' }
-    $group = & $read -Arguments @('group', 'show', '--subscription', $b.SubscriptionId, '--name', $b.ResourceGroup)
+    if ($account.id -ine $b.SubscriptionId -or $account.tenantId -cnotmatch $guidPattern -or $account.state -cne 'Enabled') { throw (New-SantaAzureSelectionFailure 'account') }
+    $group = Read-SantaAzureSelection $read @('group', 'show', '--subscription', $b.SubscriptionId, '--name', $b.ResourceGroup)
     if ($group.id -ine "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)" -or
         $group.tags.'azd-solution' -cne 'azd-santa' -or $group.tags.purpose -cne 'synthetic-vm-lab' -or
-        $group.tags.'azd-env-name' -cne $b.EnvironmentName) { throw 'Selected group is not the tagged private pilot.' }
-    $vm = & $read -Arguments @('vm', 'show', '--subscription', $b.SubscriptionId, '--resource-group', $b.ResourceGroup, '--name', $b.VmName)
+        $group.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'group') }
+    $vm = Read-SantaAzureSelection $read @('vm', 'show', '--subscription', $b.SubscriptionId, '--resource-group', $b.ResourceGroup, '--name', $b.VmName)
     if ($vm.id -ine $b.VmId -or $vm.vmId -cnotmatch $guidPattern -or $vm.provisioningState -cne 'Succeeded' -or
         $vm.tags.'azd-solution' -cne 'azd-santa' -or $vm.tags.purpose -cne 'synthetic-vm-lab' -or
-        $vm.tags.'azd-env-name' -cne $b.EnvironmentName) { throw 'Selected VM identity/tags/provisioning binding failed.' }
+        $vm.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'vm') }
     $b.TenantId = $account.tenantId; $b.VmInstanceId = $vm.vmId
     $b
 }
@@ -100,7 +130,7 @@ function Assert-SantaSetupAzureTarget {
     if ($ReadAzure) { $selection.ReadAzure=$ReadAzure }
     $actual = Get-SantaPrivateVmDeploymentTarget @selection
     foreach ($name in @('TenantId', 'SubscriptionId', 'ResourceGroup', 'VmName', 'VmId', 'VmInstanceId')) {
-        if ($actual[$name] -ine $b[$name]) { throw 'Selected cached ARM target differs from expected deployment binding.' }
+        if ($actual[$name] -ine $b[$name]) { throw (New-SantaAzureSelectionFailure 'binding') }
     }
 }
 
@@ -178,6 +208,10 @@ function New-SantaOperatorDeploymentBinding {
             ControlPlane = 'selected-account-group-vm-verified'; RuntimeAcceptance = 'not-performed' }
     } catch {
         if ($phase -eq 'write') { throw 'Binding generation did not complete; output may be partial. Preserve it for inspection; no setup action was submitted.' }
+        if ($phase -eq 'preflight') {
+            $check = Get-SantaAzureSelectionCheck $_.Exception
+            if ($check) { throw (New-SantaAzureSelectionFailure $check -BindingPreflight) }
+        }
         throw 'Deployment is not ready for operator setup: selected installation outputs or cached ARM preflight are missing or mismatched. No binding was written; no setup action was submitted.'
     } finally { if ($document) { $document.Dispose() } }
 }
@@ -345,10 +379,12 @@ function Complete-SantaBackendInstallation {
             InitializationReadback = 'database-authority-migrations-store-security-consumers-search'
         } -PassThru
     } catch {
-        # Fixed local phase names only; never expose the underlying exception,
-        # request, native command output or credential-bearing target object.
-        $failure = [InvalidOperationException]::new("Deployment is not ready for operator setup (phase: $phase). Preserve local artifacts and inspect the same installation; no setup action was submitted.")
+        # Report only fixed local diagnostics. Preserve the phase for existing callers.
+        $check = if ($phase -in @('azure-selection', 'binding')) { Get-SantaAzureSelectionCheck $_.Exception }
+        $detail = if ($check) { "; Azure selection check: $check" } else { '' }
+        $failure = [InvalidOperationException]::new("Deployment is not ready for operator setup (phase: $phase$detail). Preserve local artifacts and inspect the same installation; no setup action was submitted.")
         $failure.Data['SantaInstallationPhase'] = $phase
+        if ($check) { $failure.Data['SantaAzureSelectionCheck'] = $check }
         throw $failure
     }
     finally {
