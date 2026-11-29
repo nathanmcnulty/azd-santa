@@ -106,5 +106,5 @@ for private_tmp in false true; do
 done
 echo 'Verified synthetic identity and explicit Unix Docker access in both caller views'
 sysctl -qw vm.max_map_count=1048576
-/usr/bin/python3 -IB "$repo/tests/native-capture/physical_restore.py" \
+/usr/bin/python3 -B "$repo/tests/native-capture/physical_restore.py" \
   "$repo" "$producer" "$archive" "$control_dir" "$scratch" "$netns" "$namespace_identity" "$owner"
