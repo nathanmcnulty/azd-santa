@@ -27,7 +27,7 @@ def container_absent(result, reference):
     }
 
 
-def remove_container(name, owner):
+def owned_container_id(name, owner):
     details = subprocess.run(
         ['docker', 'container', 'inspect', '--format', '{{.Id}} {{index .Config.Labels "' + OWNER_LABEL + '"}}', name],
         capture_output=True, text=True, timeout=15)
@@ -37,6 +37,13 @@ def remove_container(name, owner):
     container_id, _, label = details.stdout.strip().partition(' ')
     if label != owner or not re.fullmatch(r'[a-f0-9]{64}', container_id):
         raise RuntimeError(f'Fixture does not own container {name}')
+    return container_id
+
+
+def remove_container(name, owner):
+    container_id = owned_container_id(name, owner)
+    if container_id is None:
+        return
     removed = subprocess.run(['docker', 'rm', '-f', '-v', container_id], capture_output=True,
                              text=True, timeout=15)
     if not container_absent(removed, container_id):
@@ -50,8 +57,10 @@ def broker(root, data, suffix, user, password):
     name = 'ci' + root.name + '-rabbit-' + suffix
     owner = secrets.token_hex(16)
     environment = {**os.environ, 'RABBITMQ_DEFAULT_USER': user, 'RABBITMQ_DEFAULT_PASS': password}
+    container_id = None
+
     def ctl(*args, check=True, timeout=20):
-        return subprocess.run(['docker', 'exec', name, 'rabbitmqctl', '-q', *args],
+        return subprocess.run(['docker', 'exec', container_id, 'rabbitmqctl', '-q', *args],
                               capture_output=True, text=True, check=check, timeout=timeout)
 
     try:
@@ -63,10 +72,13 @@ def broker(root, data, suffix, user, password):
                         '--env', 'HOME=/var/lib/rabbitmq', '--env', 'RABBITMQ_DEFAULT_USER', '--env', 'RABBITMQ_DEFAULT_PASS',
                         '--env', 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2 +SDcpu 1 +SDio 1',
                         '--env', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +SDcpu 1 +SDio 1', IMAGE],
-                       env=environment, check=True, stdout=subprocess.DEVNULL, timeout=30)
+                       env=environment, check=True, capture_output=True, timeout=30)
+        container_id = owned_container_id(name, owner)
+        if container_id is None:
+            raise RuntimeError('Synthetic RabbitMQ container disappeared before readiness')
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
-            readiness = subprocess.run(['docker', 'exec', name, 'rabbitmq-diagnostics', '-q', 'check_running'],
+            readiness = subprocess.run(['docker', 'exec', container_id, 'rabbitmq-diagnostics', '-q', 'check_running'],
                                        capture_output=True, text=True, timeout=10)
             if readiness.returncode == 0:
                 break
@@ -74,18 +86,12 @@ def broker(root, data, suffix, user, password):
         else:
             raise RuntimeError(f'Synthetic RabbitMQ did not become ready: {readiness.stderr[-1000:]}')
         assert 'rabbit@rabbitmq' in ctl('eval', 'node().').stdout
-        yield name, ctl
+        yield container_id, ctl
         ctl('stop')
-        exit_code = subprocess.check_output(['docker', 'wait', name], timeout=15)
+        exit_code = subprocess.check_output(['docker', 'wait', container_id], timeout=15)
         assert exit_code.strip() == b'0'
-    except Exception:
-        try:
-            subprocess.run(['docker', 'logs', '--tail', '30', name], check=False, timeout=10)
-        except subprocess.TimeoutExpired:
-            pass
-        raise
     finally:
-        remove_container(name, owner)
+        remove_container(container_id or name, owner)
 
 
 def inventory(data):
@@ -106,12 +112,12 @@ def observed(ctl, *arguments):
 def capture(root):
     data = root / 'rabbit-source'
     password = secrets.token_hex(32)
-    with broker(root, data, 'source', OLD_USER, password) as (name, ctl):
+    with broker(root, data, 'source', OLD_USER, password) as (container_id, ctl):
         ctl('authenticate_user', OLD_USER, password)
         ctl('add_vhost', VHOST)
         definitions = {'queues': [{'name': QUEUE, 'vhost': VHOST, 'durable': True,
                                    'auto_delete': False, 'arguments': {'x-queue-type': 'classic'}}]}
-        subprocess.run(['docker', 'exec', '-i', name, 'sh', '-c',
+        subprocess.run(['docker', 'exec', '-i', container_id, 'sh', '-c',
                         'umask 077; cat >/tmp/santa-fixture-definitions.json'],
                        input=json.dumps(definitions).encode(), check=True, timeout=10)
         ctl('import_definitions', '/tmp/santa-fixture-definitions.json')

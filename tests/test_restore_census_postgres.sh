@@ -24,7 +24,6 @@ cleanup() {
   docker rm -f -v "ci${fixture_root##*/}-elastic-source" "ci${fixture_root##*/}-elastic-restored" >/dev/null 2>&1 || true
   docker rm -f -v "ci${fixture_root##*/}-redis-source" "ci${fixture_root##*/}-redis-fresh" \
     "ci${fixture_root##*/}-redis-check" >/dev/null 2>&1 || true
-  docker rm -f -v "ci${fixture_root##*/}-rabbit-source" "ci${fixture_root##*/}-rabbit-fresh" >/dev/null 2>&1 || true
   if [[ -n "$restored_container" ]]; then docker rm -f "$restored_container" >/dev/null; fi
   if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
   if [[ -n "$restored_volume" ]]; then docker volume rm "$restored_volume" >/dev/null; fi

@@ -98,11 +98,11 @@ def worker():
 
 def docker(*arguments, timeout=15, env=None):
     return subprocess.run(['docker', *arguments], timeout=timeout, env=env, check=True,
-                          text=True, stdout=subprocess.PIPE).stdout.strip()
+                          text=True, capture_output=True).stdout.strip()
 
 
 def observe(approved, root):
-    from rabbit_recovery_fixture import IMAGE, OWNER_LABEL, SERVER, broker, observed, remove_container
+    from rabbit_recovery_fixture import IMAGE, OWNER_LABEL, SERVER, broker, observed, owned_container_id, remove_container
 
     image = approved['image_id']
 
@@ -111,12 +111,13 @@ def observe(approved, root):
         raise ValueError('Selected worker image ID or platform differs')
 
     password = secrets.token_hex(32)
-    with broker(root, root / 'held', 'held', QUEUE, password) as (name, ctl):
-        container = name + '-worker'
+    with broker(root, root / 'held', 'held', QUEUE, password) as (broker_id, ctl):
+        container = f'ci{root.name}-rabbit-held-worker'
         owner = secrets.token_hex(16)
         env = {**os.environ, 'SANTA_FIXTURE_PASSWORD': password}
         helper = SERVER / 'worker_lifecycle.py'
         fixture = Path(__file__).resolve()
+        worker_id = None
 
         def queues():
             return observed(partial(ctl, timeout=5), 'list_queues', '-p', '/', 'name',
@@ -126,13 +127,16 @@ def observe(approved, root):
         try:
             docker('run', '--detach', '--pull=never', '--name', container,
                    '--label', f'{OWNER_LABEL}={owner}',
-                   '--network', f'container:{name}', '--read-only', '--user', '65534:65534',
+                   '--network', f'container:{broker_id}', '--read-only', '--user', '65534:65534',
                    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
                    '--memory', '256m', '--cpus', '1', '--pids-limit', '32',
                    '--mount', f'type=bind,source={helper},target=/fixture/worker_lifecycle.py,readonly',
                    '--mount', f'type=bind,source={fixture},target=/fixture/probe.py,readonly',
                    '--env', 'SANTA_FIXTURE_PASSWORD', '--entrypoint', 'python',
                    image, '-I', '-B', '/fixture/probe.py', '--worker', env=env)
+            worker_id = owned_container_id(container, owner)
+            if worker_id is None:
+                raise RuntimeError('Held worker container disappeared before queue inspection')
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline:
                 before = queues()
@@ -141,10 +145,10 @@ def observe(approved, root):
                 time.sleep(0.2)
             else:
                 raise RuntimeError('RabbitMQ never observed one held delivery')
-            docker('kill', '--signal=TERM', container)
-            if docker('wait', container) != '0':
+            docker('kill', '--signal=TERM', worker_id)
+            if docker('wait', worker_id) != '0':
                 raise RuntimeError('Held worker did not exit cleanly')
-            evidence = json.loads(docker('logs', container))
+            evidence = json.loads(docker('logs', worker_id))
             verify_kombu(evidence, approved)
             after = queues()
             if after != [{'name': QUEUE, 'messages_ready': 0, 'messages_unacknowledged': 0}]:
@@ -153,7 +157,7 @@ def observe(approved, root):
                     'worker_helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest(),
                     'before_term': before[0], 'after_worker_exit': after[0]}
         finally:
-            remove_container(container, owner)
+            remove_container(worker_id or container, owner)
 
 
 def main():

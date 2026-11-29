@@ -1,8 +1,11 @@
 """Offline guard tests for hosted artifact selection and container cleanup."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import subprocess
 import tempfile
 from pathlib import Path
+import traceback
 from unittest import TestCase, mock
 
 from rabbit_held_worker_fixture import PROVENANCE, read_json, verify_kombu, verify_provenance
@@ -56,6 +59,31 @@ def result(code=0, stdout='', stderr=''):
 
 
 class CleanupTests(TestCase):
+    def test_failed_broker_create_never_reads_or_removes_a_foreign_container(self):
+        sentinel = 'foreign-container-output'
+        output = StringIO()
+
+        def docker(arguments, **options):
+            if arguments[1] == 'run':
+                self.assertTrue(options['capture_output'])
+                raise subprocess.CalledProcessError(125, arguments, stderr=sentinel)
+            if arguments[1:3] == ['container', 'inspect']:
+                return result(stdout=f'{"a" * 64} another-owner\n')
+            print(sentinel)
+            return result()
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (mock.patch('rabbit_recovery_fixture.os.getuid', return_value=1000, create=True),
+                  mock.patch('rabbit_recovery_fixture.subprocess.run', side_effect=docker) as run,
+                  redirect_stdout(output), redirect_stderr(output),
+                  self.assertRaisesRegex(RuntimeError, 'does not own') as error):
+                with broker(root, root / 'data', 'held', 'user', 'synthetic'):
+                    self.fail('Failed create entered the fixture')
+        self.assertEqual([call.args[0][1:3] for call in run.call_args_list],
+                         [['run', '--detach'], ['container', 'inspect']])
+        self.assertNotIn(sentinel, output.getvalue() + ''.join(traceback.format_exception(error.exception)))
+
     def test_interrupted_broker_create_removes_only_the_owned_container_id(self):
         container_id = 'a' * 64
 
