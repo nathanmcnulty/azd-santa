@@ -70,6 +70,7 @@ class CleanupTests(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with (mock.patch('rabbit_recovery_fixture.secrets.token_hex', return_value='owner'),
+                  mock.patch('rabbit_recovery_fixture.os.getuid', return_value=1000, create=True),
                   mock.patch('rabbit_recovery_fixture.subprocess.run', side_effect=docker) as run,
                   self.assertRaises(KeyboardInterrupt)):
                 with broker(root, root / 'data', 'held', 'user', 'synthetic'):
