@@ -1,7 +1,8 @@
 # Hosted native ciphertext restore preflight
 
-The producer guest identity gate has an established hosted synthetic fixture.
-The physical PostgreSQL restore remains pending.
+The hosted synthetic fixture qualifies the producer guest identity,
+volatile storage, and recovery of the resulting native ciphertext.
+The approval boundary for a live rehearsal remains separate.
 
 The public base is
 [`61e271058ad04a3bc263e76bd2091f0c819801e5`](https://github.com/nathanmcnulty/azd-santa/commit/61e271058ad04a3bc263e76bd2091f0c819801e5).
@@ -46,8 +47,36 @@ listener and probes receive empty environments. No external metadata route
 is present in that namespace. The workflow then executes the existing
 volatile ext4 and output preflights.
 
-The identity and mount preflight creates no recipient keys, runtime services,
-or ciphertext. The same-ciphertext rejection and authenticated quarantine,
-original-generation resume, physical PostgreSQL copy, fresh census, and
-target-only mutation check remain open. This preflight grants no restore
-admission or current authority.
+## Follow-up synthetic recovery evidence
+
+- The [physical PostgreSQL run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46274222931)
+  used the selected native capture producer and verified resume of the original
+  seven containers. The historical reader rejected the producer digest.
+  A fixture-only binding authenticated and quarantined the capture. A fresh
+  socket-only PostgreSQL copy matched the restricted-role census and source
+  seed. A target-only mutation changed the restored census and preserved the
+  source seed.
+- The [Elasticsearch run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46275461401)
+  restored the selected snapshot from the same ciphertext as PostgreSQL,
+  checked alias and document equality and verified target-local deletion.
+- The [fresh-store run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46277655629)
+  again validated capture and restore in one run. It bound the stopped
+  Redis and RabbitMQ files to the quarantine, provisioned fresh stores from
+  the exact images, rejected old synthetic identities and credentials and
+  verified source checks after resume.
+- The [portable recipient run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46278919119)
+  unlocked the encrypted PKCS#8 export on Linux after removing the original
+  plaintext key paths. It authenticated the same native ciphertext within
+  the run and exercised the isolated multi-service recovery. Wrong
+  passphrase, wrong recipient and substitute bundle yielded generic failure
+  without quarantine output.
+- The [Windows recipient fixture](https://github.com/nathanmcnulty/azd-santa/actions/runs/46280535150/job/141401455399)
+  authenticated its own synthetic ciphertext using a DPAPI-backed encrypted
+  export and rejected a wrong passphrase. Windows-export recovery with the
+  maintained Linux reader and independent recipient custody remain open.
+
+Each hosted run used disposable synthetic inputs. These results qualify
+the listed operations under fixture authorization and preserve the
+historical producer admission gate. Live isolated capture, independent
+retention and readback, application restore, and activation require their
+own authorized scope and exact evidence.
