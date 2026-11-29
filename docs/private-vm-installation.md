@@ -199,7 +199,11 @@ edit configuration/receipt JSON.
 
 Finalizer failures identify a fixed phase: input, source-program, request,
 azure-selection, transport, readback, readiness, receipt, local-persistence or
-binding. Preserve existing files and inspect that same installation. A failed
+binding. The Azure target check can also identify `account`, `group`, `vm`,
+or `binding`. The first three identify the selected Azure read or validation
+that failed. The `binding` check identifies a mismatch between the live
+selection and the expected installation binding. Unclassified failures retain
+the phase alone. Preserve existing files and inspect that same installation. A failed
 readiness check does not authorize rebuilding or reinitializing; a failure while
 writing a binding may leave an installation receipt that must be retained.
 Messages omit underlying exceptions and command output. These phase labels
