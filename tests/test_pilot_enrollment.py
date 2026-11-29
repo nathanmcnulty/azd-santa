@@ -155,7 +155,9 @@ class EnrollmentTests(unittest.TestCase):
                      'self': SimpleNamespace(enrollment_secret_secret=token)})
 
             revoke = dict(first, nonce='b' * 32, action='revoke', previous_sha256=first_digest)
-            reissue = dict(first, nonce='c' * 32, action='reissue', previous_sha256=pilot.validate(revoke)[0])
+            reissue = dict(first, nonce='c' * 32, action='reissue', previous_sha256=pilot.validate(revoke)[0],
+                           source_commit=pilot.SUCCESSOR, deployment_sha256='b'*64,
+                           predecessor_deployment_sha256=first['deployment_sha256'])
             projection = lambda *_, **__: (SimpleNamespace(pk=3), SimpleNamespace(pk=7), copy.copy(row))
             with patch.object(pilot, 'private_directory', side_effect=lambda path: Path(path)), \
                  patch.object(pilot, 'check_runtime'), patch.object(pilot, 'models', return_value=types), \
@@ -171,6 +173,8 @@ class EnrollmentTests(unittest.TestCase):
                 self.assertTrue(receipt['revoked'])
                 with self.assertRaises(PermissionDenied):
                     check(old)
+                with self.assertRaises(ValueError):
+                    pilot.run(dict(reissue, predecessor_deployment_sha256='c'*64), root, 'create')
                 active = pilot.run(reissue, root, 'create')
                 self.assertEqual(pilot.run(reissue, root, 'observe'), active)
                 self.assertEqual(active['configuration_id'], 3)
@@ -185,6 +189,11 @@ class EnrollmentTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pilot.run(revoke, root, 'observe')
                 self.assertEqual(row.save.call_count, 2)
+                successor_revoke = dict(reissue, nonce='1'*32, action='revoke',
+                                        previous_sha256=pilot.validate(reissue)[0])
+                del successor_revoke['predecessor_deployment_sha256']
+                self.assertTrue(pilot.run(successor_revoke, root, 'create')['revoked'])
+                self.assertEqual(pilot.run(successor_revoke, root, 'observe')['enrollment_id'], 7)
 
     @unittest.skipIf(os.name == 'nt', 'Production checkpoint permissions are Linux-specific')
     def test_durable_attempt_blocks_replay_and_observe_never_creates(self):

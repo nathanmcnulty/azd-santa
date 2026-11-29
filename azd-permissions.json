@@ -49,7 +49,7 @@
       "evidence": [
         {
           "path": "experiments/server/PilotEnrollmentTransport.psm1",
-          "sha256": "8c10444b01cb53ec348791bb8853d2c781b2ee944369db969caea5ba60d7460c"
+          "sha256": "18470e5454bea7be34a3228aea4d270dc0b4848f71cff75944e8ec8f080913e3"
         },
         {
           "path": "experiments/server/Invoke-SantaPilotEnrollment.ps1",
@@ -61,15 +61,15 @@
         },
         {
           "path": "experiments/server/pilot_enrollment_host.py",
-          "sha256": "db27063ca492e2c50bd6b22548ae111bb5944e6baba859012666484ad65ac73f"
+          "sha256": "7e53b527afb4443cf94ef67864f184abb4d6a7d85978565d7f592aaa449ce96e"
         },
         {
           "path": "experiments/server/pilot_enrollment.py",
-          "sha256": "873f7904ae4d1d1cb0c89a7034dee43edcb143445b083812446d89c8bb12f2f3"
+          "sha256": "dee8a35b20fbce18993438b8901dd2271739b700fe4b8108fbf889cb9b33b1ec"
         },
         {
           "path": "experiments/server/SetupTransport.psm1",
-          "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9"
+          "sha256": "4707cb94f880e9ee34b8e3438c2a94f13c075110c62b4f47e9b34e40f52931f0"
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
@@ -437,8 +437,8 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/vm/Invoke-SantaHeldCertificateTrial.ps1", "sha256": "d8f6c0f834d60be9b18ae0aa8202f5f1eb844dae71ed76eb41517dd3ee570c50" },
-        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "bbb161ced223eae1510b0fe2b215d680aff47a22bfc10f769e6f738a44586d41" },
-        { "path": "experiments/server/certificate_ingress.py", "sha256": "44d505927d7c0789fe2e405de0712d6c4f954ca77f1fe96b85709c1ae31921d7" }
+        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "4dc9e362843ffae97c39e26ce16b83418462a0a74e263a6a03d396996d578386" },
+        { "path": "experiments/server/certificate_ingress.py", "sha256": "921d3b2ad37798f14c5c63b003ba4e0ec9d7cf5230e643ad0034de6668a49ef3" }
       ]
     },
     {
@@ -463,7 +463,7 @@
         },
         {
           "path": "experiments/server/run_held_certificate_trial.py",
-          "sha256": "bbb161ced223eae1510b0fe2b215d680aff47a22bfc10f769e6f738a44586d41"
+          "sha256": "4dc9e362843ffae97c39e26ce16b83418462a0a74e263a6a03d396996d578386"
         },
         {
           "path": "experiments/server/application_window_guest.py",
@@ -502,7 +502,7 @@
       "rationale": "Source-pinned read-only host observer verifies selected initialized runtime and machine-produces a nonsecret installation receipt and local operator binding. No setup mutation, cloud deployment, service restart, marker initialization, grant or authentication flow is performed by finalization; the actual installer/hook remains a separate gate.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "4707cb94f880e9ee34b8e3438c2a94f13c075110c62b4f47e9b34e40f52931f0" },
         { "path": "experiments/server/installation_readback.py", "sha256": "78ee746115226404f1239febf5cc2c9a90dc0de0ffff3a93484779161bb887dd" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
       ]
@@ -518,7 +518,7 @@
       "scope": "Exact selected tenant/subscription, environment and tagged private pilot RG/VM only",
       "rationale": "Generate a local operator binding from a trusted checksum-pinned selected installation receipt after reusing read-only account/group/immutable-VM preflight. This function does not invoke Run Command, authenticate, mutate azd state or grant permissions; receipt producer and live qualification remain separate gates.",
       "evidenceState": "code",
-      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9" }]
+      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "4707cb94f880e9ee34b8e3438c2a94f13c075110c62b4f47e9b34e40f52931f0" }]
     },
     {
       "resource": "Azure Resource Manager",
@@ -532,8 +532,8 @@
       "rationale": "Optional operator setup checks cached selected account/group/VM, then sends a hash-pinned stdlib host program to verify private runtime bindings and invoke the installed sealed operator command or ciphertext-only readback. The VM operator command reads its binding from the selected azd environment and verifies trusted HTTPS reachability before reserving a local attempt. Setup remains separate from provisioning; no grants are created.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9" },
-        { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "cf7d4e36a2dea3a44e5342deb1bbd5b6402250a7495e8165fbf2f9cc09b25e49" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "4707cb94f880e9ee34b8e3438c2a94f13c075110c62b4f47e9b34e40f52931f0" },
+        { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "0146d59996903c6439450963050d5610cad2ce437a5cf5167999e7430df31ea1" },
         { "path": "experiments/vm/Invoke-PrivateBackendOperatorSetup.ps1", "sha256": "4c9e7aca9d8269d00660ef339fd5bd23480da85360100f75c83f1c93aa68437f" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
       ]
@@ -776,11 +776,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "e254abc48de37a279bcc1f6f326b3c9c8cf86ed6a9417a3959976f5048d712b3",
+          "sha256": "a8c78c752f99c46fb6f937284c0a982446563f4131f5e7932d6b043bc4af26c5",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "7423a0bf5cf87c1dfff454229a365c36ef45b2011a90135eca190995a9455806",
+          "sha256": "80c2be4a391105b4b22596c7f9cba7e98ef43b06482fc6196259d0962fac9a64",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -802,11 +802,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "e254abc48de37a279bcc1f6f326b3c9c8cf86ed6a9417a3959976f5048d712b3",
+          "sha256": "a8c78c752f99c46fb6f937284c0a982446563f4131f5e7932d6b043bc4af26c5",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "7423a0bf5cf87c1dfff454229a365c36ef45b2011a90135eca190995a9455806",
+          "sha256": "80c2be4a391105b4b22596c7f9cba7e98ef43b06482fc6196259d0962fac9a64",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -828,11 +828,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "e254abc48de37a279bcc1f6f326b3c9c8cf86ed6a9417a3959976f5048d712b3",
+          "sha256": "a8c78c752f99c46fb6f937284c0a982446563f4131f5e7932d6b043bc4af26c5",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "7423a0bf5cf87c1dfff454229a365c36ef45b2011a90135eca190995a9455806",
+          "sha256": "80c2be4a391105b4b22596c7f9cba7e98ef43b06482fc6196259d0962fac9a64",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {

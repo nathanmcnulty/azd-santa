@@ -109,11 +109,14 @@ def run(intent, read, put, probe, record, *, seconds=45):
             if not opened:
                 require(time.monotonic() < deadline, 'Temporary certificate ingress did not become observable.')
                 time.sleep(min(2, max(0, deadline - time.monotonic())))
+        record('ingress-open-observed', {'opening_etag': intent['opening_etag']})
         return probe()
     finally:
         # An original-looking policy can precede a delayed, unacknowledged
         # opening. Record it without claiming a verified close in that case.
         prior, _ = settled(read, intent, time.monotonic() + seconds)
+        if not opened and prior == intent['temporary']:
+            record('ingress-open-observed', {'opening_etag': intent['opening_etag']})
         restored = restore(intent, read, put, seconds=seconds)
         verified_closed = opened or prior == intent['temporary'] or status == 412
         record('ingress-outcome', dict(original_observed=True, verified_closed=verified_closed,

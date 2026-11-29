@@ -40,13 +40,15 @@ Wait for the opening command to terminate before invoking Close. The environment
 lock excludes parallel local attempts and an unresolved journal blocks another
 opening. The close path prevents a delayed guest start for the same attempt and
 requires the same tagged VM instance, exact unit contents and
-saved one-source ingress change. Observe TCP443 unbound and the original
+saved one-source ingress change. If the temporary policy was observed, the
+controller saves that observation before restoration so Close can verify the
+original policy even if the first restore reply was lost. Observe TCP443 unbound and the original
 deny-all policy. An apparently unchanged NSG after an unknown opening can
 precede a delayed Azure write. Resolve that operation before opening again.
 Keep the attempts private. After native readback, close the window and
 deallocate the selected VM if no other approved operation needs it.
 
 Offline fixtures exercise the same source restriction at both layers,
-deadline rendering, TLS evidence selection, early stop, and conditional
-restore. Linux systemd enforcement, the actual trusted certificate and
+an expired start, deadline rendering, TLS evidence selection, early stop,
+and idempotent reconciliation after workstation interruption. Linux systemd enforcement, the actual trusted certificate and
 selected Azure ARM readback require live acceptance.

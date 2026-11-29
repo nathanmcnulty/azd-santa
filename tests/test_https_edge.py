@@ -104,6 +104,50 @@ class CertificateWindow(unittest.TestCase):
     def test_application_window_uses_one_source_and_restores_on_early_close(self):
         self.exercise_controller('application')
 
+    def test_close_recovers_interrupted_restore_without_second_arm_write(self):
+        self.intent = trial.application_intent(self.intent, '8.8.8.8')
+        self.put(self.intent['resource_id'], self.intent['temporary'], self.version)
+        self.calls.clear()
+
+        def read(_method, url, *_):
+            path = url.removeprefix('https://management.azure.com').split('?')[0]
+            return copy.deepcopy(self.arm_views[path])
+
+        def guest(command, *args, **kwargs):
+            file = Path(command[-1][1:])
+            self.assertTrue(file.name.startswith('stop-'))
+            nonce = re.search('SANTA_CERTIFICATE_GUEST_DONE:[a-f0-9]{32}', file.read_text()).group()
+            evidence = dict(action='stop', vm_instance_id=self.selected['VmInstanceId'])
+            return dict(value=[dict(code='ComponentStatus/StdOut/succeeded',
+                message=f'SANTA_HELD_READY:{json.dumps(evidence)}\n{nonce}')])
+
+        def write(request, **_):
+            self.assertTrue((directory / 'ingress-open-observed.json').exists())
+            self.put(self.intent['resource_id'], json.loads(request.data), request.get_header('If-match'))
+            raise KeyboardInterrupt  # ARM restored, workstation died before terminal receipt.
+
+        credentials = dict(tenant=self.selected['TenantId'], subscription=self.selected['SubscriptionId'],
+                           accessToken='fixture')
+        with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
+             patch.object(trial.arm, 'cached_cli', return_value=credentials), \
+             patch.object(trial.arm, 'https', side_effect=read), \
+             patch.object(trial.arm, 'bounded_cli', side_effect=guest), \
+             patch.object(trial.probe, 'observe', side_effect=AssertionError('Close cannot probe or open')), \
+             patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+            directory = Path(folder)
+            for name, record in (
+                ('application', dict(source_ipv4='8.8.8.8', seconds=120, expires_unix=1, attempt='a'*32)),
+                ('endpoint', self.selected), ('ingress-intent', self.intent)):
+                (directory / (name + '.json')).write_text(json.dumps(record))
+            with self.assertRaises(KeyboardInterrupt):
+                trial.run(self.selected, directory, 'close-application')
+            self.assertFalse((directory / 'application-closed.json').exists())
+            for _ in range(2):
+                self.assertTrue(trial.run(self.selected, directory, 'close-application')['ingress_verified_closed'])
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(ingress.policy(self.view, self.intent['resource_id'], self.intent['subnet_id']),
+                             self.intent['original'])
+
     def exercise_controller(self, mode):
         history = []
         selected = self.selected
@@ -172,6 +216,21 @@ class CertificateWindow(unittest.TestCase):
 
 
 class ApplicationWindow(unittest.TestCase):
+    def test_expired_guest_start_never_observes_or_starts_listener(self):
+        selected = facts()
+        request = dict(readiness.render_request(selected), source_ipv4='8.8.8.8', seconds=300,
+                       expires_unix=1700000000, action='start', attempt='b'*32)
+        identity = dict(vmId=selected['VmInstanceId'], resourceId=selected['VmId'])
+        with patch.object(readiness, 'metadata', return_value=identity), \
+             patch.object(readiness, 'check_file'), patch.object(application.os.path, 'lexists', return_value=False), \
+             patch.object(readiness, 'observe') as observe, patch.object(readiness, 'command') as command, \
+             patch.object(application, 'exclusive') as exclusive:
+            with self.assertRaisesRegex(ValueError, 'deadline has passed'):
+                application.application(request)
+        observe.assert_not_called()
+        command.assert_not_called()
+        exclusive.assert_not_called()
+
     def test_static_certificate_one_source_and_absolute_deadline(self):
         request = dict(readiness.render_request(facts()), source_ipv4='8.8.8.8', seconds=300,
                        expires_unix=1893456000, attempt='a' * 32)

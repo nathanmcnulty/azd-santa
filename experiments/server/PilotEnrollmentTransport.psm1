@@ -6,6 +6,7 @@ $script:setup=Import-Module (Join-Path $PSScriptRoot 'SetupTransport.psm1') -For
 $script:files=Import-Module (Join-Path $PSScriptRoot 'SealedSetup.psm1') -Force -PassThru
 $script:cli=Import-Module (Join-Path $PSScriptRoot 'HttpsEndpoint.psm1') -Force -PassThru
 if(-not ('SantaPilot.Profile' -as [type])){Add-Type -Path (Join-Path $PSScriptRoot 'PilotEnrollmentProfile.cs')}
+Import-Module (Join-Path $PSScriptRoot 'PilotRevision.psm1') -ErrorAction Stop
 function Pilot-Hash([string]$Text){[Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text)))}
 function Pilot-Json([Collections.IDictionary]$Value){$ordered=[ordered]@{};[string[]]$keys=@($Value.Keys);[Array]::Sort($keys,[StringComparer]::Ordinal);foreach($key in $keys){$ordered[$key]=$Value[$key]};$ordered|ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii}
 function Pilot-Read([string[]]$Arguments){& $script:cli {param($a) Invoke-SantaEndpointAzJson -Arguments $a -TimeoutSeconds 300} $Arguments}
@@ -14,10 +15,11 @@ function Pilot-Compressed([string]$Path){
  $stream=[IO.MemoryStream]::new();$gzip=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionLevel]::Optimal,$true)
  try{$gzip.Write($bytes)}finally{$gzip.Dispose()};try{[Convert]::ToBase64String($stream.ToArray())}finally{$stream.Dispose()}
 }
-function New-PilotEnrollmentProgram($SetupRequest,[hashtable]$Enrollment,[string]$Operation){
+function New-PilotEnrollmentProgram($SetupRequest,[hashtable]$Enrollment,[string]$Operation,$PredecessorBinding){
  if($Operation -cnotin @('create','observe')){throw 'Enrollment operation rejected.'}
  $attestor=Join-Path $PSScriptRoot 'operator_setup_host.py';$worker=Join-Path $PSScriptRoot 'pilot_enrollment.py';$hostProgram=Join-Path $PSScriptRoot 'pilot_enrollment_host.py'
  $context=@{attestor=(Pilot-Compressed $attestor);attestor_sha256=(Get-FileHash $attestor).Hash.ToLowerInvariant();worker=(Pilot-Compressed $worker);worker_sha256=(Get-FileHash $worker).Hash.ToLowerInvariant();setup_request=$SetupRequest.PayloadBase64;enrollment=$Enrollment;operation=$Operation}
+ if($PredecessorBinding){$context.predecessor_binding=$PredecessorBinding}
  if($SetupRequest.Binding.RemoteProgramSha256 -cne $context.attestor_sha256){throw 'Host attestor source differs.'}
  $data=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($context|ConvertTo-Json -Depth 8 -Compress)))
  $body=Pilot-Compressed $hostProgram;$digest=(Get-FileHash $hostProgram).Hash.ToLowerInvariant()
@@ -42,8 +44,8 @@ PILOT_HOST
 "@
  if([Text.Encoding]::UTF8.GetByteCount($program) -gt 65536){throw 'Enrollment transport exceeds packet bound.'};$program
 }
-function Send-PilotEnrollment($SetupRequest,[hashtable]$Enrollment,[string]$Operation){
- $program=New-PilotEnrollmentProgram $SetupRequest $Enrollment $Operation
+function Send-PilotEnrollment($SetupRequest,[hashtable]$Enrollment,[string]$Operation,$PredecessorBinding){
+ $program=New-PilotEnrollmentProgram $SetupRequest $Enrollment $Operation $PredecessorBinding
  $path=Join-Path ([IO.Path]::GetTempPath()) ('santa-pilot-'+[guid]::NewGuid().ToString('N')+'.sh')
  try{
   & $script:files {param($p,$b) Write-SantaPrivateBytes $p $b} $path ([Text.Encoding]::UTF8.GetBytes($program))
@@ -86,7 +88,7 @@ function Invoke-SantaPilotEnrollment{
   }
   $bound=@{}+$Binding
   $bound.RemoteProgramSha256=(Get-FileHash (Join-Path $PSScriptRoot 'operator_setup_host.py')).Hash.ToLowerInvariant()
-  $bound.SourceCommit=(Get-Content (Join-Path $PSScriptRoot 'zentral-source.lock.json') -Raw|ConvertFrom-Json).commit
+  $bound.SourceCommit=Get-SantaPilotRevision $bound
   foreach($pair in @(@('AdmissionSha256','santa_admission.py'),@('RecoverySha256','operator_recovery.py'),@('SealedSha256','sealed_setup.py'))){$bound[$pair[0]]=Pilot-Hash ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $pair[1])).Replace("`r`n","`n"))}
   $request=New-SantaSetupTransportRequest -Binding $bound -Mode bootstrap -Username $OperatorUsername -Email $OperatorEmail -Reason 'Read-only pilot enrollment attestation'
   $stage='CachedIdentity'
@@ -96,7 +98,18 @@ function Invoke-SantaPilotEnrollment{
   $reader=${function:Pilot-Read}
   & $script:setup {param($r,$read) Assert-SantaSetupAzureTarget $r -ReadAzure $read} $request $reader
   $enrollment=[ordered]@{deployment_sha256=(Pilot-Hash (Pilot-Json $request.Binding));hardware_uuid=$HardwareUuid.ToString().ToUpperInvariant();nonce=[guid]::NewGuid().ToString('N');operator_username=$OperatorUsername;origin=$bound.Origin;recipient_public_key=$request.Recipient.PublicKeyBase64;scope='azd-santa-pilot-enrollment-v1';serial=$Serial;source_commit=$bound.SourceCommit}
+  $predecessorBinding = $null
   if ($lifecycle) {
+   if ($prior.request.deployment_sha256 -cne $enrollment.deployment_sha256) {
+    $predecessorBinding = $prior.binding
+    & $script:setup {param($b) Assert-SantaSetupBinding $b -SourceBinding} $predecessorBinding
+    if ((Pilot-Hash (Pilot-Json $predecessorBinding)) -cne $prior.request.deployment_sha256 -or
+        $predecessorBinding.SourceCommit -ceq $bound.SourceCommit -or
+        (Get-SantaPilotRevision $predecessorBinding) -cne $predecessorBinding.SourceCommit) {
+     throw 'Prior deployment is outside the reviewed revision transition.'
+    }
+    $enrollment.predecessor_deployment_sha256 = $prior.request.deployment_sha256
+   }
    $enrollment.action = $Action.ToLowerInvariant()
    $enrollment.previous_sha256 = $previous
   }
@@ -106,7 +119,7 @@ function Invoke-SantaPilotEnrollment{
   $stage='Intent'
   & $script:files {param($p,$b) Write-SantaPrivateBytes $p $b} $intent ([Text.Encoding]::UTF8.GetBytes((@{scope='one-pilot-enrollment-attempt-v1';context_sha256=$digest;binding=$request.Binding;request=$enrollment}|ConvertTo-Json -Depth 8 -Compress)))
   $stage='Create'; $submission='CreateMayHaveStarted'
-  try{$envelope=Send-PilotEnrollment $request $enrollment create}catch{if(-not $ReadbackOnUnknown){throw};$stage='Observe';$envelope=Send-PilotEnrollment $request $enrollment observe}
+  try{$envelope=Send-PilotEnrollment $request $enrollment create $predecessorBinding}catch{if(-not $ReadbackOnUnknown){throw};$stage='Observe';$envelope=Send-PilotEnrollment $request $enrollment observe $predecessorBinding}
   $stage='EnvelopeReadback'
   if ($Action -ceq 'Revoke') {
    $receipt = $envelope | ConvertFrom-Json -AsHashtable

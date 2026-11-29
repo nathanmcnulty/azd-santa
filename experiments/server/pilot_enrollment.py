@@ -18,6 +18,9 @@ from urllib.parse import urlsplit
 
 SCOPE = 'azd-santa-pilot-enrollment-v1'
 SOURCE = '88e67b3ce49033aab028029937a6e14f7c489073'
+SUCCESSOR = 'c6339b39dad38f4948c74f86c6174e0c330e2958'
+SUCCESSOR_IMAGE = 'sha256:09a2c01181d3fd975f36738608ca776f3a8a932002fa8e0fd2e9255ac83926ac'
+DEVICE_BINDING = ('origin', 'serial', 'hardware_uuid', 'operator_username')
 
 
 def need(condition):
@@ -40,9 +43,14 @@ def validate(request):
              and isinstance(request.get('previous_sha256'), str)
              and re.fullmatch('[0-9a-f]{64}', request['previous_sha256']))
         keys.update(('action', 'previous_sha256'))
+        if 'predecessor_deployment_sha256' in request:
+            need(request.get('source_commit') == SUCCESSOR
+                 and isinstance(request['predecessor_deployment_sha256'], str)
+                 and re.fullmatch('[a-f0-9]{64}', request['predecessor_deployment_sha256']))
+            keys.add('predecessor_deployment_sha256')
     need(set(request) == keys)
     need(all(type(v) is str for v in request.values()) and request['scope'] == SCOPE)
-    need(request['source_commit'] == SOURCE)
+    need(request['source_commit'] in (SOURCE, SUCCESSOR))
     need(re.fullmatch('[0-9a-f]{32}', request['nonce'])
          and re.fullmatch('[0-9a-f]{64}', request['deployment_sha256']))
     need(re.fullmatch('[A-Za-z0-9]{8,32}', request['serial']))
@@ -150,7 +158,7 @@ def check_runtime(request):
     from zentral.conf import api_base_url
     import azd_santa_admission as admission
     import azd_santa_operator as policy
-    need(not settings.DEBUG and version.strip() == SOURCE
+    need(not settings.DEBUG and version.strip() == request['source_commit']
          and api_base_url().rstrip('/') == request['origin'])
     admission.check()
     policy.check_security_store()
@@ -187,13 +195,17 @@ def token_digest(secret):
     return hashlib.sha256(secret.encode('ascii')).hexdigest()
 
 
-def authority_projection(root, original_digest, expected):
+def authority_projection(root, original_digest, expected, original_deployment=None):
     need(isinstance(original_digest, str) and re.fullmatch('[a-f0-9]{64}', original_digest))
     directory = private_directory(root / original_digest)
     original = read_private(directory / 'request.json')
+    expected_source = SOURCE if original_deployment else expected['source_commit']
     need('action' not in original and validate(original)[0] == original_digest
-         and all(original[key] == expected[key] for key in
-                 ('deployment_sha256', 'origin', 'serial', 'hardware_uuid', 'operator_username', 'source_commit')))
+         and all(original[key] == expected[key] for key in DEVICE_BINDING)
+         and original['source_commit'] == expected_source
+         and original['deployment_sha256'] == (original_deployment or expected['deployment_sha256']))
+    if original_deployment:
+        need(expected['source_commit'] == SUCCESSOR)
     configuration, enrollment, secret = projection(original, authority=True)
     original_envelope = read_private(directory / 'sealed.json')
     validate_envelope(original_envelope, original, configuration.pk, enrollment.pk)
@@ -202,11 +214,14 @@ def authority_projection(root, original_digest, expected):
 
 def observe_authority(request, root, folder):
     proof = read_private(folder / 'authority.json')
-    configuration, enrollment, secret = authority_projection(root, proof['original_sha256'], request)
+    original_deployment = proof.get('original_deployment_sha256')
+    configuration, enrollment, secret = authority_projection(root, proof['original_sha256'], request, original_deployment)
     target_state = 'revoked' if request['action'] == 'revoke' else 'active'
-    need(proof == dict(original_sha256=proof['original_sha256'], configuration_id=configuration.pk,
-                      enrollment_id=enrollment.pk, state=target_state, credential_sha256=token_digest(secret.secret))
-         and (secret.revoked_at is not None) == (target_state == 'revoked'))
+    observed = dict(original_sha256=proof['original_sha256'], configuration_id=configuration.pk,
+                    enrollment_id=enrollment.pk, state=target_state, credential_sha256=token_digest(secret.secret))
+    if original_deployment:
+        observed['original_deployment_sha256'] = original_deployment
+    need(proof == observed and (secret.revoked_at is not None) == (target_state == 'revoked'))
     if target_state == 'revoked':
         return dict(scope='santa-pilot-revocation-v1', context_sha256=validate(request)[0],
                     configuration_id=configuration.pk, enrollment_id=enrollment.pk, revoked=True)
@@ -217,8 +232,10 @@ def change_authority(request, root, folder, operation, digest):
     previous_digest = request['previous_sha256']
     previous = private_directory(root / previous_digest)
     prior = read_private(previous / 'request.json')
-    need(validate(prior)[0] == previous_digest and all(prior[key] == request[key] for key in
-         ('deployment_sha256', 'origin', 'serial', 'hardware_uuid', 'operator_username', 'source_commit')))
+    cross = request.get('predecessor_deployment_sha256')
+    need(validate(prior)[0] == previous_digest and all(prior[key] == request[key] for key in DEVICE_BINDING)
+         and prior['source_commit'] == (SOURCE if cross else request['source_commit'])
+         and prior['deployment_sha256'] == (cross or request['deployment_sha256']))
     if operation == 'observe':
         need(read_private(previous / 'successor.json') == {'context_sha256': digest})
         need(read_private(private_directory(folder) / 'request.json') == request)
@@ -230,7 +247,8 @@ def change_authority(request, root, folder, operation, digest):
     need((previous_proof is not None and previous_proof['state'] == expected_state)
          or (previous_proof is None and action == 'revoke'))
     original_digest = previous_proof['original_sha256'] if previous_proof else previous_digest
-    configuration, enrollment, selected = authority_projection(root, original_digest, request)
+    original_deployment = cross or (previous_proof.get('original_deployment_sha256') if previous_proof else None)
+    configuration, enrollment, selected = authority_projection(root, original_digest, request, original_deployment)
     if previous_proof:
         need(previous_proof['configuration_id'] == configuration.pk and previous_proof['enrollment_id'] == enrollment.pk)
     # One successor per exact prior operation, even if the DB result is unknown.
@@ -259,9 +277,11 @@ def change_authority(request, root, folder, operation, digest):
             changed = ['secret', 'revoked_at']
             state = 'active'
             write_new(folder / 'sealed.json', seal(request, secret.secret, configuration.pk, enrollment.pk))
-        write_new(folder / 'authority.json', dict(original_sha256=original_digest,
-            configuration_id=configuration.pk, enrollment_id=enrollment.pk,
-            state=state, credential_sha256=token_digest(secret.secret)))
+        proof = dict(original_sha256=original_digest, configuration_id=configuration.pk, enrollment_id=enrollment.pk,
+                     state=state, credential_sha256=token_digest(secret.secret))
+        if original_deployment:
+            proof['original_deployment_sha256'] = original_deployment
+        write_new(folder / 'authority.json', proof)
         sync_directory(folder)
         secret.save(update_fields=changed)
     return observe_authority(request, root, folder)

@@ -4,6 +4,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $script:provider=Import-Module (Join-Path $PSScriptRoot 'Santa.ProviderPlan.psm1') -PassThru -Force
 
+$script:revision=Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'experiments/server/PilotRevision.psm1') -PassThru
+
 function Assert-Sync([bool]$Condition) { if(-not $Condition){throw 'SantaSync.BoundaryRejected'} }
 function Sync-Hash([byte[]]$Bytes) { [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($Bytes)) }
 function Sync-Json($Value) {
@@ -86,10 +88,11 @@ function Read-SyncSnapshot($Target,$Owned) {
     [pscustomobject]@{profile=$profile;bytes=$bytes;hash=(Sync-Hash $bytes)
         scopeHash=(Sync-Hash ([Text.Encoding]::UTF8.GetBytes((Sync-Json @{group=$group;member=$member;device=$device;assignment=$assignment}))))}
 }
-function Get-ReviewedSyncSettings($Material,[string]$ExpectedOrigin) {
+function Get-ReviewedSyncSettings($Material,[string]$ExpectedOrigin,[string]$BindingPath,[string]$TenantId) {
     $provider=$Material.payload;$contract=$Material.qualification
-    $pin=Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'experiments/server/zentral-source.lock.json') -Raw|ConvertFrom-Json
-    Assert-Sync ($contract.evidenceKind -ceq 'offline-source-review' -and $contract.providerRevision -ceq $pin.commit -and
+    $bindingJson=if($BindingPath){(Sync-Input $BindingPath).text}
+    $pin=& $script:revision {param($json,$url,$tenant) Get-SantaPilotProfileRevision $json $url $tenant} $bindingJson $provider['SyncBaseURL'] $TenantId
+    Assert-Sync ($contract.evidenceKind -ceq 'offline-source-review' -and $contract.providerRevision -ceq $pin -and
         $contract.authHeaderName -ceq 'Zentral-Authorization')
     $origin=[uri]$ExpectedOrigin;$url=[uri]$provider['SyncBaseURL']
     Assert-Sync ($origin.IsAbsoluteUri -and $origin.Scheme -ceq 'https' -and -not $origin.UserInfo -and -not $origin.Query -and -not $origin.Fragment -and
@@ -162,7 +165,7 @@ function Invoke-SantaIntuneSyncProfile {
         [string]$ExpectedTenantId,[string]$ExpectedAccount,[string]$ExpectedGroupId,[string]$ExpectedGroupDisplayName,
         [string]$ExpectedDeviceObjectId,[string]$ExpectedDeviceId,[string]$ExpectedDeviceName,[string]$ExpectedConfigurationObjectId,
         [string]$OwnedReceiptPath,[string]$ProviderProfilePath,[string]$QualificationPath,[string]$ReviewEvidencePath,
-        [string]$ExpectedSyncOrigin,[string]$ExpectedCurrentProfileSha256,[string]$ExpectedProposedProfileSha256,[string]$CheckpointPath)
+        [string]$ExpectedSyncOrigin,[string]$DeploymentBindingPath,[string]$ExpectedCurrentProfileSha256,[string]$ExpectedProposedProfileSha256,[string]$CheckpointPath)
     if($Action -ceq 'Disabled'){return [pscustomobject]@{state='disabled';cloudWrite=$false;additionalProfileAllowed=$false;assignmentsChanged=$false}}
     $saved=$null
     $stage='Input'; $submission='NoPatchSubmitted'
@@ -211,7 +214,7 @@ function Invoke-SantaIntuneSyncProfile {
                 OwnedReceiptPath=$OwnedReceiptPath;ExpectedTenantId=$ExpectedTenantId;ExpectedGroupId=$ExpectedGroupId;ExpectedConfigurationObjectId=$ExpectedConfigurationObjectId}
             $material=& $script:provider {param($a) Read-SantaReviewedProviderMaterial $a} $arguments
             Assert-Sync ($material.plan.fingerprints.ownershipReceipt -ceq $owned.sha256)
-            $desired=Edit-SyncProfile $before $material.baseline (Get-ReviewedSyncSettings $material $ExpectedSyncOrigin)
+            $desired=Edit-SyncProfile $before $material.baseline (Get-ReviewedSyncSettings $material $ExpectedSyncOrigin $DeploymentBindingPath $ExpectedTenantId)
             $evidence=@{providerRevision=$material.qualification.providerRevision;reviewSha256=$material.qualification.reviewEvidenceSha256
                 qualificationSha256=$material.plan.fingerprints.qualification}
         }

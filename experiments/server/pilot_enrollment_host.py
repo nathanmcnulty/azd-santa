@@ -32,9 +32,22 @@ def run(context):
     assert enrollment['operator_username'] == request['username']
     assert enrollment['origin'] == request['context']['binding']['Origin']
     assert enrollment['recipient_public_key'] == request['recipient_public_key']
+    binding = request['context']['binding']
+    assert enrollment['source_commit'] == binding['SourceCommit']
+    predecessor = context.get('predecessor_binding')
+    cross = enrollment.get('predecessor_deployment_sha256')
+    assert bool(predecessor) == bool(cross)
+    if cross:
+        assert (binding['SourceCommit'] == 'c6339b39dad38f4948c74f86c6174e0c330e2958'
+            and predecessor['SourceCommit'] == '88e67b3ce49033aab028029937a6e14f7c489073'
+            and set(predecessor) == set(binding)
+            and all(predecessor[key] == binding[key] for key in
+                    ('TenantId', 'SubscriptionId', 'EnvironmentName', 'ResourceGroup', 'VmName', 'VmId', 'VmInstanceId', 'Origin'))
+            and hashlib.sha256(json.dumps(predecessor, sort_keys=True, separators=(',', ':'),
+                                          ensure_ascii=True).encode('ascii')).hexdigest() == cross)
     unpack(context['worker'], context['worker_sha256'])
     payload = json.dumps(dict(source=context['worker'], sha256=context['worker_sha256'],
-        request=enrollment, operator_email=request['email'], operation=context['operation'])).encode('ascii')
+        request=enrollment, operator_email=request['email'], operation=context['operation'], image_id=binding['ImageId'])).encode('ascii')
     program = """import sys,json,base64,gzip,hashlib,io,types,os
 from pathlib import Path
 try:
@@ -42,6 +55,7 @@ try:
  with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(p['source'],validate=True))) as f: raw=f.read(65537)
  assert len(raw)<=65536 and hashlib.sha256(raw).hexdigest()==p['sha256']
  worker=types.ModuleType('selected_pilot_worker');exec(compile(raw,'pilot_enrollment.py','exec'),worker.__dict__)
+ if p['request']['source_commit']==worker.SUCCESSOR: assert p['image_id']==worker.SUCCESSOR_IMAGE
  from accounts.models import User
  assert User.objects.filter(username=p['request']['operator_username'],email=p['operator_email'],is_active=True,is_superuser=True).exists()
  root=Path('/var/zentral/azd-santa-pilot-enrollment')

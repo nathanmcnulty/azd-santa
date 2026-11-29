@@ -30,7 +30,8 @@ For Git-backed operation, normalized Santa events produce deterministic candidat
 The optional [one-Mac VM pilot runbook](docs/vm-pilot.md) covers the pinned
 Zentral installation, held TLS, administrator MFA, Intune sync and recovery
 decision points. The [backend status](docs/backend-status.md) records the
-observed results and remaining gates. The default Intune path uses no Azure
+observed results and remaining gates. Use the [integrated one-Mac cutover](docs/integrated-operator.md) for the exact
+qualified successor. The default Intune path uses no Azure
 compute.
 
 ## Recommended architecture

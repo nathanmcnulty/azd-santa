@@ -5,8 +5,7 @@ mode. Keep the existing owned five-profile receipt and unchanged assignment.
 Select the pinned Zentral pilot and the [same source-IP application window](application-window.md)
 as the Mac. The operator must complete real local administrator MFA before using
 the bound enrollment. Use PowerShell 7.6+ and existing cached Azure, Graph and
-Defender permissions. The enrollment command accepts the current baseline
-Zentral source pin. Bind any successor image separately before use.
+Defender permissions. The enrollment command accepts the baseline and the [exact qualified successor](integrated-operator.md).
 
 ## Issue, revoke or replace
 
@@ -68,12 +67,13 @@ independent Mac readback.
 
 ```powershell
 $review = ./scripts/New-SantaPilotProfileQualification.ps1 -ProviderProfilePath $privateProfile `
-  -ReviewEvidencePath $sourceReview -QualificationPath $qualification
+  -ReviewEvidencePath $sourceReview -QualificationPath $qualification -DeploymentBindingPath $bindingPath
 $material = @{
     ProviderProfilePath = $privateProfile
     QualificationPath = $review.qualificationPath
     ReviewEvidencePath = $sourceReview
     ExpectedSyncOrigin = $origin
+    DeploymentBindingPath = $bindingPath
 }
 $preview = ./scripts/Invoke-SantaIntuneSyncProfile.ps1 @target @material -Action Preview
 $applied = ./scripts/Invoke-SantaIntuneSyncProfile.ps1 @target @material -Action Apply `

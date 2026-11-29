@@ -74,7 +74,7 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
     cli = arm.resolve_cli()
 
     def record(name, value):
-        prefix = 'reconcile-' + uuid.uuid4().hex + '-' if close and name != 'application-closed' else ''
+        prefix = 'reconcile-' + uuid.uuid4().hex + '-' if close and name not in ('application-closed', 'ingress-open-observed') else ''
         with (directory / (prefix + name + '.json')).open('x', encoding='utf-8') as output:
             json.dump(value, output, sort_keys=True)
             output.flush()
@@ -190,9 +190,16 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
         expected = application_intent(ingress.plan(facts, original, read(subnet), read(facts['NicId'])), source)
         ingress.require(all(saved[key] == expected[key] for key in ('resource_id','subnet_id','original','temporary')),
                         'Saved ingress intent does not match the exact owned pilot policy.')
-        current = ingress.policy(view, nsg, subnet)
+        current, _ = ingress.settled(read, saved, time.monotonic() + 45)
         original_outcome = directory / 'ingress-outcome.json'
-        verified = current == saved['temporary'] or (
+        observed_path = directory / 'ingress-open-observed.json'
+        observed = {'opening_etag': saved['opening_etag']}
+        if current == saved['temporary'] and not observed_path.exists():
+            # Persist the observed opening before the first restore submission.
+            record('ingress-open-observed', observed)
+        if observed_path.exists():
+            ingress.require(json.loads(observed_path.read_text()) == observed, 'Saved ingress observation differs.')
+        verified = observed_path.exists() or (
             original_outcome.exists() and json.loads(original_outcome.read_text()).get('verified_closed') is True) or (
             (directory / 'application-closed.json').exists() and
             json.loads((directory / 'application-closed.json').read_text()).get('attempt') == parameters['attempt'])

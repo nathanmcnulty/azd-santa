@@ -50,6 +50,33 @@ Describe 'Single owned sync profile publisher (offline)' {
             throw 'Unexpected request'
         }
     }
+    It 'requires the exact qualified successor binding for the reviewed profile' {
+        $pair = Get-Content "$root/experiments/zentral-forward/pair.lock.json" -Raw | ConvertFrom-Json
+        $binding = @{
+            TenantId = $script:target.tenant; SubscriptionId = '66666666-6666-4666-8666-666666666666'
+            EnvironmentName = 'synthetic'; ResourceGroup = 'rg-azd-santa-vm-synthetic'; VmName = 'vm-santa-lab'
+            VmId = '/subscriptions/66666666-6666-4666-8666-666666666666/resourceGroups/rg-azd-santa-vm-synthetic/providers/Microsoft.Compute/virtualMachines/vm-santa-lab'
+            VmInstanceId = '77777777-7777-4777-8777-777777777777'; Origin = $script:params.ExpectedSyncOrigin
+            ComposePath = '/opt/runtime/compose-qualified.json'; ComposeSha256 = 'b'*64; ImageId = $pair.target.qualifiedImageId
+        }
+        $bindingPath = Join-Path $caseDir 'binding.json'
+        $binding | ConvertTo-Json | Set-Content $bindingPath
+        $script:qualification.providerRevision = $pair.target.commit
+        $script:qualification | ConvertTo-Json | Set-Content $script:qualPath
+        $script:params.Action = 'Preview'
+        { Invoke-SantaIntuneSyncProfile @script:params } | Should -Throw '*ProviderInput*'
+        $script:params.DeploymentBindingPath = $bindingPath
+        (Invoke-SantaIntuneSyncProfile @script:params).state | Should -BeExactly 'read-only-preview'
+        $binding.TenantId = $binding.SubscriptionId
+        $binding | ConvertTo-Json | Set-Content $bindingPath
+        { Invoke-SantaIntuneSyncProfile @script:params } | Should -Throw '*ProviderInput*'
+        $binding.TenantId = $script:target.tenant
+        $binding.ImageId = 'sha256:' + ('e'*64)
+        $binding | ConvertTo-Json | Set-Content $bindingPath
+        { Invoke-SantaIntuneSyncProfile @script:params } | Should -Throw '*ProviderInput*'
+        $script:patches | Should -Be 0
+    }
+
     It 'previews the exact merged profile without mutation and rejects a different proposed digest' {
         $script:params.Action = 'Preview'
         $preview = Invoke-SantaIntuneSyncProfile @script:params

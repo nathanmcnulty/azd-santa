@@ -3,6 +3,7 @@
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'SealedSetup.psm1') -Force
 
+Import-Module (Join-Path $PSScriptRoot 'PilotRevision.psm1') -ErrorAction Stop
 function Get-SantaTransportHash([string]$Value) {
     [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Value)))
 }
@@ -283,7 +284,7 @@ function Complete-SantaBackendInstallation {
         $phase = 'source-program'
         $source = New-SantaInstallationProgram $DeploymentId
         $binding = @{}; foreach ($key in $InstallationOutputs.Keys) { $binding[$key] = $InstallationOutputs[$key] }
-        $binding.SourceCommit = (Get-Content (Join-Path $PSScriptRoot 'zentral-source.lock.json') -Raw | ConvertFrom-Json).commit
+        $binding.SourceCommit = Get-SantaPilotRevision $binding
         foreach ($pair in @(@('AdmissionSha256', 'santa_admission.py'), @('RecoverySha256', 'operator_recovery.py'), @('SealedSha256', 'sealed_setup.py'))) {
             $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $pair[1]), [Text.UTF8Encoding]::new($false, $true)).Replace("`r`n", "`n")
             $binding[$pair[0]] = Get-SantaTransportHash $text

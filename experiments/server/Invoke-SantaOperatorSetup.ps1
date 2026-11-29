@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Browser')][switch]$OpenBrowser,
     [switch]$ReadbackOnUnknown
 )
+Import-Module (Join-Path $PSScriptRoot 'PilotRevision.psm1') -ErrorAction Stop
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'SetupTransport.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'SealedSetup.psm1') -Force
@@ -27,7 +28,7 @@ function Get-NormalizedSourceHash([string]$Path) {
 }
 $program = Join-Path $PSScriptRoot 'operator_setup_host.py'
 $binding.RemoteProgramSha256 = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash.ToLowerInvariant()
-$binding.SourceCommit = (Get-Content (Join-Path $PSScriptRoot 'zentral-source.lock.json') -Raw | ConvertFrom-Json).commit
+$binding.SourceCommit = Get-SantaPilotRevision $binding
 $binding.AdmissionSha256 = Get-NormalizedSourceHash (Join-Path $PSScriptRoot 'santa_admission.py')
 $binding.RecoverySha256 = Get-NormalizedSourceHash (Join-Path $PSScriptRoot 'operator_recovery.py')
 $binding.SealedSha256 = Get-NormalizedSourceHash (Join-Path $PSScriptRoot 'sealed_setup.py')

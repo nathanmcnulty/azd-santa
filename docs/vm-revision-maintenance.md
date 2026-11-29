@@ -67,10 +67,9 @@ private recovery transfer before running the next operation.
 
 Use the original upstream lock and a separately reviewed target server
 checkout with its own upstream lock, matching runtime controller and locally
-present target image ID. **The current repository has one pinned upstream
-commit, `88e67b3ce49033aab028029937a6e14f7c489073`.** A distinct target lock
-with a compatible controller and role-separated core image is missing. A
-rebuild of the same upstream commit does not qualify. The operator checks the
+present target image ID. The default pin is `88e67b3`. The
+[integrated operator runbook](integrated-operator.md) selects the exact
+qualified `c6339b3` successor artifact and matching tools. The operator checks the
 pair before contacting Azure and the guest checks it against the installed
 manifest and exact images before staging. Review the actual forward migration
 code and supply its ordered Django list as JSON `[[app_label, migration_name],
@@ -174,7 +173,7 @@ supervisor. Verify loopback readiness, migrations, data census, queues and
 indexed state. Verify Trusted Launch Secure Boot and vTPM after boot. Refresh
 the candidate operator binding from the observed receipt's
 `compose_path`, `compose_sha256` and `image_id` using
-`Complete-SantaBackendInstallation` from the target checkout. Keep the original
+`Complete-SantaBackendInstallation` from the integrated checkout. Keep the original
 binding. Use a separately approved bounded window for TLS, human MFA and the
 same Mac's Monitor sync. Return to deny-all and decide acceptance before
 allowing live writes. [Installation readback contract](backend-installation-finalization.md)
