@@ -28,6 +28,7 @@ assert app.conf.task_default_queue == 'celery' and app.conf.result_backend == 'd
 task.apply_async(kwargs={'source_name': 'synthetic-' + sys.argv[2]}, task_id=sys.argv[2], retry=False)
 """
 
+# Match the SELECT prefix because pg_stat_activity can truncate long queries.
 OBSERVE = DB + f"""
 with database() as db, db.cursor() as cursor:
     cursor.execute('''
@@ -39,7 +40,7 @@ with database() as db, db.cursor() as cursor:
         JOIN pg_locks AS locks ON activity.pid = locks.pid
         WHERE activity.datname = current_database() AND activity.usename = current_user
           AND activity.client_addr = %s::inet AND activity.wait_event_type = 'Lock'
-          AND activity.query LIKE '%%from inventory_machinesnapshot as ms%%'
+          AND activity.query LIKE '%%select ms.serial_number, ms.imei, ms.meid,%%'
           AND locks.relation = '{TABLE}'::regclass AND locks.mode = 'AccessShareLock'
           AND NOT locks.granted AND pg_blocking_pids(activity.pid) = ARRAY[%s]::int[]
     ''', (sys.argv[2], int(sys.argv[3])))
@@ -101,7 +102,14 @@ def qualify_celery(stack, approved):
 
         report('celery-task-entry')
         docker('exec', '-w', '/zentral/server', helper, 'python', '-c', PUBLISH, TASK, task_id, timeout=8)
-        pids = wait_for(blocked, seconds=8)
+        try:
+            pids = wait_for(blocked, seconds=8)
+        except TimeoutError:
+            rows, lock_waiters = observe(holder)
+            report(f'celery-entry-timeout result_states={[row[0] for row in rows]} '
+                   f'task_names_match={bool(rows) and all(row[2] == TASK for row in rows)} '
+                   f'export_lock_waiters={len(lock_waiters)} queue={queue()}')
+            raise
         require(queue() == [(0, 0, 1)])
         report('celery-term-under-lock')
         sent = time.monotonic()
