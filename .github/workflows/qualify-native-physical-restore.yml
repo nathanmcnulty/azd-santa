@@ -28,6 +28,8 @@ jobs:
           ref: e19ee84e40a86689a852658df0c1ca8607c2bc49
           path: pinned-native-producer
           persist-credentials: false
+      - name: Check cleanup ownership after a staging collision
+        run: /usr/bin/python3 -B tests/native-capture/test_physical_cleanup.py
       - name: Fetch the pinned public Zentral baseline
         run: |
           curl --fail --silent --show-error --location --max-time 120 \

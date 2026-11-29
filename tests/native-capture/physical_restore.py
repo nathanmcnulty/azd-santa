@@ -68,7 +68,8 @@ def linked_capture(control, output, manifest, before, public, target):
     return receipt
 
 
-def project_cleanup(rehearsal, config):
+def project_cleanup(rehearsal, config, staged_digest):
+    assert sha(config) == staged_digest
     project = read(config)['name']
     assert re.fullmatch('santa-zentral-eval-[a-f0-9]{12}', project)
     run(rehearsal.compose(config) + ['down', '--volumes', '--timeout', '45'], seconds=160)
@@ -123,14 +124,15 @@ class RestoreTarget:
         raise RuntimeError('Physical PostgreSQL startup')
 
     def clean(self):
+        if not self.created:
+            return
         names = run(DOCKER + ['ps', '-a', '--format', '{{.Names}}']).decode().splitlines()
         if self.container in names:
             row, = json.loads(run(DOCKER + ['inspect', self.container]))
             assert row['Config']['Labels'][self.label.split('=')[0]] == self.label.split('=')[1]
             run(DOCKER + ['rm', '-f', row['Id']])
-        if self.created:
-            assert self.volume_owned()
-            run(DOCKER + ['volume', 'rm', self.volume])
+        assert self.volume_owned()
+        run(DOCKER + ['volume', 'rm', self.volume])
 
 
 def evidence(control):
@@ -175,11 +177,15 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
     config = runtime / 'compose.json'
     control = runtime / 'runtime-service'
     expected_unit = None
+    staged_digest = None
     relay = None
     restored = RestoreTarget(owner)
     try:
         rehearse.stage_runtime.stage(upstream, rehearse.SERVER / 'dependency-images.lock.json',
                                      runtime, image, https_origin=rehearse.ORIGIN)
+        # The pinned stage writes Compose before checking namespace collisions.
+        # Only a completed stage authorizes teardown on this disposable runner.
+        staged_digest = sha(config)
         stage('Staged the synthetic runtime')
         run(rehearse.manage(config, 'operator_security_store', 'fresh'))
         run(rehearse.manage(config, 'shell', '--no-imports', '-c', rehearse.SEED))
@@ -311,8 +317,8 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
                 run(['systemctl', 'stop', UNIT.name], seconds=1080)
                 UNIT.unlink()
                 run(['systemctl', 'daemon-reload'])
-            if config.is_file():
-                project_cleanup(rehearse, config)
+            if staged_digest is not None:
+                project_cleanup(rehearse, config, staged_digest)
 
 
 if __name__ == '__main__':
