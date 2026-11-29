@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -133,6 +134,11 @@ class RestoreTarget:
 
 
 def evidence(control):
+    for path in sorted(control.glob('attempt-*/failure.json')):
+        value = read(path)
+        phase, error = value['phase'], value['error_type']
+        if re.fullmatch(r'[a-z0-9-]{1,48}', phase) and re.fullmatch(r'[A-Za-z]{1,48}', error):
+            stage(f'Runtime phase {phase} failed with {error}')
     for path in sorted(control.glob('backup-*/*.json')):
         if not (re.fullmatch(r'stage-\d+\.json', path.name) or path.name in ('failed.json', 'maintenance-failed.json')):
             continue
@@ -169,6 +175,7 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
     config = runtime / 'compose.json'
     control = runtime / 'runtime-service'
     expected_unit = None
+    relay = None
     restored = RestoreTarget(owner)
     try:
         rehearse.stage_runtime.stage(upstream, rehearse.SERVER / 'dependency-images.lock.json',
@@ -188,10 +195,16 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         run(controller + ['admission-bind-fresh', *selected])
         expected_unit = run(controller + ['unit', *selected])
         run(controller + ['install', *selected], seconds=60)
-        run(['systemctl', 'start', UNIT.name], seconds=430)
-        rehearse.readiness()
         before = rehearse.ids(config, (*rehearse.APPS, *rehearse.DEP))
         assert len(set(before.values())) == 7 and all(re.fullmatch('[a-f0-9]{64}', cid) for cid in before.values())
+        relay = subprocess.Popen(['nsenter', '--net=' + netns, PYTHON, '-IB',
+                                  str(Path(__file__).with_name('physical_readiness.py')),
+                                  before['web'], namespace_id], stdout=subprocess.PIPE)
+        assert select.select([relay.stdout], [], [], 10)[0] and relay.stdout.readline() == b'ready\n'
+        stage('Starting the exact unit with the fixture-local Docker readiness relay')
+        run(['systemctl', 'start', UNIT.name], seconds=430)
+        rehearse.readiness()
+        assert rehearse.ids(config, before) == before
         stage('Started the unchanged unit with the isolated fixture drop-in')
 
         key, public, output = (scratch / name for name in ('recipient.pem', 'recipient.der', 'capture'))
@@ -285,6 +298,10 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         census('source', source_command)
         stage('Target-only mutation changed the census and the source seed stayed intact')
     finally:
+        if relay is not None:
+            relay.terminate()
+            relay.wait(timeout=10)
+            relay.stdout.close()
         evidence(control)
         try:
             restored.clean()
