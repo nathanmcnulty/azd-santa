@@ -35,11 +35,12 @@ def policy_constants():
 
 
 class Client:
-    def __init__(self, name):
+    def __init__(self, name, docker):
         self.name = name
+        self.docker = docker
 
     def run(self, *arguments):
-        return subprocess.run(['docker', 'exec', self.name, 'redis-cli', '-s', SOCKET,
+        return subprocess.run(self.docker + ['exec', self.name, 'redis-cli', '-s', SOCKET,
                                '--json', *map(str, arguments)], capture_output=True, text=True, timeout=10)
 
     def command(self, *arguments):
@@ -54,16 +55,18 @@ class Client:
 
 
 @contextmanager
-def redis(root, data, suffix):
-    assert re.fullmatch(r'redis@sha256:[a-f0-9]{64}', IMAGE)
+def redis(root, data, suffix, *, image=IMAGE, docker=None):
+    docker = docker or ['docker']
+    assert re.fullmatch(r'(?:redis@)?sha256:[a-f0-9]{64}', image)
     data.mkdir(mode=0o700)
     name = 'ci' + root.name + '-redis-' + suffix
-    subprocess.run(['docker', 'run', '--detach', '--pull=never', '--name', name, '--network', 'none',
+    container = subprocess.check_output(docker + ['run', '--detach', '--pull=never', '--name', name, '--network', 'none',
                     '--memory', '128m', '--cpus', '1', '--pids-limit', '48', '--user', f'{os.getuid()}:0',
-                    '--mount', f'type=bind,source={data},target=/data', IMAGE, *REDIS_COMMAND,
+                    '--mount', f'type=bind,source={data},target=/data', image, *REDIS_COMMAND,
                     '--port', '0', '--unixsocket', SOCKET, '--unixsocketperm', '700'],
-                   check=True, stdout=subprocess.DEVNULL, timeout=20)
-    client = Client(name)
+                   timeout=20).decode().strip()
+    assert re.fullmatch('[a-f0-9]{64}', container)
+    client = Client(container, docker)
     try:
         for _ in range(30):
             try:
@@ -75,12 +78,12 @@ def redis(root, data, suffix):
         else:
             raise RuntimeError('Synthetic Redis did not become ready')
         yield client
-        subprocess.run(['docker', 'stop', '--timeout', '10', name], check=True,
+        subprocess.run(docker + ['stop', '--timeout', '10', container], check=True,
                        stdout=subprocess.DEVNULL, timeout=15)
-        exit_code = subprocess.check_output(['docker', 'inspect', '--format', '{{.State.ExitCode}}', name], timeout=10)
+        exit_code = subprocess.check_output(docker + ['inspect', '--format', '{{.State.ExitCode}}', container], timeout=10)
         assert exit_code.strip() == b'0'
     finally:
-        subprocess.run(['docker', 'rm', '-f', '-v', name], check=True, stdout=subprocess.DEVNULL, timeout=15)
+        subprocess.run(docker + ['rm', '-f', '-v', container], check=True, stdout=subprocess.DEVNULL, timeout=15)
 
 
 def inventory(data):

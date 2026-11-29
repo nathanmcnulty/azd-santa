@@ -301,6 +301,26 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         stage('Collected the fresh restricted-role census before capture')
         sys.path[:0] = [str(repo / 'tests'), str(reader_server)]
         import elastic_restore_fixture as elastic
+        import physical_fresh_stores as fresh
+
+        locks = read(rehearse.SERVER / 'dependency-images.lock.json')
+        stores = {'redis': ('redis_data', '/data', fresh.redis.inventory),
+                  'rabbitmq': ('rabbitmq_data', '/var/lib/rabbitmq', fresh.rabbit.inventory)}
+        images, paths = {}, {}
+        for service, (_, destination, _) in stores.items():
+            images[service], paths[service] = fresh.source_store(
+                DOCKER, run, before[service], locks[service], destination)
+        assert len(set(paths.values())) == len(stores)
+        identity_command = source_command + ['server/manage.py', 'shell', '--no-imports', '-c', fresh.REDIS_IDENTITY]
+        old_identity, old_generation = json.loads(run(identity_command))
+        assert re.fullmatch('[a-f0-9]{64}', old_identity) and re.fullmatch('[a-f0-9]{32}', old_generation)
+        broker_env = dict(entry.split('=', 1) for entry in
+                          fresh.inspect(DOCKER, run, before['rabbitmq'])['Config']['Env'])
+        old_user, old_password = (broker_env['RABBITMQ_DEFAULT_USER'], broker_env['RABBITMQ_DEFAULT_PASS'])
+        broker_auth = DOCKER + ['exec', before['rabbitmq'], 'rabbitmqctl', '-q',
+                                'authenticate_user', old_user, old_password]
+        run(broker_auth)
+        del broker_env
 
         search, = json.loads(run(DOCKER + ['inspect', before['elastic']]))
         search_ref = read(rehearse.SERVER / 'dependency-images.lock.json')['elasticsearch']
@@ -318,6 +338,10 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         assert (plan['cluster_uuid'], plan['version']) == (search_info['cluster_uuid'], search_info['version']['number'])
         elastic.native.inventory_matches(search_inventory, plan)
         stage('Verified native capture, generation, request, recipient and ciphertext readback')
+        cold_files = {}
+        for service, (_, _, inventory) in stores.items():
+            assert fresh.inspect(DOCKER, run, before[service])['State']['Status'] == 'exited'
+            cold_files[service] = inventory(paths[service])
         assert caller('resume', 'false', ['backup-resume', *selected], 485) == 0
         rehearse.readiness()
         assert rehearse.ids(config, before) == before
@@ -348,7 +372,24 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         stage('Target-only mutation changed the census and the source seed stayed intact')
         restore_search(elastic, scratch, quarantined, compatibility, native, (search_ref, search_id),
                        owner, search_api, search_baseline)
+        for service, (volume, _, inventory) in stores.items():
+            assert compatibility['images'][service] == images[service]
+            assert compatibility['volumes'][volume] == str(paths[service])
+            assert inventory(quarantined / 'volumes' / volume) == cold_files[service]
+        stage('Matched quarantined Redis AOF and RabbitMQ files byte-for-byte with stopped source volumes')
+        fresh_cookie = fresh.exercise(DOCKER, run, scratch, images, old_identity, old_generation,
+                                      old_user, old_password)
+        assert fresh_cookie != cold_files['rabbitmq'][fresh.rabbit.COOKIE]
+        for service, (volume, _, inventory) in stores.items():
+            assert inventory(quarantined / 'volumes' / volume) == cold_files[service]
+        stage('Fresh isolated stores rejected historical credentials and left captured history intact')
+        assert json.loads(run(identity_command)) == [old_identity, old_generation]
+        run(broker_auth)
+        census('source', source_command)
+        assert elastic.check_events(search_api) == search_baseline
+        rehearse.readiness()
         assert rehearse.ids(config, before) == before
+        stage('Verified original runtime readiness, store identities, seeded row and documents')
     finally:
         if relay is not None:
             relay.terminate()
