@@ -1,0 +1,40 @@
+name: Qualify native ciphertext physical restore
+
+on:
+  workflow_dispatch:
+    inputs:
+      synthetic_proof:
+        description: Run the disposable synthetic capture and PostgreSQL restore
+        type: boolean
+        default: false
+  push:
+    branches: [pilot/native-ciphertext-physical-restore-qualification]
+
+permissions:
+  contents: read
+
+jobs:
+  physical-restore:
+    if: github.repository == 'nathanmcnulty/azd-santa' && (github.event_name == 'push' || inputs.synthetic_proof)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nathanmcnulty/azd-santa
+          ref: e19ee84e40a86689a852658df0c1ca8607c2bc49
+          path: pinned-native-producer
+          persist-credentials: false
+      - name: Fetch the pinned public Zentral baseline
+        run: |
+          curl --fail --silent --show-error --location --max-time 120 \
+            https://codeload.github.com/zentralopensource/zentral/tar.gz/88e67b3ce49033aab028029937a6e14f7c489073 \
+            -o "$RUNNER_TEMP/baseline.tar.gz"
+      - name: Capture, resume and restore the synthetic fixture
+        run: |
+          sudo /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
+            /bin/bash tests/native-capture/physical_restore.sh "$GITHUB_WORKSPACE" \
+            "$GITHUB_WORKSPACE/pinned-native-producer" "$RUNNER_TEMP/baseline.tar.gz"
