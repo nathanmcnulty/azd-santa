@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'experiments/zentral-forward/**'
+      - 'experiments/server/cold_backup.py'
       - '.github/workflows/qualify-zentral-forward.yml'
   workflow_dispatch:
 
@@ -44,10 +45,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo sysctl -w vm.max_map_count=1048576
-          work=$(sudo mktemp -d /var/lib/santa-forward.XXXXXXXX)
+          sudo install -d -m 0700 /var/lib/azd-santa-qualification
+          sudo /usr/bin/python3 -c 'import cryptography'
+          work=$(sudo mktemp -d /var/lib/azd-santa-qualification/rehearse.XXXXXXXX)
           sudo python3 experiments/zentral-forward/rehearse.py --prepared "$RUNNER_TEMP/santa-forward" \
             --runtime "$work/runtime" --output "$work/artifact" \
-            --qualified-target-archive "$RUNNER_TEMP/qualified-santa-forward/target-image.tar.gz"
+            --qualified-target-archive "$RUNNER_TEMP/qualified-santa-forward/target-image.tar.gz" \
+            --capture-runtime "$work/cold-capture"
           sudo mv "$work/artifact" "$RUNNER_TEMP/santa-forward-artifact"
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/santa-forward-artifact"
       - name: Retain core image and evidence for private rehearsal

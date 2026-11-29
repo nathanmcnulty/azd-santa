@@ -120,7 +120,8 @@ def command(args, environment, timeout=30, allowed_failure=False):
         with selectors.DefaultSelector() as selector:
             for pipe in buffers: selector.register(pipe, selectors.EVENT_READ)
             while selector.get_map():
-                need(time.monotonic() < end)
+                if time.monotonic() >= end:
+                    raise TimeoutError('Cold backup command timed out')
                 for key, _ in selector.select(min(0.2, max(0, end - time.monotonic()))):
                     raw = os.read(key.fileobj.fileno(), 65536)
                     if not raw: selector.unregister(key.fileobj)
@@ -128,7 +129,8 @@ def command(args, environment, timeout=30, allowed_failure=False):
                         buffers[key.fileobj].extend(raw)
                         need(sum(map(len, buffers.values())) <= 4 * CHUNK)
         code = process.wait(timeout=max(0.01, end - time.monotonic()))
-        need(code == 0 or allowed_failure)
+        if code and not allowed_failure:
+            raise subprocess.CalledProcessError(code, 'private backup command')
         return types.SimpleNamespace(stdout=bytes(buffers[process.stdout]).decode(), returncode=code)
     finally:
         if process.poll() is None:
@@ -611,54 +613,125 @@ def _request(runtime):
     return value, digest(raw), public
 
 
+class BackupProgress:
+    """Exclusive, redacted checkpoints survive loss of the caller response."""
+    def __init__(self, directory, write):
+        self.directory = directory
+        self.write = write
+        self.sequence = 0
+        self.stage = None
+
+    def enter(self, stage):
+        self.sequence += 1
+        self.stage = stage
+        self.write(self.directory / f'stage-{self.sequence:02d}.json', {'stage': stage})
+
+    def failed(self, name, error, **binding):
+        exit_code = error.returncode if isinstance(error, subprocess.CalledProcessError) else None
+        error_type = next((kind.__name__ for kind in (subprocess.CalledProcessError, subprocess.TimeoutExpired,
+            TimeoutError, FileExistsError, FileNotFoundError, PermissionError, OSError, ValueError)
+            if isinstance(error, kind)), 'UnexpectedError')
+        record = dict(stage=self.stage, error_type=error_type, command_exit_code=exit_code,
+                      automatic_replay=False, **binding)
+        self.write(self.directory / name, record)
+        return record
+
+
+def _preflight_search(runtime, web, native):
+    # On a fresh server a database-only seed creates no Elasticsearch index.
+    # Probe via the exact existing app container with no repository mutation.
+    check = (
+        'import json,urllib.request; '
+        'opener=urllib.request.build_opener(urllib.request.ProxyHandler({})); '
+        f'response=opener.open({("http://elastic:9200" + native.INDICES_PATH)!r},timeout=5); '
+        'body=response.read(1048577); assert len(body)<=1048576; print(body.decode())'
+    )
+    output = runtime.call('search-inventory', runtime_module_docker(runtime) +
+        ['exec', web, 'python', '-I', '-S', '-c', check], timeout=15).stdout
+    rows = json.loads(output, object_pairs_hook=unique)
+    need(type(rows) is list and 0 < len(rows) <= 128)
+
+
 def request_backup(runtime, target, public, destination, *, maximum=8*1024**3, maximum_files=100000, seconds=1800):
     """Machine producer; selected host invocation is authorized by its caller.
 
     This reserves once and invokes normal systemctl stop once. Timeout means
     observe the retained operation, never request/stop/submit it again.
     """
-    recipient_key(public)
-    need(type(maximum) is int and CHUNK <= maximum <= 32*1024**3 and type(maximum_files) is int
-         and 1 <= maximum_files <= 1000000 and type(seconds) is int and 60 <= seconds <= 3300)
-    identity = host_identity(target)
+    service = load_controller()
+    operation_id = uuid.uuid4().hex
+    control = runtime.manifest_path.parent
+    directory = control / ('backup-caller-' + operation_id)
+    directory.mkdir(mode=0o700)
+    service.sync_directory(control)
+
+    def write(path, value):
+        service.private_write(path, value)
+        service.sync_directory(directory)
+
+    progress = BackupProgress(directory, write)
     previous = _bounded_calls(runtime, time.monotonic()+60)
     try:
+        progress.enter('recipient-and-limits')
+        recipient_key(public)
+        need(type(maximum) is int and CHUNK <= maximum <= 32*1024**3 and type(maximum_files) is int
+             and 1 <= maximum_files <= 1000000 and type(seconds) is int and 60 <= seconds <= 3300)
+        progress.enter('guest-identity')
+        identity = host_identity(target)
+        progress.enter('original-generation')
         selected = runtime.inspect(running=True)
         runtime.container_generation(selected); _dedicated(runtime, selected)
+        progress.enter('runtime-unit')
         status = dict(line.split('=', 1) for line in runtime.call('ready-unit', ['systemctl', 'show', 'azd-santa-runtime.service',
             '--property=LoadState,ActiveState,SubState,MainPID']).stdout.splitlines())
         need(status['LoadState'] == 'loaded' and status['ActiveState'] == 'active' and status['SubState'] == 'running'
              and re.fullmatch(r'[1-9][0-9]*', status['MainPID']))
-        service=load_controller()
         unit=checked_file(service.UNIT,within_root=False)
         need(unit.read_bytes()==service.unit_text(Path(service.__file__),runtime.manifest_path,runtime.digest).encode())
         with Path('/proc/'+status['MainPID']+'/cmdline').open('rb') as stream: argv=stream.read(8193)
         need(len(argv)<=8192 and argv.rstrip(b'\0').split(b'\0')[1:]==[v.encode() for v in (
             '-I',str(service.__file__),'run','--manifest',str(runtime.manifest_path),'--sha256',runtime.digest)])
+        progress.enter('worker-start')
         worker_instance=_worker_current(runtime,selected['workers'])
+        progress.enter('queue-inventory')
         inventory = _queue_inventory(runtime, selected['rabbitmq'], metadata=True)
         need(all(r['durable'] or (r['auto_delete'] and r['messages_ready'] == r['messages_unacknowledged'] == 0) for r in inventory))
+        progress.enter('search-inventory')
+        native, _ = _native_module(runtime)
+        _preflight_search(runtime, selected['web'], native)
+        progress.enter('destination')
         destination = Path(destination)
         need(destination.is_absolute() and destination.parent == destination.parent.resolve(strict=True)
              and not destination.exists() and not destination.is_symlink())
         for parent in (destination.parent, *destination.parent.parents):
             info=parent.stat(); need(info.st_uid == 0 and not info.st_mode & 0o022)
+        progress.enter('storage-headroom')
         storage_headroom(volume_paths(runtime)['elasticsearch_snapshots'],destination.parent,maximum)
-        generation = checked_file(runtime.manifest_path.parent / 'container-generation.json', private=True)
-        request = dict(scope='azd-santa-backup-maintenance-v1', operation_id=uuid.uuid4().hex,
+        progress.enter('reserve-request')
+        generation = checked_file(control / 'container-generation.json', private=True)
+        request = dict(scope='azd-santa-backup-maintenance-v1', operation_id=operation_id,
             manifest_sha256=runtime.digest, generation_sha256=digest(generation.read_bytes()), target=target,
             boot_id=identity['boot_id'], recipient_der_base64=base64.b64encode(public).decode(), recipient_sha256=digest(public),
             destination=str(destination), maximum_bytes=maximum, maximum_files=maximum_files, seconds=seconds,
             queue_inventory=inventory, worker_instance=worker_instance, backup_program_sha256=digest(Path(__file__).read_bytes()),storage_sha256=storage_fingerprint(runtime))
-        request_path=runtime.manifest_path.parent/'backup-request.json'
-        write_private = load_controller().private_write
-        write_private(request_path, request); load_controller().sync_directory(request_path.parent)
-    finally: runtime.call=previous
-    # Submission boundary: no automatic second stop after an unknown result.
-    runtime.call('backup-stop-submitted', ['systemctl', 'stop', 'azd-santa-runtime.service'], timeout=seconds+120)
-    completion=checked_file(request_path.parent/('backup-'+request['operation_id'])/'maintenance-complete.json',private=True)
-    need(json.loads(completion.read_bytes())['request_sha256']==digest(request_path.read_bytes()))
-    return completion
+        request_path=control/'backup-request.json'
+        service.private_write(request_path, request); service.sync_directory(control)
+        # No second stop after an unknown result. The supervisor keeps its own
+        # progress adjacent to the request even if the caller disconnects.
+        progress.enter('systemctl-stop')
+        command(['systemctl', 'stop', 'azd-santa-runtime.service'], runtime.environment, timeout=seconds+120)
+        progress.enter('verify-completion')
+        completion=checked_file(control/('backup-'+operation_id)/'maintenance-complete.json',private=True)
+        need(json.loads(completion.read_bytes())['request_sha256']==digest(request_path.read_bytes()))
+        write(directory/'complete.json', {'stage': progress.stage, 'exit_code': 0})
+        return completion
+    except Exception as error:
+        record = progress.failed('failed.json', error)
+        print('SANTA_BACKUP_FAILURE:' + encoded({'operation_id': operation_id, **record}).decode('ascii'),
+              file=sys.stderr, flush=True)
+        raise
+    finally:
+        runtime.call=previous
 
 
 def _stopped(runtime, original, names, term_names=()):
@@ -810,18 +883,22 @@ def stop_capture(runtime):
     native,native_path=_native_module(runtime)
     operation.mkdir(mode=0o700)  # Existing/unknown operation is never resumed here.
     native.write_new(operation/'maintenance-intent.json',dict(request_sha256=request_sha,generation_sha256=request['generation_sha256']))
+    progress=BackupProgress(operation,native.write_new)
     deadline=time.monotonic()+request['seconds'];previous=_bounded_calls(runtime,deadline)
     def expired(*_): raise TimeoutError('Backup maintenance deadline exceeded')
     prior=signal.signal(signal.SIGALRM,expired);signal.alarm(request['seconds'])
     try:
+        progress.enter('original-generation')
         selected=runtime.inspect(running=True);runtime.container_generation(selected)
         need(storage_fingerprint(runtime)==request['storage_sha256'])
         need(set(runtime.cleanup_ids)==set(selected.values()));_dedicated(runtime,selected)
         def stop(names, seconds=30):
             runtime.call('close-'+ '-'.join(names),runtime_module_docker(runtime)+['stop','--time',str(seconds),*(selected[n] for n in names)],timeout=seconds+60)
+        progress.enter('close-publishers')
         stop(('web','celery'),60)
         publishers={name:selected[name] for name in ('web','celery')}
         def publisher_states(): return [dict(Id=cid,State=s) for cid,s in _stopped(runtime,selected,('web','celery')).items()]
+        progress.enter('drain-queues')
         original={r['name']:r for r in request['queue_inventory']}
         # Known empty auto-delete control queues must disappear after publishers
         # close. Every durable queue remains; no synthetic zero rows are added.
@@ -836,19 +913,23 @@ def stop_capture(runtime):
         drain=native.drain(request_sha,publishers,durable,publisher_states,
             lambda:_queue_inventory(runtime,selected['rabbitmq']),seconds=min(120,max(2,int(deadline-time.monotonic()))))
         native.write_new(operation/'drain-complete.json',drain)
+        progress.enter('stop-workers')
         need(_worker_current(runtime,selected['workers'])==request['worker_instance'])
         stop(('workers',))
         worker = _worker_clean_stop(runtime,selected,request_sha,durable,request['worker_instance'])
         native.write_new(operation/'worker-stop-complete.json',worker)
         # One owned, existing-image stdlib-only helper. No Django/SQL imports,
         # owner env, socket, source tree or data volumes are mounted.
+        progress.enter('native-snapshot')
         checkpoint=operation/'snapshot';checkpoint.mkdir(mode=0o700)
         _snapshot_job(runtime,checkpoint,native_path,request_sha,request['operation_id'],request['maximum_bytes'])
         receipt_path=checked_file(checkpoint/'native-complete.json',private=True)
         receipt=json.loads(receipt_path.read_bytes(),object_pairs_hook=unique)
         need(receipt['plan']['binding_sha256']==request_sha and receipt['plan']['operation_id']==request['operation_id'])
         native.archive_roots(volume_paths(runtime),receipt,request_sha)
+        progress.enter('stop-search')
         stop(('elastic',));_stopped(runtime,selected,('elastic',),('elastic',))
+        progress.enter('stop-backed-stores')
         stop(('rabbitmq','redis','db'))
         states=_stopped(runtime,selected,tuple(selected),('elastic',))
         native.write_new(operation/'stop-complete.json',dict(request_sha256=request_sha,states=states))
@@ -861,6 +942,7 @@ def stop_capture(runtime):
         cap=_MaintenanceCapability(runtime,selected,states,request_sha,_MAINTENANCE_KEY,request['storage_sha256'])
         cap.verify(runtime,selected)
         service=load_controller()
+        progress.enter('encrypt-capture')
         result=_capture_locked(runtime,service,selection,selection_path,public,request['destination'],request['maximum_bytes'],
             request['maximum_files'],deadline,native,native_path,receipt,receipt_path,cap)
         complete=checked_file(result.with_name('complete.json'),private=True,within_root=False)
@@ -868,7 +950,7 @@ def stop_capture(runtime):
             generation_sha256=request['generation_sha256'],ciphertext_receipt_sha256=digest(complete.read_bytes())))
         return True
     except Exception as error:
-        native.write_new(operation/'maintenance-failed.json',dict(request_sha256=request_sha,error_type=type(error).__name__,automatic_replay=False))
+        progress.failed('maintenance-failed.json', error, request_sha256=request_sha)
         raise
     finally:
         signal.alarm(0);signal.signal(signal.SIGALRM,prior);runtime.call=previous

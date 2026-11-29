@@ -119,6 +119,30 @@ class Maintenance(unittest.TestCase):
              patch.object(backup.signal,'SIGALRM',getattr(backup.signal,'SIGALRM',14),create=True),patch.object(backup.signal,'alarm',create=True):
             return backup.stop_capture(self.runtime)
 
+    def test_search_preflight_is_read_only_and_rejects_the_database_only_seed(self):
+        runtime = self.runtime
+        runtime.call = Mock(return_value=SimpleNamespace(stdout='[]'))
+        with self.assertRaises(ValueError):
+            backup._preflight_search(runtime, self.ids['web'], native)
+        args = runtime.call.call_args.args[1]
+        self.assertEqual(args[3:7], ['exec', self.ids['web'], 'python', '-I'])
+        self.assertIn(native.INDICES_PATH, args[-1])
+        self.assertNotIn('PUT', args[-1])
+        runtime.call.return_value.stdout = '[{"index":"synthetic","status":"open","pri":"1"}]'
+        backup._preflight_search(runtime, self.ids['web'], native)
+
+    def test_durable_failure_keeps_stage_and_command_status_without_output(self):
+        progress = backup.BackupProgress(self.control, self.writer)
+        progress.enter('systemctl-stop')
+        error = backup.subprocess.CalledProcessError(17, ['fixture', 'private-argument'],
+                                                    stderr='private-output')
+        progress.failed('failed.json', error)
+        self.assertEqual(json.loads((self.control/'stage-01.json').read_bytes()), {'stage':'systemctl-stop'})
+        raw = (self.control/'failed.json').read_bytes()
+        self.assertEqual(json.loads(raw), {'stage':'systemctl-stop','error_type':'CalledProcessError',
+                                           'command_exit_code':17,'automatic_replay':False})
+        self.assertNotIn(b'private-', raw)
+
     def test_ordered_native_backup_binds_originals_and_mints_only_process_local_capture_capability(self):
         self.assertTrue(self.run_flow())
         self.assertLess(self.events.index('close-web-celery'),self.events.index('queue-inventory'))
@@ -135,6 +159,10 @@ class Maintenance(unittest.TestCase):
         with self.assertRaises(TimeoutError):self.run_flow()
         operation=self.control/('backup-'+'d'*32)
         self.assertTrue((operation/'snapshot/snapshot-intent.json').exists())
+        failure = json.loads((operation/'maintenance-failed.json').read_bytes())
+        self.assertEqual(failure['stage'], 'native-snapshot')
+        self.assertEqual(failure['error_type'], 'TimeoutError')
+        self.assertIsNone(failure['command_exit_code'])
         self.assertFalse((operation/'maintenance-complete.json').exists());self.assertNotIn('encrypted-capture',self.events)
         submits=self.events.count('snapshot-submit')
         with self.assertRaises(FileExistsError):self.run_flow()

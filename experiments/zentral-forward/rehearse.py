@@ -275,6 +275,7 @@ def main():
     parser.add_argument('--runtime', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--qualified-target-archive', type=Path)
+    parser.add_argument('--capture-runtime', type=Path)
     args = parser.parse_args()
     need(os.geteuid() == 0, 'Use a disposable root-controlled Linux Docker runner')
     os.umask(0o077)
@@ -290,6 +291,9 @@ def main():
     else:
         target = build(args.prepared, TARGET)
     checks = rehearse(args.prepared, args.runtime, source, target)
+    if args.capture_runtime:
+        from capture_rehearsal import rehearse_capture
+        checks['cold_capture'] = rehearse_capture(args.prepared, args.capture_runtime, source)
     artifacts(args.prepared, args.output, source, target, checks, args.qualified_target_archive)
 
 

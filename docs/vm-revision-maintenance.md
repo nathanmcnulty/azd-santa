@@ -17,7 +17,11 @@ configuration layouts require a separate procedure.
 
 Close the pilot window and recheck the selected VM, listener and deny-all NSG.
 Use the installed, manifest-bound controller through existing privileged guest
-access. Use a fresh destination under a root-controlled parent and use the
+access. Verify the selected Elasticsearch cluster has a materialized open index.
+Database-only SCIM seeding does not create one. For a disposable synthetic
+rehearsal, complete the existing loopback Santa fixture and observe an indexed
+event before the capture. Use a fresh destination under a root-controlled
+parent and use the
 public DER of the independently held recovery recipient.
 
 ```bash
@@ -29,8 +33,9 @@ public DER of the independently held recovery recipient.
 Collect the original bytes of `backup-request.json`, that operation's
 `maintenance-complete.json` and the capture's `complete.json`. Check the exact
 selected generation and completed stop. Timeout or failure requires observing the
-same request and operation directory. Preserve partial output and the selected
-images. Use the [capture evidence](private-native-capture-qualification.md) and
+same request and operation directory. Before deallocating the VM, retrieve
+the [redacted stage and exit receipts](cold-backup.md#observe-an-interrupted-capture).
+Preserve partial output and the selected images. Use the [capture evidence](private-native-capture-qualification.md) and
 the [off-host transfer and independent readback commands](offhost-ciphertext-retention.md)
 to retain the encrypted capture and its five pinned images.
 
