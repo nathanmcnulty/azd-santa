@@ -218,7 +218,16 @@ CATALOG = {
  WHERE i.identity IS NULL OR i.schema ~ '^pg_' OR i.schema = 'information_schema'
     OR (i.schema IS NULL AND r.refclassid<>'pg_extension'::regclass
       AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.classid=r.refclassid AND o.objid=r.refobjid
-        AND (o.objsubid=0 OR o.objsubid=r.refobjsubid)))""",
+        AND (o.objsubid=0 OR o.objsubid=r.refobjsubid)))
+ UNION ALL
+ -- Shared tablespace references are not represented by the pg_depend walk.
+ SELECT json_build_object('catalog','pg_tablespace','type','tablespace',
+ 'schema',NULL,'identity',quote_ident(sp.spcname))::text
+ FROM pg_tablespace sp
+ WHERE sp.spcname NOT IN ('pg_default','pg_global') AND (
+   EXISTS (SELECT 1 FROM pg_database d WHERE d.datname=current_database() AND d.dattablespace=sp.oid)
+   OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE c.reltablespace=sp.oid AND """+NS+"""))""",
  'extensions':"SELECT json_build_object('name',e.extname,'version',e.extversion,'relocatable',e.extrelocatable,'configuration',ARRAY(SELECT x::regclass::text FROM unnest(e.extconfig) x),'condition',e.extcondition,'schema',n.nspname,'owner',pg_get_userbyid(e.extowner))::text FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace",
  'global_blockers':"""SELECT json_build_object('kind','large_objects','count',count(*))::text FROM pg_largeobject_metadata HAVING count(*)>0
  UNION ALL SELECT json_build_object('kind','foreign_servers','count',count(*))::text FROM pg_foreign_server HAVING count(*)>0

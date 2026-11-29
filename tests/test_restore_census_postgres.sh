@@ -70,9 +70,9 @@ restored_volume="$(docker volume create)"
    "$source_volume" != "$restored_volume" ]]
 container="$(start_database "$source_volume" --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=santa_census_fixture)"
 wait_database "$container"
+docker exec --user postgres "$container" mkdir -m 0700 /tmp/census-storage
 
-{
-  echo 'CREATE TABLE census_probe (value integer NOT NULL, notes text);'
+emit_reference_view() {
   python - <<'PY'
 import sys
 sys.path.insert(0, 'experiments/server')
@@ -82,6 +82,10 @@ print('CREATE TEMP VIEW census_unreviewed_reference AS SELECT fact::jsonb AS fac
 print(CATALOG['unreviewed_references'])
 print(') AS reference(fact);')
 PY
+}
+{
+  echo 'CREATE TABLE census_probe (value integer NOT NULL, notes text);'
+  emit_reference_view
   cat <<'SQL'
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM census_unreviewed_reference) THEN
@@ -111,6 +115,37 @@ DROP OPERATOR CLASS pg_catalog.census_local_ops USING btree;
 DROP OPERATOR FAMILY IF EXISTS pg_catalog.census_local_ops USING btree;
 DROP COLLATION pg_catalog.census_local_order;
 DROP FUNCTION pg_catalog.census_local_fn(integer);
+
+CREATE TABLESPACE census_storage LOCATION '/tmp/census-storage';
+CREATE TABLE census_probe (value integer NOT NULL);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM census_unreviewed_reference) THEN
+    RAISE EXCEPTION 'Unused tablespace unexpectedly blocked';
+  END IF;
+END $$;
+CREATE INDEX census_probe_value ON census_probe (value) TABLESPACE census_storage;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM census_unreviewed_reference
+    WHERE fact = '{"catalog":"pg_tablespace","type":"tablespace","schema":null,"identity":"census_storage"}'::jsonb) THEN
+    RAISE EXCEPTION 'Custom index tablespace was not blocked';
+  END IF;
+END $$;
+DROP TABLE census_probe;
+
+CREATE DATABASE census_storage_db TABLESPACE census_storage;
+\connect census_storage_db
+SQL
+  emit_reference_view
+  cat <<'SQL'
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM census_unreviewed_reference
+    WHERE fact->>'catalog' = 'pg_tablespace' AND fact->>'identity' = 'census_storage') THEN
+    RAISE EXCEPTION 'Custom database default tablespace was not blocked';
+  END IF;
+END $$;
+\connect postgres
+DROP DATABASE census_storage_db;
+DROP TABLESPACE census_storage;
 SQL
 } | docker exec -i "$container" psql --no-psqlrc --host /fixture-socket --username postgres --set ON_ERROR_STOP=1
 
