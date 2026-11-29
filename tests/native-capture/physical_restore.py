@@ -345,7 +345,11 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         assert caller('resume', 'false', ['backup-resume', *selected], 485) == 0
         rehearse.readiness()
         assert rehearse.ids(config, before) == before
-        stage('Resumed the original seven container IDs')
+        resumed_identity, resumed_generation = json.loads(run(identity_command))
+        # The pinned controller rotates the admission fence on each startup.
+        assert resumed_identity == old_identity and resumed_generation != old_generation
+        assert re.fullmatch('[a-f0-9]{32}', resumed_generation)
+        stage('Resumed the original seven container IDs with a reconciled admission fence')
 
         for mode in ('reject', 'extract'):
             run([PYTHON, '-B', str(Path(__file__).with_name('physical_quarantine.py')), mode,
@@ -383,7 +387,7 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         for service, (volume, _, inventory) in stores.items():
             assert inventory(quarantined / 'volumes' / volume) == cold_files[service]
         stage('Fresh isolated stores rejected historical credentials and left captured history intact')
-        assert json.loads(run(identity_command)) == [old_identity, old_generation]
+        assert json.loads(run(identity_command)) == [resumed_identity, resumed_generation]
         run(broker_auth)
         census('source', source_command)
         assert elastic.check_events(search_api) == search_baseline
