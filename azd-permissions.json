@@ -39,7 +39,7 @@
         },
         {
           "path": "experiments/server/SetupTransport.psm1",
-          "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9"
+          "sha256": "39d85c3482dc84a0cf280a9419ca7977265172108f08d93c415c803152a1e48a"
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
@@ -438,7 +438,7 @@
       "rationale": "Source-pinned read-only host observer verifies selected initialized runtime and machine-produces a nonsecret installation receipt and local operator binding. No setup mutation, cloud deployment, service restart, marker initialization, grant or authentication flow is performed by finalization; the actual installer/hook remains a separate gate.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "39d85c3482dc84a0cf280a9419ca7977265172108f08d93c415c803152a1e48a" },
         { "path": "experiments/server/installation_readback.py", "sha256": "78ee746115226404f1239febf5cc2c9a90dc0de0ffff3a93484779161bb887dd" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
       ]
@@ -454,7 +454,7 @@
       "scope": "Exact selected tenant/subscription, environment and tagged private pilot RG/VM only",
       "rationale": "Generate a local operator binding from a trusted checksum-pinned selected installation receipt after reusing read-only account/group/immutable-VM preflight. This function does not invoke Run Command, authenticate, mutate azd state or grant permissions; receipt producer and live qualification remain separate gates.",
       "evidenceState": "code",
-      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9" }]
+      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "39d85c3482dc84a0cf280a9419ca7977265172108f08d93c415c803152a1e48a" }]
     },
     {
       "resource": "Azure Resource Manager",
@@ -468,7 +468,7 @@
       "rationale": "Optional operator setup checks cached selected account/group/VM, then sends a hash-pinned stdlib host program to verify private runtime bindings and invoke the installed sealed operator command or ciphertext-only readback. The VM operator command reads its binding from the selected azd environment and verifies trusted HTTPS reachability before reserving a local attempt. Setup remains separate from provisioning; no grants are created.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "4b68586fc44f19901777be373856794aa89687f849746f1cc72168989999a9c9" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "39d85c3482dc84a0cf280a9419ca7977265172108f08d93c415c803152a1e48a" },
         { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "cf7d4e36a2dea3a44e5342deb1bbd5b6402250a7495e8165fbf2f9cc09b25e49" },
         { "path": "experiments/vm/Invoke-PrivateBackendOperatorSetup.ps1", "sha256": "4c9e7aca9d8269d00660ef339fd5bd23480da85360100f75c83f1c93aa68437f" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
