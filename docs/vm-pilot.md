@@ -131,17 +131,15 @@ still needs a closed-ingress VM boot, database and enrollment checks, and
 current-authority reissue before any activation. Keep the independent encrypted
 key copy and a portable-key drill on a different host as open checks.
 
-Stop at the maintenance decision point. The [host-helper update](private-helper-upgrade.md)
-has explicit Plan, Apply and Observe stages for the helper alone. A backend
-revision upgrade needs a maintained command that attests the installed generation,
-authenticates and rehearses its backup, stages the pinned replacement and checks
-migration and health while ingress is closed. Rollback needs a separately
-verified restore of the prior generation and data, including migration reversal
-by restoring the pre-upgrade state, followed by TLS, MFA and one-Mac Monitor
-checks before reopening. The historical archive and disk recreation do not
-satisfy those gates. The next milestone also needs a maintained capture,
-off-host verification and isolated restore entry point for the selected
-generation, plus bounded enrollment revocation/reissue with Mac readback.
+Use the [integrated cutover runbook](integrated-operator.md) for the exact
+qualified revision pair. The [host-helper update](private-helper-upgrade.md)
+covers the helper alone. Keep ingress closed through migration and any
+original-disk rollback. A rollback can revive revoked enrollment or
+administrator access. Reconcile all affected post-capture revocations,
+replace uncertain credentials, and verify old bearer rejection in isolation
+before opening a bounded window. Keep activation blocked if reconciliation
+or verification is incomplete. See the
+[rollback authority gate](vm-revision-maintenance.md#reconcile-authority-before-reopening).
 
 ## Equivalent monthly cost worksheet
 

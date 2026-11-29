@@ -199,9 +199,10 @@ az vm start --ids "$vm_id" --subscription "$subscription"
 Require original disk attachment before boot. Original Stage derives the same
 original-generation input from the retained disk. Original Resume checks the
 exact backup hold and delegates to the completion-gated startup. Confirm the
-original manifest, image, data, container generation and one Mac before opening
-the approved window. The rollback restores the pre-upgrade data and authority.
-Candidate-only writes are absent.
+original manifest, image, data and container generation while ingress remains
+closed. Candidate-only writes, including revocations, are absent from the
+original disk. Complete [authority reconciliation](#reconcile-authority-before-reopening)
+before opening an application window.
 
 For a disposable failed candidate, retain its receipts and read back the exact
 pinned candidate disk. Delete it only after it is confirmed **Unattached**,
@@ -226,3 +227,32 @@ rollback window ends. The candidate controller bundle is part of the admitted
 unit and must stay on that disk. The operation does not delete guest bundles
 or journals. Temporary frame files are removed by the workstation, and
 successful guest Stage removes upload chunks. Failed staging retains them.
+
+
+### Reconcile authority before reopening
+
+Keep the NSG at deny-all and the public listener stopped. A restored database
+can make a revoked bearer, administrator session, factor or token usable again.
+Use the capture boundary and retained post-capture journals and receipts to
+account for every affected Santa enrollment and administrator change. Carry
+forward every revocation and replace credentials whose status is uncertain.
+Keep issued credentials and test evidence in owner-private storage.
+
+For the same selected Santa enrollment, use the original deployment binding
+and the exact verified enrollment intent present on that disk. If the restored
+row is active, run the maintained [Revoke operation](one-mac-authority.md#issue-revoke-or-replace)
+with that intent and obtain its verified receipt. Use Reissue only from the
+verified revoked intent when a fresh bearer is needed. Use new private output
+paths and leave both histories intact. If the intent, row, or outcome cannot
+be verified, keep activation blocked and preserve the evidence for review.
+
+Verify old bearers against their matching enrollment over isolated loopback
+while ingress stays closed. Require HTTP 403 from the actual Santa sync
+endpoint and confirm a fresh replacement can sync if one was issued. A failed
+connection or a journal entry alone cannot establish rejection. For affected
+administrators, require a supported, independently verified reconciliation of
+access, sessions, factors and tokens. The disk commands provide no general
+authority reconciliation. If the change history is incomplete or any required
+reconciliation or rejection check is unavailable, keep activation blocked.
+After this gate passes, the bounded window can be used for fresh browser MFA
+and independent one-Mac Monitor delivery and removal checks.

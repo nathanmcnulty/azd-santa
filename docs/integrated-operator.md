@@ -65,8 +65,12 @@ profiles and baseline pin.
    its terminal receipt; resolve an unknown opening before any new window.
    Deallocate when done. For a failed candidate, retain evidence and follow
    [original-disk resume and exact disk cleanup](vm-revision-maintenance.md#induced-failure-original-resume-and-cleanup).
-   After any rollback, treat the original disk's authority as authoritative
-   and verify it with the selected Mac before considering delivery complete.
+   A rollback can bring back a revoked bearer or administrator access. Keep
+   ingress at deny-all and the public listener stopped until the operator
+   passes the [authority reconciliation gate](vm-revision-maintenance.md#reconcile-authority-before-reopening).
+   Reconcile every affected enrollment and administrator revocation since capture,
+   replace uncertain credentials, and verify old bearer rejection in isolation.
+   Keep activation blocked if any of these checks remains unresolved.
 
 ## Evidence for this revision
 
@@ -86,6 +90,7 @@ credential check issues and revokes through the maintained Django worker on
 the baseline, runs the real migration, reissues on the same enrollment on the
 successor, and checks the old credential's rejection and replacement Monitor
 sync over loopback. Read its published qualification receipt for the result.
+That forward rehearsal does not reconcile authority restored by a disk rollback.
 Browser MFA, trusted TLS on the owned VM, a real Trusted Launch swap and
 rollback, Intune delivery, Defender readback and native Mac sync after that
 swap still require the live operator. The historical snapshot has its own
