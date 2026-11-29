@@ -45,12 +45,10 @@ supports `-Mode Renew`. [TLS trial and reconciliation](https-edge.md#held-certif
 
 ## 2. Bootstrap administrator MFA
 
-Proceed only when a separately qualified, source-IP-restricted application window
-is available for this exact VM. The repository still needs a maintained
-application-window command that binds the installed runtime and hostname,
-starts the deadline-bound proxy with the existing admission guards, and
-reconciles both listener and NSG closure. The held TLS trial does not open the
-application.
+Use the [one-source application HTTPS window](application-window.md) for this
+exact VM. Require trusted login readback before opening the administrator browser
+and keep the controller running in a separate terminal. After the operation,
+confirm the guest listener stopped and the NSG returned to deny-all.
 
 From `experiments/vm`, preview and then explicitly run the setup command.
 
