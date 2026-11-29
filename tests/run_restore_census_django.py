@@ -84,6 +84,25 @@ def run(root):
             assert name == 'santa_census_fixture' and address is None and int(version) // 10000 == 18
         assert django.get_version() == '5.2.18'
         assert db.Database.__version__.split()[0] == '2.9.11'
+        stale = db.copy(alias='census_stale_collation')
+        stale.settings_dict['NAME'] = 'census_stale_collation'
+        try:
+            with stale.cursor() as cursor:
+                cursor.execute(
+                    "SELECT datcollversion, pg_catalog.pg_database_collation_actual_version(oid) "
+                    "FROM pg_database WHERE datname = current_database()"
+                )
+                stored, actual = cursor.fetchone()
+                assert stored == 'fixture-stale' and actual and actual != stored
+            with patch.object(census.Reader, 'read', autospec=True,
+                              side_effect=census.Reader.read) as read:
+                with patch.object(census, 'migration_manifest', autospec=True) as migrations:
+                    reject(lambda: census.collect(stale, apps, fingerprint_key=KEY, migration_reader=migrations))
+                    migrations.assert_not_called()
+                assert [call.args[1] for call in read.call_args_list] == [census.CATALOG['database']]
+            assert stale.connection.get_transaction_status() == stale.Database.extensions.TRANSACTION_STATUS_IDLE
+        finally:
+            stale.close()
         call_command('makemigrations', 'accounts', verbosity=0, interactive=False)
         call_command('migrate', verbosity=0, interactive=False)
         user = apps.get_model('accounts', 'User').objects.create(username='synthetic-user')

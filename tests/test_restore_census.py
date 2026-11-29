@@ -93,7 +93,7 @@ class Connection:
         self.Database=NS(__name__='psycopg2',__version__='2.9.11 (dt dec pq3 ext lo64)',
             extensions=NS(connection=RawConnection,TRANSACTION_STATUS_IDLE=0))
         self.catalog={key:[] for key in c.CATALOG}
-        self.catalog['database']=[dict(version='180000',encoding='UTF8',database='isolated',user='reader',read_only='on',isolation='repeatable read')]
+        self.catalog['database']=[dict(version='180000',encoding='UTF8',database='isolated',user='reader',collation='C',collation_provider='c',collation_version=None,actual_collation_version=None,read_only='on',isolation='repeatable read')]
         self.catalog['schemas']=[dict(name='public',owner='reader',acl=None)]
         self.data=dict(accounts_user=[dict(id=1,secret='confidential sentinel'),dict(id=2,secret='different')],auth_group=[],
             accounts_user_groups=[dict(id=1,user_id=1)],django_migrations=[dict(id=1,app='accounts',name='0001_initial',applied='2026-11-15T00:00:00')])
@@ -133,6 +133,38 @@ class CensusTests(unittest.TestCase):
         self.assertEqual(settings['lock_timeout'],'1000');self.assertEqual(settings['statement_timeout'],'10000')
         self.assertNotIn('confidential sentinel',repr(observed));self.assertNotIn('confidential sentinel',json.dumps(observed.receipt))
         self.assertNotIn('confidential sentinel',json.dumps(self.db.commands))
+    def test_versioned_default_collation_keeps_v1_manifest_shape(self):
+        database=self.db.catalog['database'][0]
+        database.update(collation_provider='b',collation_version='1',actual_collation_version='1')
+        expected={key:value for key,value in database.items() if key!='actual_collation_version'}
+        observed=self.collect()
+        self.assertEqual(observed.manifest['catalog']['database'],[expected])
+        self.assertTrue(observed.receipt['complete_supported_data'])
+
+    def test_default_collation_rejection_precedes_other_reads(self):
+        for provider,locale,stored,actual in (
+            ('b','C','stale','1'), ('c','C','stale',None), ('i','en',None,'1'),
+            ('c','en_US.UTF-8',None,None), ('i','en',None,None), ('x','C',None,None),
+        ):
+            with self.subTest(provider=provider,locale=locale,stored=stored,actual=actual):
+                self.db=Connection()
+                self.db.catalog['database'][0].update(collation_provider=provider,collation=locale,
+                    collation_version=stored,actual_collation_version=actual)
+                with patch.object(c,'migration_manifest',side_effect=AssertionError) as loader:
+                    with self.assertRaises(c.CensusRejected):
+                        c.collect(self.db,self.registry,fingerprint_key=KEY,migration_reader=loader)
+                    loader.assert_not_called()
+                self.assertEqual(self.db.reads,['database'])
+                self.assertEqual(self.db.commands[-1][0],'ROLLBACK')
+
+    def test_default_collation_lookup_error_is_redacted(self):
+        self.db.fail='pg_catalog.pg_database_collation_actual_version'
+        with self.assertRaises(c.CensusRejected) as rejected:
+            self.collect()
+        self.assertNotIn('raw credential',str(rejected.exception))
+        self.assertEqual(self.db.reads,[])
+        self.assertEqual(self.db.commands[-1][0],'ROLLBACK')
+
     def test_projects_only_the_explicit_source_database_rename(self):
         expected = self.collect()
         dispositions = self.mapping(expected)
