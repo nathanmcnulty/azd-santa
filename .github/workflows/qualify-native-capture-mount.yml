@@ -2,6 +2,11 @@ name: Qualify native capture mounts
 
 on:
   workflow_dispatch:
+    inputs:
+      volatile_control:
+        description: Prove manifest-adjacent writes on ext4 backed by private noswap tmpfs
+        type: boolean
+        default: false
   push:
     branches: [pilot/native-synthetic-capture-restore-evidence]
 
@@ -11,7 +16,7 @@ permissions:
 jobs:
   mount-proof:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,3 +31,8 @@ jobs:
         run: bash tests/native-capture/test_probe_volumes.sh
       - name: Check exact producer inputs and volatile output from systemd
         run: sudo bash tests/native-capture/mount_probe.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/pinned-native-producer"
+      - name: Check loop-backed volatile controls from both systemd namespaces
+        if: inputs.volatile_control
+        run: |
+          python3 -B tests/native-capture/test_probe_loop.py
+          sudo bash tests/native-capture/mount_probe.sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/pinned-native-producer" --volatile-control
