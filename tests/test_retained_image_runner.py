@@ -1,5 +1,6 @@
 """Exercise the reviewed guest package and dispatch with synthetic Azure and Blob facts."""
 
+import base64
 import hashlib
 import json
 import lzma
@@ -115,7 +116,7 @@ class PackageTests(unittest.TestCase):
             nonce = re.search(run_command.DONE + '([a-f0-9]{32})', script)[1]
             if 'SANTA_IMAGE_ARCHIVE=' in script:
                 packed = re.search("SANTA_IMAGE_ARCHIVE='([^']+)'", script)[1]
-                delivered.append(lzma.decompress(handoff.decode(packed, run_command.MAX_SCRIPT)))
+                delivered.append(lzma.decompress(base64.b85decode(packed)))
                 raise TimeoutError('synthetic missing install response')
             request = re.search("SANTA_IMAGE_REQUEST='([^']+)'", script)[1]
             expected = {'scope': run_command.delivery.SCOPE, 'batch_sha256': self.transfer.pins['manifest_sha256']}
@@ -149,7 +150,7 @@ class PackageTests(unittest.TestCase):
                 "import retained_image_runner as module\n            module.blob.host_identity = lambda _: None\n"
                 "            import retained_image_parts\n            retained_image_parts.PART_BYTES = 1024\n"
                 f"            result = module.install(raw, digest, root={str(base)!r}, apply=True)")
-            encoded = handoff.b64(lzma.compress(raw))
+            encoded = base64.b85encode(lzma.compress(raw)).decode("ascii")
             nonce = '1' * 32
 
             def invoke(pin):

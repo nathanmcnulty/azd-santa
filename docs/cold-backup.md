@@ -373,7 +373,9 @@ latest `backup-caller-<operation>/stage-*.json` and its `failed.json` or
 independently of the caller's response. Read only the redacted stage records
 and capture the caller unit's `Result`, `ExecMainCode` and `ExecMainStatus`
 before removing it. Preserve all private evidence on the guest. A missing
-terminal receipt leaves the outcome unknown and blocks replay.
+terminal receipt leaves the outcome unknown and blocks replay. If a terminal
+preflight rejection confirms the request was never reserved, correct the
+precondition and start a distinct attempt.
 
 At `search-inventory`, a fresh database-only seed can leave Elasticsearch
 with no index. Check the selected cluster's actual materialized index
