@@ -67,7 +67,7 @@ rmdir -- "$control_dir"
 scratch=$(mktemp -d "$root/volatile.XXXXXXXX")
 mount -t tmpfs -o size=2g,mode=0700,noswap,nosuid,nodev,noexec "$owner" "$scratch"
 scratch_mount_id=$(owned_mount "$scratch" tmpfs "$owner")
-[[ -n "$scratch_mount_id" ]]
+[[ -n "$scratch_mount_id" && "$scratch_mount_id" != "$backing_mount_id" ]]
 (( $(stat -f -c '%a * %S' "$scratch") >= 2013265920 ))
 echo 'Verified private noswap backing, ext4 and separate volatile output'
 

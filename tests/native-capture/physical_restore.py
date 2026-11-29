@@ -152,7 +152,7 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
     assert rehearse.BASE['commit'] == '88e67b3ce49033aab028029937a6e14f7c489073'
     assert rehearse.DOCKER == DOCKER
     assert not UNIT.exists() and not UNIT.is_symlink()
-    source = scratch / 'source'
+    source = runtime.parent / 'source'
     source.mkdir(mode=0o700)
     for name in ('runtime_service.py', 'cold_backup.py', 'native_snapshot.py', 'worker_lifecycle.py',
                  'prepare_zentral_eval.py', 'test_live_zentral.py'):
