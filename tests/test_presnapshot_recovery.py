@@ -16,6 +16,7 @@ def module(name):
     spec=importlib.util.spec_from_file_location('test_'+name,REPO/'experiments/server'/(name+'.py'))
     value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
 r=module('presnapshot_recovery')
+HISTORICAL_COLD_HELPER = r.NEW
 
 
 class Recovery(unittest.TestCase):
@@ -74,7 +75,7 @@ class Recovery(unittest.TestCase):
         self.oldfolder=self.root/'helper-upgrades/bundles'/old_bundle;self.oldfolder.mkdir(parents=True)
         (self.oldfolder/'bundle.json').write_bytes(oldraw)
         for name,raw in bodies.items():(self.oldfolder/name).write_bytes(raw)
-        newbodies={**bodies,'cold_backup.py':(REPO/'experiments/server/cold_backup.py').read_bytes()}
+        newbodies={**bodies,'cold_backup.py':b'# synthetic reviewed historical replacement'}
         self.newpackage={'scope':self.package['scope'],'files':self.entries(newbodies)};newraw=r.encoded(self.newpackage)
         self.folder=self.oldfolder.parent/r.sha(newraw);self.folder.mkdir();(self.folder/'bundle.json').write_bytes(newraw)
         for name,raw in newbodies.items():(self.folder/name).write_bytes(raw)
@@ -86,7 +87,7 @@ class Recovery(unittest.TestCase):
             storage_fingerprint=lambda runtime:'a'*64,volume_paths=lambda runtime:self.volumes,mount_snapshot=lambda paths:copy.deepcopy(self.local_mounts))
         self.original_read=self.h.read
         self.patches=[patch.object(r,'ROOT',self.root),patch.object(r,'RECOVERIES',self.recoveries),patch.object(r,'ACTIVE',self.recoveries/'active.json'),
-            patch.object(r,'CGROUP',self.cg),patch.object(r,'OLD',old_hash),patch.object(r,'OLD_BUNDLE',old_bundle),
+            patch.object(r,'CGROUP',self.cg),patch.object(r,'NEW',r.sha(newbodies['cold_backup.py'])),patch.object(r,'OLD',old_hash),patch.object(r,'OLD_BUNDLE',old_bundle),
             patch.object(r,'OLD_MANIFEST',mfhash),patch.object(r,'OLD_GENERATION',genhash),patch.object(r,'OLD_UNIT',r.sha(self.unitfile.read_bytes())),
             patch.object(r,'REQUEST',reqhash),patch.object(r,'FAILED_FILES',self.failed_files),patch.object(r,'CALLER_FRAGMENT',r.sha(self.fragment)),
             patch.object(r,'CALLER_CONTEXT',r.sha(self.context_path.read_bytes())),patch.object(r,'RECORDER',r.sha(self.recorder.read_bytes())),
@@ -286,7 +287,7 @@ class Recovery(unittest.TestCase):
 class Pins(unittest.TestCase):
     def test_exact_reviewed_source_pins_and_no_generic_gate_bypass(self):
         self.assertEqual(r.sha((REPO/'experiments/server/helper_upgrade.py').read_bytes()),r.LIBRARY_SHA)
-        self.assertEqual(r.sha((REPO/'experiments/server/cold_backup.py').read_bytes()),r.NEW)
+        self.assertEqual(HISTORICAL_COLD_HELPER,'c61618d81dc53c1d9bbfad31526757be47bd88760ff12b7683cbdb4e51c86e78')
         self.assertEqual(r.sha((REPO/'experiments/server/runtime_service.py').read_bytes()),r.CONTROLLER)
         source=(REPO/'experiments/server/presnapshot_recovery.py').read_text()
         self.assertNotIn("['systemctl','stop'",source)

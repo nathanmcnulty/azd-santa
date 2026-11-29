@@ -1,0 +1,64 @@
+name: Qualify tagged-forward Zentral pair
+
+on:
+  pull_request:
+    paths:
+      - 'experiments/zentral-forward/**'
+      - 'experiments/server/cold_backup.py'
+      - '.github/workflows/qualify-zentral-forward.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  runtime:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Prepare immutable source and core overlays
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(jq -er .baseline.commit experiments/zentral-forward/pair.lock.json)
+          target=$(jq -er .target.commit experiments/zentral-forward/pair.lock.json)
+          [[ "$base" =~ ^[a-f0-9]{40}$ && "$target" =~ ^[a-f0-9]{40}$ ]]
+          curl -fsSL --max-time 120 "https://codeload.github.com/zentralopensource/zentral/tar.gz/$base" -o "$RUNNER_TEMP/baseline.tar.gz"
+          curl -fsSL --max-time 120 "https://codeload.github.com/zentralopensource/zentral/tar.gz/$target" -o "$RUNNER_TEMP/target.tar.gz"
+          python3 experiments/zentral-forward/prepare.py --baseline-archive "$RUNNER_TEMP/baseline.tar.gz" \
+            --target-archive "$RUNNER_TEMP/target.tar.gz" --output "$RUNNER_TEMP/santa-forward"
+      - name: Fetch the exact qualified successor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 46204191960 --repo "$GITHUB_REPOSITORY" --name santa-zentral-forward-core \
+            --dir "$RUNNER_TEMP/qualified-santa-forward"
+      - name: Build, migrate and qualify the disposable fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sysctl -w vm.max_map_count=1048576
+          sudo install -d -m 0700 /var/lib/azd-santa-qualification
+          sudo /usr/bin/python3 -c 'import cryptography'
+          work=$(sudo mktemp -d /var/lib/azd-santa-qualification/rehearse.XXXXXXXX)
+          sudo python3 experiments/zentral-forward/rehearse.py --prepared "$RUNNER_TEMP/santa-forward" \
+            --runtime "$work/runtime" --output "$work/artifact" \
+            --qualified-target-archive "$RUNNER_TEMP/qualified-santa-forward/target-image.tar.gz" \
+            --capture-runtime "$work/cold-capture"
+          sudo mv "$work/artifact" "$RUNNER_TEMP/santa-forward-artifact"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/santa-forward-artifact"
+      - name: Retain core image and evidence for private rehearsal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: santa-zentral-forward-core
+          path: ${{ runner.temp }}/santa-forward-artifact
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

@@ -1,0 +1,21 @@
+{
+  "baseline": {
+    "commit": "88e67b3ce49033aab028029937a6e14f7c489073",
+    "archiveSha256": "e8379103ccbda8e900e6215cd87125c61817473d4a483eacb1c63f463f927c9f"
+  },
+  "target": {
+    "commit": "c6339b39dad38f4948c74f86c6174e0c330e2958",
+    "archiveSha256": "3001778f904b8f5ed2f226960cd8b38641fdc0a2eabf99dfc2b746cb49e0a541",
+    "firstContainingTag": "v2026.5.21",
+    "firstContainingTagObject": "d2e38ffd547c18a346e1fe0eaa71fe32ca3f16a1",
+    "qualifiedImageId": "sha256:09a2c01181d3fd975f36738608ca776f3a8a932002fa8e0fd2e9255ac83926ac",
+    "qualifiedImageArchiveSha256": "1acf9e23ae4296e26f895e3be3b76ae397f10461a54b412c6dd83e994f742c44"
+  },
+  "linuxAmd64BaseImages": {
+    "python:3.14-trixie": "sha256:f88d3195d09491f6adcaa69117ef0b4aa7e54842fe3966399f0f496b21508437",
+    "python:3.14-slim-trixie": "sha256:080b4f1282edb604b21e61dfca35d1d215ed6cd1c17de27ccfc34e6fadc4ee49"
+  },
+  "migrationSources": {
+    "server/realms/migrations/0016_realmuser_scim_updated_at.py": "74e03361362f92a18bdd8a360cd805ef51c33ac7272c7fd6c0609d3e8f51dc7f"
+  }
+}

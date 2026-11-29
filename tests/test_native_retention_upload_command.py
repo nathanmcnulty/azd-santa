@@ -5,6 +5,7 @@ import json
 import lzma
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -179,9 +180,17 @@ relay.launch = launch
 relay.unit_state = lambda name: dict(LoadState='loaded', ActiveState='activating', SubState='start',
     Result='success', MainPID='123', ExecMainStatus='0', Job='job', ControlGroup='/system.slice/'+name)
 """
+                # Exercise the generated guest Python with the same test dependencies
+                # in both Python processes. Production still selects the guest interpreter.
+                script = script.replace('\npython3 -I -B - ', f'\n{shlex.quote(sys.executable)} -I -B - ', 1)
                 script = script.replace("dir='/run'", f'dir={folder!r}').replace(
                     '            from native_retention_upload_guest import dispatch',
                     f"""            import native_retention_upload_guest as job
+            guest_run = job.subprocess.run
+            def run_with_fixture_python(args, **kwargs):
+                args = [{sys.executable!r}, *args[1:]]
+                return guest_run(args, **kwargs)
+            job.subprocess.run = run_with_fixture_python
             job.relay.ROOT = Path({str(guest)!r})
             job.blob.host_identity = lambda target: job.blob.need(target.instance_id == {target.instance_id!r})
             job.BRIDGE = job.BRIDGE.replace('import blob_capability_relay as relay', 'import blob_capability_relay as relay\\n' + {shim!r})

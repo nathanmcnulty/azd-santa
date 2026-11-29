@@ -1,7 +1,7 @@
-# Publishing the owned Santa sync profile
+# Managing the owned Santa sync profile
 
 `scripts/Invoke-SantaIntuneSyncProfile.ps1` defaults to `-Action Disabled` and
-makes no requests. `Inspect`, `Apply`, and `Observe` use an already authenticated
+makes no requests. `Inspect`, `Preview`, `Apply`, `Remove`, and `Observe` use an already authenticated
 Microsoft Graph delegated context; this command never signs in or requests consent.
 Use PowerShell 7.6 and Microsoft.Graph.Authentication in a dedicated process with
 no concurrent Graph work. It temporarily sets SDK MaxRetry=0 and ClientTimeout=30,
@@ -13,6 +13,11 @@ five-profile ownership receipt. Inspection verifies complete unpaginated members
 exactly one Mac, the device identity, one owned configuration, and its sole unchanged
 group assignment. It returns a current payload SHA-256 for review. It does not
 retrieve or report endpoint health.
+
+Use `-Action Preview` with the reviewed provider inputs below to read and
+merge the exact owned profile. It produces the current and proposed digests
+without a PATCH. Pass the proposed digest in `-ExpectedProposedProfileSha256`
+to bind Apply to the reviewed merge. [One-Mac sequence](one-mac-authority.md)
 
 For explicit `-Action Apply`, also supply `-ExpectedCurrentProfileSha256`,
 `-ExpectedSyncOrigin`, `-ProviderProfilePath`, `-QualificationPath`,
@@ -45,20 +50,28 @@ claim transactional assignment/membership protection. Limit unrelated tenant edi
 during this one-device operation. SDK timeout bounds each request, not the entire
 workflow or server-side execution.
 
+For `-Action Remove`, supply the same target, reviewed current SHA-256 and a
+fresh absolute checkpoint path. The command validates the existing Monitor
+baseline and removes only `SyncBaseURL` and `SyncExtraHeaders`. It uses the same
+single PATCH and readback as Apply. A verified baseline with both keys already
+absent returns `sync-settings-absent` without a write. Remove needs no provider
+credential or review files.
+
 Any uncertain PATCH result preserves the checkpoint and does not retry. Keep the
 same selected target and receipt, and use `-Action Observe -CheckpointPath ...` to
 read the exact object. Observe reports desired, previous or drifted payload with
-no mutation. Reusing the same intent path for Apply fails. A new path is not a
+no mutation. Reusing the same intent path for a write fails. A new path is not a
 safe way to retry an ambiguous operation: resolve Observe/drift and review first.
 Checkpoints/results contain only identifiers and hashes, never the profile or token.
 Local privileged tampering with inputs/checkpoints is outside this boundary.
 
 The ordinary baseline publisher now rejects updating an active sync payload unless
 both `-AllowProfileUpdate` and the distinct `-AllowSyncRemoval` are explicit.
-Removing the sync settings from a profile does **not** establish that previously
-downloaded rules were cleared. Native macOS profile delivery, Santa sync/rule receipt,
-execution and rollback behavior remain separate unproven gates. Offline mocked
-publisher tests are not Intune acceptance or native qualification.
+Use native readback to verify effective Monitor mode, sync settings and the
+actual rule state. The retired HTTPS pilot recorded native sync, controlled
+policy receipt and rollback, and later removal of both sync settings through a
+separate retirement procedure. The maintained Remove action has offline fixture
+coverage. [Runbook and evidence](vm-pilot.md)
 
 Failure codes include the stage and PATCH status. For example,
 `SantaSync.CachedIdentity.NoPatchSubmitted` directs you to verify the cached

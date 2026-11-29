@@ -1,11 +1,13 @@
 """Offline crypto and irreversible-boundary tests; no Django/cloud side effects."""
 import base64
+import copy
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import textwrap
 from unittest.mock import patch
 from unittest.mock import MagicMock
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'experiments/server'))
 import pilot_enrollment as pilot
+from prepare_core_build import SYNC_GUARD
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -124,6 +127,73 @@ class EnrollmentTests(unittest.TestCase):
                 mbu.objects.create.assert_not_called()
                 secret.objects.create.assert_not_called()
                 enrollment.objects.create.assert_not_called()
+
+    @unittest.skipIf(os.name == 'nt', 'Production checkpoint permissions are Linux-specific')
+    def test_revoke_reissue_preserves_enrollment_and_pinned_sync_guard_rejects_old(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = self.request()
+            first_digest = pilot.validate(first)[0]
+            folder = root / first_digest
+            folder.mkdir(mode=0o700)
+            old = 'A' * 64
+            pilot.write_new(folder / 'request.json', first)
+            pilot.write_new(folder / 'sealed.json', pilot.seal(first, old, 3, 7))
+            row = SimpleNamespace(pk=8, secret=old, revoked_at=None, expired_at=None, save=MagicMock())
+            types = [MagicMock() for _ in range(10)]
+            secret = types[5]
+            secret.objects.select_for_update.return_value.get.return_value = row
+
+            class PermissionDenied(Exception):
+                pass
+
+            def check(token):
+                secret.objects.filter.return_value.first.return_value = (
+                    SimpleNamespace(is_revoked=row.revoked_at is not None, is_expired=False)
+                    if token == row.secret else None)
+                exec(textwrap.dedent(SYNC_GUARD), {'EnrollmentSecret': secret, 'PermissionDenied': PermissionDenied,
+                     'self': SimpleNamespace(enrollment_secret_secret=token)})
+
+            revoke = dict(first, nonce='b' * 32, action='revoke', previous_sha256=first_digest)
+            reissue = dict(first, nonce='c' * 32, action='reissue', previous_sha256=pilot.validate(revoke)[0],
+                           source_commit=pilot.SUCCESSOR, deployment_sha256='b'*64,
+                           predecessor_deployment_sha256=first['deployment_sha256'])
+            projection = lambda *_, **__: (SimpleNamespace(pk=3), SimpleNamespace(pk=7), copy.copy(row))
+            with patch.object(pilot, 'private_directory', side_effect=lambda path: Path(path)), \
+                 patch.object(pilot, 'check_runtime'), patch.object(pilot, 'models', return_value=types), \
+                 patch.object(pilot, 'projection', side_effect=projection), \
+                 patch.dict(sys.modules, {'django': SimpleNamespace(utils=SimpleNamespace(timezone=SimpleNamespace(now=lambda: 'fixture-revoked'))),
+                                          'django.utils': SimpleNamespace(timezone=SimpleNamespace(now=lambda: 'fixture-revoked'))}):
+                check(old)
+                with self.assertRaises(ValueError):
+                    pilot.run(dict(first, nonce='d'*32, action='reissue', previous_sha256=first_digest), root, 'create')
+                receipt = pilot.run(revoke, root, 'create')
+                self.assertEqual(pilot.run(revoke, root, 'observe'), receipt)
+                self.assertEqual(receipt['enrollment_id'], 7)
+                self.assertTrue(receipt['revoked'])
+                with self.assertRaises(PermissionDenied):
+                    check(old)
+                with self.assertRaises(ValueError):
+                    pilot.run(dict(reissue, predecessor_deployment_sha256='c'*64), root, 'create')
+                active = pilot.run(reissue, root, 'create')
+                self.assertEqual(pilot.run(reissue, root, 'observe'), active)
+                self.assertEqual(active['configuration_id'], 3)
+                self.assertEqual(active['enrollment_id'], 7)
+                self.assertNotEqual(row.secret, old)
+                self.assertIsNone(row.revoked_at)
+                with self.assertRaises(PermissionDenied):
+                    check(old)
+                check(row.secret)
+                with self.assertRaises(FileExistsError):
+                    pilot.run(dict(reissue, nonce='e'*32), root, 'create')
+                with self.assertRaises(ValueError):
+                    pilot.run(revoke, root, 'observe')
+                self.assertEqual(row.save.call_count, 2)
+                successor_revoke = dict(reissue, nonce='1'*32, action='revoke',
+                                        previous_sha256=pilot.validate(reissue)[0])
+                del successor_revoke['predecessor_deployment_sha256']
+                self.assertTrue(pilot.run(successor_revoke, root, 'create')['revoked'])
+                self.assertEqual(pilot.run(successor_revoke, root, 'observe')['enrollment_id'], 7)
 
     @unittest.skipIf(os.name == 'nt', 'Production checkpoint permissions are Linux-specific')
     def test_durable_attempt_blocks_replay_and_observe_never_creates(self):

@@ -30,6 +30,13 @@ import retained_image_compatibility as compatibility
 def digest(raw): return hashlib.sha256(raw).hexdigest()
 
 
+def synthetic_producer_pin():
+    # Synthetic archives embed the current producer. Real recovery uses the
+    # literal approved historical pin.
+    return patch.dict(quarantine.PROGRAMS,
+        {'cold_backup.py': digest(Path(producer.__file__).read_bytes())})
+
+
 class MemoryWriter:
     """Parser-only sink, not proof of Linux descriptor containment."""
     def __init__(self): self.files = {}; self.directories = set()
@@ -40,6 +47,11 @@ class MemoryWriter:
 
 
 class Quarantine(unittest.TestCase):
+    def setUp(self):
+        self.assertEqual(quarantine.PROGRAMS['cold_backup.py'],
+            'c61618d81dc53c1d9bbfad31526757be47bd88760ff12b7683cbdb4e51c86e78')
+        self.enterContext(synthetic_producer_pin())
+
     @classmethod
     def setUpClass(cls):
         cls.key = rsa.generate_private_key(public_exponent=65537, key_size=3072)

@@ -1,5 +1,6 @@
 """Original Unlicense. Action Run Command adapter for the private image relay."""
 
+import base64
 import lzma
 import os
 from pathlib import Path
@@ -81,7 +82,11 @@ try:
 except Exception:
     raise SystemExit(1) from None
 """.replace('ARCHIVE_LIMIT', str(runner.MAX_ARCHIVE))
-INSTALL_BOOTSTRAP = ARCHIVE_BOOTSTRAP.replace('ARCHIVE_ACTION', """            from retained_image_runner import install
+# Only provisioning carries the full maximum-part runner and needs the
+# denser shell-safe Base85 envelope. Keep the same decoder memory and byte caps.
+INSTALL_BOOTSTRAP = ARCHIVE_BOOTSTRAP.replace(
+    "base64.b64decode(os.environ.pop('SANTA_IMAGE_ARCHIVE'), validate=True)",
+    "base64.b85decode(os.environ.pop('SANTA_IMAGE_ARCHIVE'))", 1).replace('ARCHIVE_ACTION', """            from retained_image_runner import install
             result = install(raw, digest, apply=True)
     result.update(scope='azd-santa-image-delivery-v1', batch_sha256=digest)""")
 
@@ -194,7 +199,7 @@ class RunCommand(SelectedVmCommand):
                       and transfer.source == self.transfer.source and target == self.target and permission == self.permission
                       and handoff.sha(runner.driver(digest)) == self.runner_sha256)
             nonce = uuid.uuid4().hex
-            compressed = handoff.b64(lzma.compress(raw, preset=6))
+            compressed = base64.b85encode(lzma.compress(raw, preset=6)).decode('ascii')
             exports = f"export SANTA_IMAGE_ARCHIVE='{compressed}'\nexport SANTA_IMAGE_ARCHIVE_SHA='{digest}'\n"
             script = self._script(exports, INSTALL_BOOTSTRAP, nonce)
             if not apply:

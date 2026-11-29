@@ -6,7 +6,7 @@ import sys
 import tarfile
 import time
 
-from test_restore_quarantine import Quarantine, producer, quarantine
+from test_restore_quarantine import Quarantine, producer, quarantine, synthetic_producer_pin
 import elastic_restore_fixture as elastic
 import redis_recovery_fixture as redis
 import rabbit_recovery_fixture as rabbit
@@ -30,6 +30,7 @@ def fixture_members(archive):
         yield member
 
 
+@synthetic_producer_pin()
 def run(root):
     source = root / 'source'
     source.mkdir(mode=0o700)

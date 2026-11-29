@@ -4,6 +4,7 @@ Describe 'Offline operator setup host and entrypoint' {
         $root = Split-Path $PSScriptRoot -Parent
         $entrypoint = Join-Path $root 'experiments/server/Invoke-SantaOperatorSetup.ps1'
         Import-Module (Join-Path $root 'experiments/server/SetupTransport.psm1') -Force
+        Import-Module (Join-Path $root 'experiments/server/PilotRevision.psm1')
         Import-Module (Join-Path $root 'experiments/server/SealedSetup.psm1') -Force
         function New-DeploymentFixture($Path) {
             $sub = '11111111-1111-4111-8111-111111111111'

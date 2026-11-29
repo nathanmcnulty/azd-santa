@@ -6,6 +6,11 @@ param(
     [Parameter(Mandatory)][string] $ExpectedTenantId,
     [Parameter(Mandatory)][string] $ExpectedAccount,
     [string] $ScriptName = 'Get-SantaHealth.sh',
+    [guid] $ExpectedEntraDeviceId,
+    [ValidateSet('Present','Absent')][string] $ExpectedManagedSyncState,
+    [string] $ExpectedSyncOrigin,
+    [ValidateScript({ $_ -cmatch '\A[a-f0-9]{64}\z' })][string] $ExpectedCredentialFingerprint,
+    [DateTimeOffset] $CapturedAfterUtc,
     [ValidateScript({ $_ -cmatch '\A[a-f0-9]{64}\z' })][string] $ExpectedRuleSha256,
     [ValidatePattern('^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')][string] $ExistingActionId,
     [switch] $Resume,
@@ -33,12 +38,33 @@ if ($ScriptName -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'ScriptName is not 
 if (($ScriptName -ieq 'Get-SantaRuleReceipt.sh') -ne [bool]$ExpectedRuleSha256) {
     throw 'ExpectedRuleSha256 is required for Get-SantaRuleReceipt.sh and is only accepted for that script.'
 }
+$profileExpectation = $null
+if ($ExpectedManagedSyncState) {
+    if ($ScriptName -cne 'Get-SantaProfileState.sh' -or $ExpectedEntraDeviceId -eq [guid]::Empty -or
+        -not $PSBoundParameters.ContainsKey('CapturedAfterUtc') -or $CapturedAfterUtc -gt [DateTimeOffset]::UtcNow) {
+        throw 'Managed profile evidence requires the exact diagnostic, Entra device ID and a past capture cutoff.'
+    }
+    if ($ExpectedManagedSyncState -eq 'Present') {
+        if ($ExpectedSyncOrigin -cnotmatch '\Ahttps://[a-z0-9][a-z0-9.-]*\z' -or -not $ExpectedCredentialFingerprint) {
+            throw 'Expected HTTPS origin and credential fingerprint are required.'
+        }
+    } elseif ($ExpectedSyncOrigin -or $ExpectedCredentialFingerprint) { throw 'Removed sync must omit origin and credential inputs.' }
+    $profileExpectation = [ordered]@{
+        entraDeviceId = $ExpectedEntraDeviceId.ToString('D')
+        state = $ExpectedManagedSyncState.ToLowerInvariant()
+        capturedAfterUtc = $CapturedAfterUtc.ToString('o')
+        origin = $ExpectedSyncOrigin
+        credentialFingerprint = $ExpectedCredentialFingerprint
+    }
+} elseif ($ExpectedSyncOrigin -or $ExpectedCredentialFingerprint -or $PSBoundParameters.ContainsKey('CapturedAfterUtc') -or
+          $PSBoundParameters.ContainsKey('ExpectedEntraDeviceId')) { throw 'Select an expected managed profile state.' }
 if ($Resume -and $ExistingActionId) { throw 'Use Resume for a saved ID or ExistingActionId for an independently recovered ID.' }
 if ($ReuseReceipt -and ($Resume -or $ExistingActionId)) { throw 'ReuseReceipt selects the action from the deployment receipt.' }
 
 if (-not $Apply) {
     $plan = [ordered]@{ mode = 'what-if'; machineId = $MachineId; expectedMachineName = $ExpectedMachineName; scriptName = $ScriptName; existingActionId = $ExistingActionId; resume = [bool]$Resume; reuseReceipt = [bool]$ReuseReceipt; tenantId = $ExpectedTenantId; account = $ExpectedAccount }
     if ($ExpectedRuleSha256) { $plan.expectedRuleSha256 = $ExpectedRuleSha256 }
+    if ($profileExpectation) { $plan.managedProfileExpectation = $profileExpectation }
     $plan | ConvertTo-Json
     return
 }
@@ -63,6 +89,33 @@ function Invoke-DefenderJson {
         if ($content) { $content.Dispose() }
         if ($response) { $response.Dispose() }
     }
+}
+
+function Test-SelectedManagedProfileOutput {
+    param([string]$Output, $Expectation)
+    if ($Output.Length -gt 65536) { return $false }
+    $lines = $Output -split '
+?
+'
+    $expected = @{
+        result = 'passed'
+        updatedInnerPayloadUuidXml = 'present'
+        managedSantaMode = 'monitor'
+        managedSyncState = $Expectation.state
+    }
+    if ($Expectation.state -eq 'present') {
+        $expected.managedSyncOrigin = $Expectation.origin
+        $expected.managedCredentialFingerprint = $Expectation.credentialFingerprint
+    } elseif (@($lines -cmatch '^managed(?:SyncOrigin|CredentialFingerprint)=').Count -ne 0) { return $false }
+    foreach ($key in $expected.Keys) {
+        $found = @($lines -cmatch "^$key=")
+        if ($found.Count -ne 1 -or $found[0] -cne "$key=$($expected[$key])") { return $false }
+    }
+    $captured = @($lines -cmatch '^capturedAtUtc=')
+    if ($captured.Count -ne 1 -or $captured[0] -cnotmatch '^capturedAtUtc=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$') { return $false }
+    $stamp = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse($Matches[1], [ref]$stamp)) { return $false }
+    return ($stamp -gt [DateTimeOffset]$Expectation.capturedAfterUtc -and $stamp -le [DateTimeOffset]::UtcNow.AddMinutes(5))
 }
 
 function Get-SantaHealthFailureDiagnostic {
@@ -166,12 +219,15 @@ $terminalStates = @('verified-completion','action-failed','action-timeout','comm
 $knownStatuses = @('Pending','InProgress','Succeeded','Failed','Cancelled','Rejected','TimeOut')
 $saved = $null
 if (Test-Path -LiteralPath $ReceiptPath) {
-    $saved = Get-Content -LiteralPath $ReceiptPath -Raw | ConvertFrom-Json -AsHashtable
+    $saved = Get-Content -LiteralPath $ReceiptPath -Raw | ConvertFrom-Json -AsHashtable -DateKind String
     if (-not ($Resume -or $ExistingActionId -or $ReuseReceipt)) { throw 'An action receipt already exists. Use Resume for a saved ID; do not resubmit an uncertain action.' }
     if ($saved.schemaVersion -ne '1.0' -or $saved.template -ne 'azd-santa' -or $saved.tenantId -ine $ExpectedTenantId -or $saved.account -ine $ExpectedAccount -or
         $saved.machine.id -ine $MachineId -or $saved.machine.name -ine $ExpectedMachineName -or
         $saved.action.scriptName -ine $ScriptName -or [string]$saved.action.expectedRuleSha256 -cne $ExpectedRuleSha256) {
         throw 'Existing action receipt does not match the selected action, script, account, tenant and machine.'
+    }
+    if (($saved.managedProfileExpectation | ConvertTo-Json -Compress) -cne ($profileExpectation | ConvertTo-Json -Compress)) {
+        throw 'Saved action does not match the managed profile expectation.'
     }
     $savedId = [string]$saved.action.id
     if ($Resume -or $ReuseReceipt) {
@@ -209,6 +265,9 @@ if (Test-Path -LiteralPath $ReceiptPath) {
     if ([string]$machine.id -ine $MachineId -or [string]$machine.computerDnsName -ine $ExpectedMachineName -or [string]$machine.osPlatform -ine 'macOS') {
         throw "Defender machine binding mismatch: $($machine.computerDnsName) / $($machine.osPlatform) / $($machine.id)"
     }
+    if ($profileExpectation -and [string]$machine.aadDeviceId -ine $profileExpectation.entraDeviceId) {
+        throw 'Defender machine does not match the exact selected Entra device.'
+    }
     if ([string]$machine.onboardingStatus -ine 'Onboarded') { throw "Defender machine '$ExpectedMachineName' is not onboarded." }
 
     $library = Invoke-DefenderJson -Method GET -Uri 'https://api.security.microsoft.com/api/libraryfiles'
@@ -224,12 +283,19 @@ if (Test-Path -LiteralPath $ReceiptPath) {
         }
     }
 
+    if ($profileExpectation) {
+        $localProfileScript = Join-Path $PSScriptRoot 'live-response/Get-SantaProfileState.sh'
+        if ((Get-FileHash -LiteralPath $localProfileScript -Algorithm SHA256).Hash -ine [string]$scripts[0].sha256) {
+            throw 'Publish the exact managed profile diagnostic before running it.'
+        }
+    }
     $receipt = [ordered]@{
         schemaVersion = '1.0'; template = 'azd-santa'; updatedUtc = ''; state = 'submitted'
         tenantId = $ExpectedTenantId; account = $ExpectedAccount
         machine = [ordered]@{ id = $MachineId; name = $ExpectedMachineName }
         action = [ordered]@{ id = $ExistingActionId; status = ''; scriptName = $ScriptName }
     }
+    if ($profileExpectation) { $receipt.managedProfileExpectation = $profileExpectation }
     $commandParameters = @([ordered]@{ key = 'ScriptName'; value = $ScriptName })
     if ($ExpectedRuleSha256) {
         $receipt.action.expectedRuleSha256 = $ExpectedRuleSha256
@@ -334,11 +400,15 @@ if (Test-Path -LiteralPath $ReceiptPath) {
             throw 'Live Response output was not bound to the expected rule.'
         }
     }
+    if ($profileExpectation -and -not (Test-SelectedManagedProfileOutput ([string]$result.script_output) $profileExpectation)) {
+        Save-ActionReceipt -State 'binding-mismatch' -Status 'Succeeded'
+        throw 'Defender completed the action, but the fresh managed profile output did not match the selected state.'
+    }
     New-Item -ItemType Directory -Path (Split-Path -Parent $ResultPath) -Force | Out-Null
     [ordered]@{
         schemaVersion = '1.0'; template = 'azd-santa'; capturedUtc = [DateTime]::UtcNow.ToString('o')
         tenantId = $ExpectedTenantId; account = $ExpectedAccount
-        machine = [ordered]@{ id = $machine.id; name = $machine.computerDnsName; osPlatform = $machine.osPlatform; version = $machine.version; lastSeen = $machine.lastSeen }
+        machine = [ordered]@{ id = $machine.id; name = $machine.computerDnsName; entraDeviceId = $machine.aadDeviceId; osPlatform = $machine.osPlatform; version = $machine.version; lastSeen = $machine.lastSeen }
         action = [ordered]@{ id = $action.id; status = $completed.status; scriptName = $ScriptName }
         result = $result
     } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $ResultPath -Encoding UTF8

@@ -34,8 +34,10 @@ def canonical(value):return json.dumps(value,sort_keys=True,separators=(',',':')
 
 class Composer(unittest.TestCase):
  def setUp(self):
-  self.binding=dict(RemoteProgramSha256=sha(SOURCE),Origin='https://pilot.example.test')
-  enrollment=dict(deployment_sha256=sha(canonical(self.binding)),operator_username='existing',origin=self.binding['Origin'],recipient_public_key='synthetic-public',nonce='a'*32)
+  self.binding=dict(RemoteProgramSha256=sha(SOURCE),Origin='https://pilot.example.test',
+                    SourceCommit='88e67b3ce49033aab028029937a6e14f7c489073',ImageId='sha256:'+'a'*64)
+  enrollment=dict(deployment_sha256=sha(canonical(self.binding)),operator_username='existing',origin=self.binding['Origin'],recipient_public_key='synthetic-public',nonce='a'*32,
+                  source_commit=self.binding['SourceCommit'])
   self.envelope=dict(scope='azd-santa-pilot-enrollment-v1',context_sha256=sha(canonical(enrollment)),recipient_sha256='b'*64,configuration_id=1,enrollment_id=2,ciphertext_base64=base64.b64encode(b'x'*384).decode())
   self.context=dict(operation='create',attestor=base64.b64encode(gzip.compress(SOURCE)).decode(),attestor_sha256=sha(SOURCE),worker=base64.b64encode(gzip.compress(b'# controlled worker')).decode(),worker_sha256=sha(b'# controlled worker'),setup_request=base64.b64encode(json.dumps(dict(context=dict(binding=self.binding),username='existing',email='existing@example.test',recipient_public_key='synthetic-public')).encode()).decode(),enrollment=enrollment)
   self.calls=[]
@@ -49,7 +51,7 @@ class Composer(unittest.TestCase):
   self.assertIn('SANTA_PILOT_DONE:'+self.envelope['context_sha256'],result)
   self.assertNotIn('synthetic-public',result)
  def test_binding_origin_recipient_or_source_drift_reject_before_worker(self):
-  for field,value in [('deployment_sha256','0'*64),('origin','https://other.example.test'),('recipient_public_key','other'),('operator_username','other')]:
+  for field,value in [('deployment_sha256','0'*64),('origin','https://other.example.test'),('recipient_public_key','other'),('operator_username','other'),('source_commit','0'*40)]:
    context=copy.deepcopy(self.context);context['enrollment'][field]=value;self.calls.clear()
    with self.subTest(field=field),self.assertRaises(AssertionError):self.run_context(context)
    self.assertNotIn('worker',self.calls)

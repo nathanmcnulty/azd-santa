@@ -360,3 +360,27 @@ a separately designed external continuity/rollback guard, quiescence and
 fail-closed restore admission with actual replay/rollback fault qualification.
 
 The explicit [pre-snapshot recovery](presnapshot-recovery.md) retires only the reviewed failed request after positive no-native-effect evidence; it does not resume a backup. Physical fingerprints are portable across the runtime mount namespace while complete local mount/descriptor guards remain enforced.
+
+
+## Observe an interrupted capture
+
+Keep the guest available for one bounded read-only evidence collection before
+teardown. Under the selected manifest's `runtime-service` directory, read the
+latest `backup-caller-<operation>/stage-*.json` and its `failed.json` or
+`complete.json`. If that caller reserved a request, use the matching
+`backup-<operation>/` directory and inspect its last `stage-*.json` and
+`maintenance-failed.json` or `maintenance-complete.json`. These records persist
+independently of the caller's response. Read only the redacted stage records
+and capture the caller unit's `Result`, `ExecMainCode` and `ExecMainStatus`
+before removing it. Preserve all private evidence on the guest. A missing
+terminal receipt leaves the outcome unknown and blocks replay. If a terminal
+preflight rejection confirms the request was never reserved, correct the
+precondition and start a distinct attempt.
+
+At `search-inventory`, a fresh database-only seed can leave Elasticsearch
+with no index. Check the selected cluster's actual materialized index
+inventory. At `storage-headroom`, check free capacity on both the repository
+and destination filesystems. When they share a device, the guard requires two
+times the selected archive maximum plus 128 MiB. A numerical
+`command_exit_code` identifies a known subprocess exit. A null value means
+the process did not report a usable exit or the guard failed before a command.
