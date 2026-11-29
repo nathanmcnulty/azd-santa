@@ -53,10 +53,15 @@ def remove_container(name, owner, docker=None):
 
 
 @contextmanager
-def broker(root, data, suffix, user, password, *, image=IMAGE, docker=None, hostname='rabbitmq'):
+def broker(root, data, suffix, user, password, *, image=IMAGE, docker=None, hostname='rabbitmq', uid=None):
     docker = docker or ['docker']
     assert re.fullmatch(r'(?:rabbitmq@)?sha256:[a-f0-9]{64}', image)
     data.mkdir(mode=0o700)
+    if uid is None:
+        uid = os.getuid()
+    else:
+        assert uid > 0
+        os.chown(data, uid, 0)
     name = 'ci' + root.name + '-rabbit-' + suffix
     owner = secrets.token_hex(16)
     environment = {**os.environ, 'RABBITMQ_DEFAULT_USER': user, 'RABBITMQ_DEFAULT_PASS': password}
@@ -71,7 +76,7 @@ def broker(root, data, suffix, user, password, *, image=IMAGE, docker=None, host
                         '--label', f'{OWNER_LABEL}={owner}', '--network', 'none',
                         '--hostname', hostname, '--add-host', hostname + ':127.0.0.1',
                         '--memory', '512m', '--cpus', '2', '--pids-limit', '192',
-                        '--user', f'{os.getuid()}:0', '--mount', f'type=bind,source={data},target=/var/lib/rabbitmq',
+                        '--user', f'{uid}:0', '--mount', f'type=bind,source={data},target=/var/lib/rabbitmq',
                         '--env', 'HOME=/var/lib/rabbitmq', '--env', 'RABBITMQ_DEFAULT_USER', '--env', 'RABBITMQ_DEFAULT_PASS',
                         '--env', 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2 +SDcpu 1 +SDio 1',
                         '--env', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +SDcpu 1 +SDio 1', image],

@@ -381,12 +381,12 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
             assert compatibility['volumes'][volume] == str(paths[service])
             assert inventory(quarantined / 'volumes' / volume) == cold_files[service]
         stage('Matched quarantined Redis AOF and RabbitMQ files byte-for-byte with stopped source volumes')
-        fresh_cookie = fresh.exercise(DOCKER, run, scratch, images, old_identity, old_generation,
-                                      old_user, old_password)
+        fresh_cookie = fresh.exercise(DOCKER, run, stage, scratch, images, old_identity, old_generation,
+                                      old_user, old_password, repo.stat().st_uid)
         assert fresh_cookie != cold_files['rabbitmq'][fresh.rabbit.COOKIE]
         for service, (volume, _, inventory) in stores.items():
             assert inventory(quarantined / 'volumes' / volume) == cold_files[service]
-        stage('Fresh isolated stores rejected historical credentials and left captured history intact')
+        stage('Fresh isolated stores left captured history intact and RabbitMQ used a new cookie')
         assert json.loads(run(identity_command)) == [resumed_identity, resumed_generation]
         run(broker_auth)
         census('source', source_command)
