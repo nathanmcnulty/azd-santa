@@ -30,6 +30,7 @@ unit=$(mktemp /etc/systemd/system/santa-mount-probe.XXXXXXXX)
 scratch=$(mktemp -d /run/santa-native-mount.XXXXXXXX)
 project=santa-mount-${work##*.}
 install -m 0600 "$producer/experiments/server/cold_backup.py" "$work/cold_backup.py"
+install -m 0600 "$repo/tests/native-capture/mount_probe.py" "$work/mount_probe.py"
 touch "$work/runtime.env"
 for volume in postgres_data redis_data rabbitmq_data elasticsearch_data media_data elasticsearch_snapshots; do
   name="${project}_$volume"
@@ -40,6 +41,6 @@ done
 for private_tmp in false true; do
   timeout 60s systemd-run --wait --pipe --collect --property=Type=oneshot \
     --property=TimeoutStartSec=55 --property=UMask=0077 --property=ProtectHome=true \
-    --property="PrivateTmp=$private_tmp" /usr/bin/python3 -I -B "$repo/tests/native-capture/mount_probe.py" \
+    --property="PrivateTmp=$private_tmp" /usr/bin/python3 -I -B "$work/mount_probe.py" \
     "$work/cold_backup.py" "$work/runtime.env" "$unit" "$scratch" "$project"
 done
