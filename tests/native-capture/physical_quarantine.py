@@ -1,12 +1,10 @@
 """One independent read of the runner's native ciphertext."""
-import hashlib
 from pathlib import Path
 import sys
 import types
 
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
-
 from metadata_probe import checked
+from physical_recipient import REJECTED
 
 HISTORICAL = 'c61618d81dc53c1d9bbfad31526757be47bd88760ff12b7683cbdb4e51c86e78'
 EXACT = 'e40c1d00f3f0e3320bf70aed2d88bee7c217ac2a23c7f19bcf2783c910b555e0'
@@ -14,7 +12,7 @@ READER = '51b2cb7db2f90e2c0a704a09d58edc95c31e8ddf1ef4beaaed40b2188ef292a0'
 
 
 def main():
-    mode, server, producer, scratch, digest, size = sys.argv[1:]
+    mode, server, producer, scratch, digest, size, *portable = sys.argv[1:]
     server, scratch = Path(server), Path(scratch)
     checked(Path(producer), EXACT)
     path = server / 'restore_quarantine.py'
@@ -30,11 +28,12 @@ def main():
         exec(compile(raw.replace(HISTORICAL.encode(), EXACT.encode(), 1), str(path), 'exec'), reader.__dict__)
     encrypted = scratch / 'capture/backup.sealed'
     assert encrypted.stat().st_size == int(size)
-    with encrypted.open('rb') as stream:
-        assert hashlib.file_digest(stream, 'sha256').hexdigest() == digest
-    key = load_pem_private_key((scratch / 'recipient.pem').read_bytes(), password=None)
-    destination = scratch / ('historical-rejection' if mode == 'reject' else 'quarantine')
     if mode == 'reject':
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+        assert not portable
+        key = load_pem_private_key((scratch / 'recipient.pem').read_bytes(), password=None)
+        destination = scratch / 'historical-rejection'
         # The pinned reader reports one generic exception. Observe the exact
         # compatibility guard without changing its code, constants or imports.
         mismatches = []
@@ -61,10 +60,21 @@ def main():
         # private staging copy before starting the independent positive read.
         (destination / 'archive.authenticated.tar').unlink()
     else:
+        from restore_recipient_key import fingerprint, load
+
+        bundle, encrypted_digest, recipient_digest, destination = portable
+        key = load(Path(bundle), encrypted_digest)
+        assert fingerprint(key) == recipient_digest
         receipt = reader.extract(encrypted, digest, key, destination, maximum=512 * 1024**2)
         assert receipt['ciphertext_sha256'] == digest and receipt['ciphertext_bytes'] == int(size)
         assert receipt['restore_accepted'] is False and receipt['current_authority_established'] is False
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:2] == ['extract']:
+        try:
+            main()
+        except Exception:
+            sys.exit(REJECTED.decode('ascii').rstrip('\n'))
+    else:
+        main()

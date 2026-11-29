@@ -2,6 +2,7 @@
 # Disposable GitHub-hosted runner. All runtime logs are transient.
 set -euo pipefail
 umask 077
+ulimit -c 0
 [[ $# == 3 && $(id -u) == 0 && -d /run/systemd/system ]]
 repo=$1
 producer=$2

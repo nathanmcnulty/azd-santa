@@ -12,6 +12,7 @@ import time
 
 from metadata_probe import checked, fixture
 from physical_quarantine import EXACT, HISTORICAL
+from physical_recipient import exercise as exercise_portable_recipient
 
 PYTHON = '/usr/bin/python3'
 UNIT = Path('/etc/systemd/system/azd-santa-runtime.service')
@@ -351,12 +352,12 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         assert re.fullmatch('[a-f0-9]{32}', resumed_generation)
         stage('Resumed the original seven container IDs with a reconciled admission fence')
 
-        for mode in ('reject', 'extract'):
-            run([PYTHON, '-B', str(Path(__file__).with_name('physical_quarantine.py')), mode,
-                 str(reader_server), str(source / 'cold_backup.py'), str(scratch),
-                 receipt['ciphertext_sha256'], str(receipt['ciphertext_bytes'])], seconds=360)
-            stage('Historical reader rejected at the producer pin' if mode == 'reject'
-                  else 'Independent fixture reader authenticated and quarantined the same ciphertext')
+        producer = source / 'cold_backup.py'
+        run([PYTHON, '-B', str(Path(__file__).with_name('physical_quarantine.py')), 'reject',
+             str(reader_server), str(producer), str(scratch), receipt['ciphertext_sha256'],
+             str(receipt['ciphertext_bytes'])], seconds=360)
+        stage('Historical reader rejected at the producer pin')
+        exercise_portable_recipient(reader_server, producer, scratch, receipt, stage)
         quarantined = scratch / 'quarantine/contents'
         compatibility = read(quarantined / 'backup/compatibility.json')
         assert compatibility['images']['db'] == {'reference': pg_ref, 'id': pg_image}
