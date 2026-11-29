@@ -133,13 +133,14 @@ def require(condition):
         raise ValueError('Fixture evidence mismatch')
 
 
-def command(args, *, timeout=15):
-    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=timeout,
+def command(args, *, timeout=15, merge_stderr=False):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE, text=True, timeout=timeout,
                           env=ENV).stdout.strip()
 
 
-def docker(*args, timeout=15):
-    return command(DOCKER + list(args), timeout=timeout)
+def docker(*args, timeout=15, merge_stderr=False):
+    return command(DOCKER + list(args), timeout=timeout, merge_stderr=merge_stderr)
 
 
 def wait_for(observe, seconds=45):
@@ -383,7 +384,7 @@ def qualify(stack, approved):
                 events=['add_machine', 'inventory_heartbeat'])
 
 
-def main(*, celery=False):
+def main(*, celery=False, crash=False):
     os.umask(0o077)
     approved = read_json(PROVENANCE)
     image = approved['image_id']
@@ -394,14 +395,14 @@ def main(*, celery=False):
             and row['Config']['Entrypoint'] == ['/usr/bin/tini', '--', '/zentral/docker-entrypoint.py'])
     source, workspace = map(Path, sys.argv[1:])
     stack = Stack(source, workspace, image, celery=celery)
-    check = qualify
-    if celery:
-        from zentral_celery_fixture import qualify_celery
-
-        check = qualify_celery
     stack.warm()
     try:
-        result = check(stack, approved)
+        if celery:
+            from zentral_celery_fixture import qualify_celery
+
+            result = qualify_celery(stack, approved, crash=crash)
+        else:
+            result = qualify(stack, approved)
     finally:
         report('ownership-checked-cleanup')
         stack.cleanup()
@@ -411,10 +412,11 @@ def main(*, celery=False):
 
 if __name__ == '__main__':
     try:
-        celery = sys.argv[1:2] == ['--celery']
+        crash = sys.argv[1:2] == ['--celery-crash']
+        celery = crash or sys.argv[1:2] == ['--celery']
         if celery:
             del sys.argv[1]
-        main(celery=celery)
+        main(celery=celery, crash=crash)
     except Exception as error:
         print('SANTA_PARENT_FAILED ' + type(error).__name__, file=sys.stderr)
         raise SystemExit(1) from None

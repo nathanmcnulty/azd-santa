@@ -125,3 +125,27 @@ the isolated media volume, and zero ready messages, unacknowledged messages,
 and consumers. These observations cover completion of one active export
 during warm TERM. They provide no evidence of crash redelivery or
 exactly-once execution.
+
+## Successor Celery crash with a held inventory export
+
+Select `successor-celery-crash` with the exact producer artifact ID on manual
+dispatch. For a same-repository draft, use the artifact ID line and apply
+`qualify-zentral-celery-crash`. The fixture uses a fresh private stack and the
+same genuine export. Once PostgreSQL reports the exact task as STARTED and its
+query blocked by the fixture's lock, RabbitMQ must show zero ready and zero
+unacknowledged task messages. The fixture sends SIGKILL to the verified
+container ID and requires exit 137 while the lock transaction is still open.
+
+After releasing the lock, independent readbacks must show the same STARTED
+result row, an empty export directory, and zero queued messages or consumers.
+The fixture starts a new container and samples the queue, result row, and export
+directory for at least 15 seconds after its consumer appears. The replacement
+must stay up with an empty queue, an unchanged result row, no export file, and
+no log entry containing the original task ID. This bounded observation cannot
+rule out a later delivery or establish a general crash recovery guarantee.
+
+After a worker crash, a stale STARTED export is unresolved. Record its task ID
+and check the result backend, broker state, and export storage before deciding
+whether to rerun. Escalate ambiguous or partial output for operator review. If
+a rerun is authorized, submit a new export and record its new task ID. Worker
+replacement alone gives no basis for automatic replay.
