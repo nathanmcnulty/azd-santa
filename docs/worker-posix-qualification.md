@@ -72,6 +72,18 @@ synthetic delivery before TERM. The callback acknowledges it after observing
 TERM, the worker exits cleanly, and RabbitMQ independently reports zero ready
 and unacknowledged messages after disconnect. The receipt records the exact
 worker image ID, Kombu version and mixin hash, lifecycle helper hash, and
-RabbitMQ digest. This covers the real AMQP acknowledgment of one delivery in
-the lifecycle helper. Application parent supervision, Celery, and backup
+RabbitMQ digest.
+
+After that queue drains, a separate worker publishes one synthetic message
+with AMQP message ID `santa-held-worker-pre-ack-disconnect`. Once RabbitMQ
+reports zero ready and one unacknowledged, the probe sends SIGKILL to the
+verified fixture container ID and requires exit status 137. RabbitMQ must
+then report one ready and zero unacknowledged before a new receiver starts.
+The receiver checks the payload, message ID, and broker redelivery flag,
+acknowledges that message, and checks for an extra delivery. RabbitMQ must
+report zero ready and unacknowledged after the receiver exits. The receipt
+records all three queue states and the received AMQP identity.
+
+The cases cover AMQP acknowledgment and redelivery of individual synthetic
+messages. Application idempotence, parent supervision, Celery, and backup
 acceptance remain separate gates.

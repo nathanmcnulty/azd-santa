@@ -8,7 +8,7 @@ from pathlib import Path
 import traceback
 from unittest import TestCase, mock
 
-from rabbit_held_worker_fixture import PROVENANCE, read_json, verify_kombu, verify_provenance
+from rabbit_held_worker_fixture import BODY, FAULT_ID, PROVENANCE, read_json, receive_returned, verify_kombu, verify_provenance
 from rabbit_recovery_fixture import OWNER_LABEL, broker, remove_container
 
 
@@ -56,6 +56,34 @@ class ProvenanceTests(TestCase):
 
 def result(code=0, stdout='', stderr=''):
     return subprocess.CompletedProcess(['docker'], code, stdout, stderr)
+
+
+class RedeliveryTests(TestCase):
+    def test_wrong_identity_or_missing_redelivery_is_not_acknowledged(self):
+        for message_id, redelivered in [('wrong', True), (FAULT_ID, False), (FAULT_ID, None)]:
+            with self.subTest(message_id=message_id, redelivered=redelivered):
+                message = mock.Mock(payload=BODY, properties={'message_id': message_id},
+                                    delivery_info={'redelivered': redelivered})
+                queue = mock.Mock()
+                queue.get.return_value = message
+                with self.assertRaisesRegex(RuntimeError, 'expected redelivery'):
+                    receive_returned(queue)
+                message.ack.assert_not_called()
+
+    def test_extra_delivery_is_rejected_without_acknowledging_it(self):
+        message = mock.Mock(payload=BODY, properties={'message_id': FAULT_ID},
+                            delivery_info={'redelivered': True})
+        extra = mock.Mock()
+        queue = mock.Mock()
+        queue.get.side_effect = [message, extra]
+        with self.assertRaisesRegex(RuntimeError, 'extra delivery'):
+            receive_returned(queue)
+        self.assertEqual(queue.mock_calls, [
+            mock.call.get(no_ack=False, accept=['json']),
+            mock.call.get(no_ack=False, accept=['json']),
+        ])
+        message.ack.assert_called_once_with()
+        extra.ack.assert_not_called()
 
 
 class CleanupTests(TestCase):
