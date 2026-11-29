@@ -1,6 +1,7 @@
 """Observe a held Kombu delivery across TERM on disposable RabbitMQ."""
 
 import argparse
+from functools import partial
 import hashlib
 import json
 import os
@@ -81,8 +82,8 @@ def observe(image, root):
         fixture = Path(__file__).resolve()
 
         def queues():
-            return observed(ctl, 'list_queues', '-p', '/', 'name', 'messages_ready',
-                            'messages_unacknowledged', timeout=5)
+            return observed(partial(ctl, timeout=5), 'list_queues', '-p', '/', 'name',
+                            'messages_ready', 'messages_unacknowledged')
 
         # A unique name lets cleanup also cover a failed or interrupted create.
         try:
