@@ -23,7 +23,7 @@ import vm_candidate_runtime as guest
 DOCKER = stage_runtime.DOCKER
 APPS = ('web', 'workers', 'celery')
 DEP = ('db', 'redis', 'rabbitmq', 'elastic')
-ORIGIN = 'https://santa-fixture.example.invalid'
+ORIGIN = 'https://santa-0000000000000000-fixture-vm.westus2.cloudapp.azure.com'
 SEED = """
 from realms.models import Realm, RealmUser
 r=Realm.objects.create(name='Offline migration fixture', backend='ldap')
