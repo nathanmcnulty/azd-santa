@@ -17,6 +17,30 @@ NEW_USER = 'santa-fresh-broker'
 VHOST = 'santa-historical'
 QUEUE = 'historical-santa-worker'
 COOKIE = '.erlang.cookie'
+OWNER_LABEL = 'io.azd-santa.rabbit-fixture'
+
+
+def container_absent(result, reference):
+    return result.returncode != 0 and result.stderr.strip() in {
+        f'Error: No such container: {reference}',
+        f'Error response from daemon: No such container: {reference}',
+    }
+
+
+def remove_container(name, owner):
+    details = subprocess.run(
+        ['docker', 'container', 'inspect', '--format', '{{.Id}} {{index .Config.Labels "' + OWNER_LABEL + '"}}', name],
+        capture_output=True, text=True, timeout=15)
+    if container_absent(details, name):
+        return
+    details.check_returncode()
+    container_id, _, label = details.stdout.strip().partition(' ')
+    if label != owner or not re.fullmatch(r'[a-f0-9]{64}', container_id):
+        raise RuntimeError(f'Fixture does not own container {name}')
+    removed = subprocess.run(['docker', 'rm', '-f', '-v', container_id], capture_output=True,
+                             text=True, timeout=15)
+    if not container_absent(removed, container_id):
+        removed.check_returncode()
 
 
 @contextmanager
@@ -24,21 +48,22 @@ def broker(root, data, suffix, user, password):
     assert re.fullmatch(r'rabbitmq@sha256:[a-f0-9]{64}', IMAGE)
     data.mkdir(mode=0o700)
     name = 'ci' + root.name + '-rabbit-' + suffix
+    owner = secrets.token_hex(16)
     environment = {**os.environ, 'RABBITMQ_DEFAULT_USER': user, 'RABBITMQ_DEFAULT_PASS': password}
-    subprocess.run(['docker', 'run', '--detach', '--pull=never', '--name', name, '--network', 'none',
-                    '--hostname', 'rabbitmq', '--add-host', 'rabbitmq:127.0.0.1',
-                    '--memory', '512m', '--cpus', '2', '--pids-limit', '192',
-                    '--user', f'{os.getuid()}:0', '--mount', f'type=bind,source={data},target=/var/lib/rabbitmq',
-                    '--env', 'HOME=/var/lib/rabbitmq', '--env', 'RABBITMQ_DEFAULT_USER', '--env', 'RABBITMQ_DEFAULT_PASS',
-                    '--env', 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2 +SDcpu 1 +SDio 1',
-                    '--env', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +SDcpu 1 +SDio 1', IMAGE],
-                   env=environment, check=True, stdout=subprocess.DEVNULL, timeout=30)
-
     def ctl(*args, check=True, timeout=20):
         return subprocess.run(['docker', 'exec', name, 'rabbitmqctl', '-q', *args],
                               capture_output=True, text=True, check=check, timeout=timeout)
 
     try:
+        subprocess.run(['docker', 'run', '--detach', '--pull=never', '--name', name,
+                        '--label', f'{OWNER_LABEL}={owner}', '--network', 'none',
+                        '--hostname', 'rabbitmq', '--add-host', 'rabbitmq:127.0.0.1',
+                        '--memory', '512m', '--cpus', '2', '--pids-limit', '192',
+                        '--user', f'{os.getuid()}:0', '--mount', f'type=bind,source={data},target=/var/lib/rabbitmq',
+                        '--env', 'HOME=/var/lib/rabbitmq', '--env', 'RABBITMQ_DEFAULT_USER', '--env', 'RABBITMQ_DEFAULT_PASS',
+                        '--env', 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2 +SDcpu 1 +SDio 1',
+                        '--env', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +SDcpu 1 +SDio 1', IMAGE],
+                       env=environment, check=True, stdout=subprocess.DEVNULL, timeout=30)
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             readiness = subprocess.run(['docker', 'exec', name, 'rabbitmq-diagnostics', '-q', 'check_running'],
@@ -54,10 +79,13 @@ def broker(root, data, suffix, user, password):
         exit_code = subprocess.check_output(['docker', 'wait', name], timeout=15)
         assert exit_code.strip() == b'0'
     except Exception:
-        subprocess.run(['docker', 'logs', '--tail', '30', name], check=False, timeout=10)
+        try:
+            subprocess.run(['docker', 'logs', '--tail', '30', name], check=False, timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
         raise
     finally:
-        subprocess.run(['docker', 'rm', '-f', '-v', name], check=True, stdout=subprocess.DEVNULL, timeout=15)
+        remove_container(name, owner)
 
 
 def inventory(data):

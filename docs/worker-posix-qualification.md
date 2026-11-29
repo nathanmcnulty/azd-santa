@@ -56,13 +56,15 @@ and final broker queue counts after all publishers/workers exit.
 
 ## Held delivery against real RabbitMQ
 
-The opt-in **Qualify held RabbitMQ worker** workflow selects a public-source
-Zentral Docker archive by GitHub Actions artifact ID and independently reviewed
-inner archive SHA-256 and Docker image ID. Supply those three values, separated
-by single spaces, as the dispatch input. To run on a same-repository draft PR,
-put the selection on a line beginning with `RabbitMQ fixture input: ` in the
-PR body, then apply the `qualify-rabbit-held-worker` label. Each run needs a
-currently available artifact. The workflow has no default artifact.
+The opt-in **Qualify held RabbitMQ worker** workflow takes an explicit GitHub
+Actions artifact ID. To run on a same-repository draft PR, put the ID on a
+line beginning with `RabbitMQ fixture artifact: ` in the PR body, then apply the
+`qualify-rabbit-held-worker` label. The reviewed provenance file pins the
+successful producer run, workflow and source commit, the artifact name and
+ZIP digest, the inner archive and image ID, and the expected Kombu version
+and mixin hash. The workflow requires an available artifact matching those
+pins, verifies that Docker loaded the image during the run, and has no
+default artifact. A replacement producer or image requires review of the pins.
 
 The probe shares only the pinned broker's isolated network namespace, uses
 fresh credentials and publishes no ports. RabbitMQ reports one unacknowledged

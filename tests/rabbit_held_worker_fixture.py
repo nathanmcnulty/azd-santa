@@ -14,6 +14,40 @@ import tempfile
 import time
 
 QUEUE = 'santa-held-worker'
+PROVENANCE = Path(__file__).with_name('rabbit_held_worker_provenance.json')
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def verify_provenance(selection, run, artifact, approved):
+    repo_id = approved['repository_id']
+    producer = {
+        'id': approved['producer_run'],
+        'head_sha': approved['producer_commit'],
+        'path': approved['producer_workflow_path'],
+        'workflow_id': approved['producer_workflow_id'],
+        'event': 'workflow_dispatch',
+        'status': 'completed',
+        'conclusion': 'success',
+    }
+    if (any(run.get(key) != value for key, value in producer.items())
+            or any((run.get(key) or {}).get('id') != repo_id
+                   or (run.get(key) or {}).get('full_name') != approved['repository']
+                   for key in ('repository', 'head_repository'))):
+        raise ValueError('Producer run does not match the approved successful workflow')
+    origin = artifact.get('workflow_run') or {}
+    if (artifact.get('id') != selection or artifact.get('name') != approved['artifact_name']
+            or artifact.get('digest') != approved['artifact_digest'] or artifact.get('expired') is not False
+            or origin.get('id') != producer['id'] or origin.get('head_sha') != producer['head_sha']
+            or origin.get('repository_id') != repo_id or origin.get('head_repository_id') != repo_id):
+        raise ValueError('Artifact does not match the approved producer and digest')
+
+
+def verify_kombu(evidence, approved):
+    if evidence != approved['kombu']:
+        raise ValueError('Worker did not use the approved Kombu version and mixin bytes')
 
 
 def worker():
@@ -62,13 +96,15 @@ def worker():
     }), flush=True)
 
 
-def docker(*arguments, timeout=15, env=None, check=True):
-    return subprocess.run(['docker', *arguments], timeout=timeout, env=env, check=check,
+def docker(*arguments, timeout=15, env=None):
+    return subprocess.run(['docker', *arguments], timeout=timeout, env=env, check=True,
                           text=True, stdout=subprocess.PIPE).stdout.strip()
 
 
-def observe(image, root):
-    from rabbit_recovery_fixture import IMAGE, SERVER, broker, observed
+def observe(approved, root):
+    from rabbit_recovery_fixture import IMAGE, OWNER_LABEL, SERVER, broker, observed, remove_container
+
+    image = approved['image_id']
 
     identity = docker('image', 'inspect', '--format', '{{.Id}} {{.Os}}/{{.Architecture}}', image)
     if identity != f'{image} linux/amd64':
@@ -77,6 +113,7 @@ def observe(image, root):
     password = secrets.token_hex(32)
     with broker(root, root / 'held', 'held', QUEUE, password) as (name, ctl):
         container = name + '-worker'
+        owner = secrets.token_hex(16)
         env = {**os.environ, 'SANTA_FIXTURE_PASSWORD': password}
         helper = SERVER / 'worker_lifecycle.py'
         fixture = Path(__file__).resolve()
@@ -88,6 +125,7 @@ def observe(image, root):
         # A unique name lets cleanup also cover a failed or interrupted create.
         try:
             docker('run', '--detach', '--pull=never', '--name', container,
+                   '--label', f'{OWNER_LABEL}={owner}',
                    '--network', f'container:{name}', '--read-only', '--user', '65534:65534',
                    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
                    '--memory', '256m', '--cpus', '1', '--pids-limit', '32',
@@ -107,6 +145,7 @@ def observe(image, root):
             if docker('wait', container) != '0':
                 raise RuntimeError('Held worker did not exit cleanly')
             evidence = json.loads(docker('logs', container))
+            verify_kombu(evidence, approved)
             after = queues()
             if after != [{'name': QUEUE, 'messages_ready': 0, 'messages_unacknowledged': 0}]:
                 raise RuntimeError('RabbitMQ retained the delivery after worker disconnect')
@@ -114,21 +153,26 @@ def observe(image, root):
                     'worker_helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest(),
                     'before_term': before[0], 'after_worker_exit': after[0]}
         finally:
-            docker('rm', '-f', '-v', container, check=False)
+            remove_container(container, owner)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
-    parser.add_argument('--image')
+    parser.add_argument('--verify-provenance', nargs=3, metavar=('ARTIFACT_ID', 'RUN_JSON', 'ARTIFACT_JSON'))
     args = parser.parse_args()
     if args.worker:
         worker()
         return
-    if not re.fullmatch(r'sha256:[a-f0-9]{64}', args.image or ''):
-        parser.error('An exact local worker image ID is required')
+    approved = read_json(PROVENANCE)
+    if args.verify_provenance:
+        selection, run, artifact = args.verify_provenance
+        if not re.fullmatch(r'[0-9]{1,18}', selection):
+            parser.error('An exact artifact ID is required')
+        verify_provenance(int(selection), read_json(Path(run)), read_json(Path(artifact)), approved)
+        return
     with tempfile.TemporaryDirectory(prefix='santa-held-') as directory:
-        print(json.dumps(observe(args.image, Path(directory)), sort_keys=True))
+        print(json.dumps(observe(approved, Path(directory)), sort_keys=True))
 
 
 if __name__ == '__main__':
