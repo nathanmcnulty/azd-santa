@@ -32,6 +32,83 @@ def docker_call(_label, args):
     return subprocess.run(args, check=True, capture_output=True, text=True, timeout=15)
 
 
+def exact_mount(path, mounts):
+    matches = [mount for mount in mounts if Path(mount['point']) == path]
+    require(len(matches) == 1, 'one exact fixture mount')
+    mount = matches[0]
+    require(mount['root'] == '/'
+            and mount['device'] == f'{os.major(path.stat().st_dev)}:{os.minor(path.stat().st_dev)}',
+            'fixture mount root and device')
+    return mount
+
+
+def private_tmpfs(path, mounts, owner):
+    private_ancestry(path)
+    mount = exact_mount(path, mounts)
+    require(mount['filesystem'] == 'tmpfs' and mount['source'] == owner
+            and 'noswap' in mount['super_options'].split(',')
+            and {'nosuid', 'nodev', 'noexec'} <= set(mount['options'].split(','))
+            and stat.S_IMODE(path.stat().st_mode) == 0o700, 'owned private noswap tmpfs')
+    require(not any(Path(item['point']).is_relative_to(path) and item != mount for item in mounts),
+            'no nested mounts on tmpfs')
+
+
+def volatile_control(producer, controls, scratch, snapshot, volume_paths, mounts, args):
+    backing, ancestor, loop = map(Path, args[:3])
+    owner, host_namespace = args[3:]
+    namespace = os.readlink('/proc/self/ns/mnt')
+    require(namespace != host_namespace, 'actual systemd mount namespace')
+    # Isolated mode omits the script directory from sys.path.
+    helpers = runpy.run_path(str(Path(__file__).with_name('probe_loop.py')))
+    extent = helpers['EXTENT']
+    private_tmpfs(backing.parent, mounts, owner)
+    private_tmpfs(scratch, mounts, owner)
+    require(backing.resolve(strict=True) == backing and backing.stat().st_dev == backing.parent.stat().st_dev,
+            'backing file on verified tmpfs')
+    require(backing.stat().st_size == extent and backing.stat().st_blocks * 512 >= extent,
+            'allocated backing extent')
+    require(helpers['owned_loop'](backing) == (str(loop), loop.stat().st_rdev), 'exact loop association')
+    sectors = Path('/sys/dev/block', helpers['device_number'](loop.stat().st_rdev), 'size')
+    require(int(sectors.read_text()) * 512 == extent, 'loop block extent')
+    space = os.statvfs(backing.parent)
+    require(space.f_bavail * space.f_frsize >= 128 * 1024**2, 'backing tmpfs headroom')
+
+    private_ancestry(ancestor)
+    require(stat.S_IMODE(ancestor.stat().st_mode) == 0o700 and controls.parent.parent == ancestor,
+            'private ext4 ancestor')
+    mount = exact_mount(ancestor, mounts)
+    require(mount['filesystem'] == 'ext4' and mount['source'] == str(loop)
+            and snapshot['runtime_control']['mount'] == mount
+            and ancestor.stat().st_dev == loop.stat().st_rdev, 'verified ext4 source and st_dev')
+    require(not any(Path(item['point']).is_relative_to(ancestor) and item != mount for item in mounts),
+            'no exact or nested mounts on selected controls')
+    for path in (ancestor, backing.parent, *volume_paths.values()):
+        require(not (scratch.is_relative_to(Path(path)) or Path(path).is_relative_to(scratch))
+                and scratch.stat().st_dev != Path(path).stat().st_dev, 'separate volatile output')
+    require(all(snapshot[name]['device'] != ancestor.stat().st_dev for name in (*VOLUMES, 'unit')),
+            'dedicated control device')
+
+    attempt = controls.parent / 'backup-caller-mount-probe'
+    attempt.mkdir(mode=0o700)
+    marker = attempt / 'attempt.json'
+    payload = b'{"scope":"synthetic-mount-probe"}\n'
+    try:
+        with marker.open('xb') as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+            producer['check_descriptor_mount'](stream.fileno(), snapshot['runtime_control'])
+        producer['checked_file'](marker, private=True)
+        evidence = producer['mount_snapshot']({'marker': marker})['marker']
+        require(evidence['mount'] == mount and marker.read_bytes() == payload, 'attempt evidence readback')
+    finally:
+        marker.unlink(missing_ok=True)
+        attempt.rmdir()
+    return {'volatile_control': True, 'control_device': mount['device'],
+            'backing_extent_bytes': extent, 'attempt_marker_verified': True,
+            'mount_namespace': namespace}
+
+
 def main():
     path, controls, unit, scratch = map(Path, sys.argv[1:5])
     project = sys.argv[5]
@@ -66,7 +143,10 @@ def main():
         producer['checked_file'](probe, private=True, within_root=False)
     finally:
         probe.unlink()
-    print(json.dumps({'scope': 'synthetic-native-capture-mount-preflight',
+    proof = {}
+    if len(sys.argv) > 7:
+        proof = volatile_control(producer, controls, scratch, snapshot, volume_paths, mountinfo, sys.argv[7:])
+    print(json.dumps({**proof, 'private_tmp': sys.argv[6] == 'true', 'scope': 'synthetic-native-capture-mount-preflight',
                       'runtime_control_filesystem': snapshot['runtime_control']['mount']['filesystem'],
                       'unit_filesystem': snapshot['unit']['mount']['filesystem'],
                       'docker_volume_filesystems': sorted({snapshot[name]['mount']['filesystem']
