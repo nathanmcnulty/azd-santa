@@ -42,11 +42,11 @@ def database():
                            options='-c statement_timeout=3000'))
 """
 
-HOLD = DB + f"""
+HOLD = DB + """
 with database() as db, db.cursor() as cursor:
     cursor.execute("SET LOCAL transaction_timeout = '30s'")
     cursor.execute("SET LOCAL idle_in_transaction_session_timeout = '25s'")
-    cursor.execute("LOCK TABLE {TABLE} IN SHARE MODE NOWAIT")
+    cursor.execute(sys.argv[1])
     cursor.execute("SELECT pg_backend_pid(), current_user")
     pid, role = cursor.fetchone()
     assert role == 'zentral_runtime'
@@ -160,7 +160,7 @@ def report(stage):
 
 
 class Stack:
-    def __init__(self, source, workspace, image):
+    def __init__(self, source, workspace, image, *, celery=False):
         self.workspace = workspace
         self.config = workspace / 'compose.json'
         self.owner = secrets.token_hex(16)
@@ -173,11 +173,13 @@ class Stack:
         self.compose = DOCKER + ['compose', '-p', self.project, '-f', str(self.config)]
         services = config['services']
         app = services.pop('web')
-        services.pop('celery')
+        selected = 'celery' if celery else 'workers'
+        services.pop('workers' if celery else 'celery')
         app.pop('ports')
         services['helper'] = {**app, 'entrypoint': ['python', '-c'], 'command': ['import time; time.sleep(600)']}
-        services['workers']['command'] = ['runworkers', 'preprocess worker']
-        services['workers']['stop_grace_period'] = '30s'
+        if not celery:
+            services['workers']['command'] = ['runworkers', 'preprocess worker']
+        services[selected]['stop_grace_period'] = '30s'
         services['rabbitmq']['environment'] = {
             'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS': '+S 2:2 +SDcpu 1 +SDio 1',
             'RABBITMQ_CTL_ERL_ARGS': '+S 1:1 +SDcpu 1 +SDio 1',
@@ -282,18 +284,19 @@ class Stack:
         require(json.loads(receipt)['state'] == 'runtime-role-checked')
 
 
-def with_lock(helper, hold_callback):
-    argv = DOCKER + ['exec', '-i', helper, 'python', '-u', '-c', HOLD]
+def with_lock(helper, hold_callback, *, lock_sql=f'LOCK TABLE {TABLE} IN SHARE MODE NOWAIT'):
+    argv = DOCKER + ['exec', '-i', helper, 'python', '-u', '-c', HOLD, lock_sql]
     with subprocess.Popen(argv, env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True) as holder:
         try:
             require(bool(select.select([holder.stdout], [], [], 6)[0]))
             pid = int(holder.stdout.readline())
             require(pid > 0)
-            hold_callback(pid)
+            result = hold_callback(pid)
             holder.stdin.write('release\n')
             holder.stdin.flush()
             require(holder.wait(timeout=3) == 0)
+            return result
         finally:
             holder.stdin.close()
             if holder.poll() is None:
@@ -380,7 +383,7 @@ def qualify(stack, approved):
                 events=['add_machine', 'inventory_heartbeat'])
 
 
-def main():
+def main(*, celery=False):
     os.umask(0o077)
     approved = read_json(PROVENANCE)
     image = approved['image_id']
@@ -390,19 +393,28 @@ def main():
             and row['Config']['Labels']['org.opencontainers.image.revision'] == SUCCESSOR
             and row['Config']['Entrypoint'] == ['/usr/bin/tini', '--', '/zentral/docker-entrypoint.py'])
     source, workspace = map(Path, sys.argv[1:])
-    stack = Stack(source, workspace, image)
+    stack = Stack(source, workspace, image, celery=celery)
+    check = qualify
+    if celery:
+        from zentral_celery_fixture import qualify_celery
+
+        check = qualify_celery
     stack.warm()
     try:
-        result = qualify(stack, approved)
+        result = check(stack, approved)
     finally:
         report('ownership-checked-cleanup')
         stack.cleanup()
-    print('SANTA_PARENT_RECEIPT ' + json.dumps(result, sort_keys=True))
+    receipt = 'SANTA_CELERY_RECEIPT' if celery else 'SANTA_PARENT_RECEIPT'
+    print(receipt + ' ' + json.dumps(result, sort_keys=True))
 
 
 if __name__ == '__main__':
     try:
-        main()
+        celery = sys.argv[1:2] == ['--celery']
+        if celery:
+            del sys.argv[1]
+        main(celery=celery)
     except Exception as error:
         print('SANTA_PARENT_FAILED ' + type(error).__name__, file=sys.stderr)
         raise SystemExit(1) from None
