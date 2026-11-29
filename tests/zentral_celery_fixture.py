@@ -1,4 +1,4 @@
-"""Hold a genuine inventory export across TERM on the pinned Celery service."""
+"""Hold a genuine inventory export across worker exit on the pinned Celery service."""
 
 import json
 import re
@@ -11,6 +11,7 @@ TASK = 'zentral.contrib.inventory.tasks.export_machine_snapshots'
 TABLE = 'public.inventory_machinesnapshot'
 QUEUE = 'celery'
 EXPORT_PATH = r'exports/machine_snapshots-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.zip'
+REPLACEMENT_IDLE_SECONDS = 15
 
 PUBLISH = """
 import os, sys
@@ -69,7 +70,7 @@ else:
 """
 
 
-def qualify_celery(stack, approved):
+def qualify_celery(stack, approved, *, crash=False):
     report('dependencies')
     broker, helper = stack.start()
     stack.initialize()
@@ -95,6 +96,16 @@ def qualify_celery(stack, approved):
     def logs():
         return docker('logs', '--since', started, cid, timeout=4)
 
+    def result_rows():
+        return json.loads(docker('exec', helper, 'python', '-c', RESULT, task_id, timeout=4))
+
+    def require_exit(code, timeout):
+        require(docker('wait', cid, timeout=timeout) == str(code))
+        stopped = stack.container('celery')
+        state = stopped['State']
+        require(stopped['Id'] == cid and state['StartedAt'] == started and state['Status'] == 'exited'
+                and state['ExitCode'] == code and state['Pid'] == 0 and not state['OOMKilled'])
+
     report('celery-readiness')
     wait_for(lambda: queue() == [(0, 0, 1)])
     require('Launch known command "celery"' in logs() and 'concurrency: 1 (prefork)' in logs())
@@ -117,6 +128,20 @@ def qualify_celery(stack, approved):
                    f'export_lock_waiters={len(lock_waiters)} queue={queue()}')
             raise
         require(queue() == [(0, 0, 1)])
+        if crash:
+            docker('exec', helper, 'python', '-c', FILES, timeout=4)
+            current = stack.container('celery')
+            require(current['Id'] == cid and current['Image'] == approved['image_id']
+                    and current['State']['StartedAt'] == started and current['State']['Running']
+                    and current['HostConfig']['RestartPolicy']['Name'] in ('', 'no'))
+            rows, lock_waiters = observe(holder)
+            (status, _, name), = rows
+            require(lock_waiters == pids and status == 'STARTED' and name == TASK)
+            report('celery-kill-under-lock')
+            require(docker('kill', '--signal=KILL', cid, timeout=4) == cid)
+            require_exit(137, timeout=4)
+            return rows
+
         report('celery-term-under-lock')
         sent = time.monotonic()
         require(docker('kill', '--signal=TERM', cid, timeout=4) == cid)
@@ -127,13 +152,47 @@ def qualify_celery(stack, approved):
         docker('exec', helper, 'python', '-c', FILES, timeout=4)
         return sent, list(broker_after[0])
 
-    sent, broker_after = with_lock(helper, hold, lock_sql=f'LOCK TABLE {TABLE} IN ACCESS EXCLUSIVE MODE NOWAIT')
+    held = with_lock(helper, hold, lock_sql=f'LOCK TABLE {TABLE} IN ACCESS EXCLUSIVE MODE NOWAIT')
+    if crash:
+        def require_no_effect():
+            require(result_rows() == held)
+            docker('exec', helper, 'python', '-c', FILES, timeout=4)
+
+        report('celery-crash-readback')
+        wait_for(lambda: queue() == [(0, 0, 0)], seconds=10)
+        require_no_effect()
+        report('celery-replacement-idle')
+        stack.run('up', '-d', '--no-deps', '--pull', 'never', '--force-recreate', 'celery')
+        replacement = stack.container('celery')
+        replacement_id = replacement['Id']
+        replacement_started = replacement['State']['StartedAt']
+        require(replacement_id != cid and replacement['Image'] == approved['image_id']
+                and replacement['State']['Running'])
+        wait_for(lambda: queue() == [(0, 0, 1)])
+        deadline = time.monotonic() + REPLACEMENT_IDLE_SECONDS
+        while True:
+            require(queue() == [(0, 0, 1)])
+            require_no_effect()
+            replacement_logs = docker('logs', '--since', replacement_started, replacement_id,
+                                      timeout=4, merge_stderr=True)
+            require('Launch known command "celery"' in replacement_logs
+                    and 'concurrency: 1 (prefork)' in replacement_logs and task_id not in replacement_logs)
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        current = stack.container('celery')
+        require(current['Id'] == replacement_id and current['State']['StartedAt'] == replacement_started
+                and current['State']['Running'])
+        return dict(image=approved['image_id'], upstream=SUCCESSOR, celery='5.4.0', task=TASK, task_id=task_id,
+                    killed_while_blocked=True, exit_code=137, acknowledgement='early',
+                    broker_before_kill=[0, 0, 1], broker_after_exit=[0, 0, 0],
+                    replacement_broker=[0, 0, 1], replacement_idle_seconds=REPLACEMENT_IDLE_SECONDS,
+                    replacement_task_id_in_logs=False, result='STARTED', result_unchanged=True, exports=0)
+
+    sent, broker_after = held
     report('celery-exit-and-result')
-    require(docker('wait', cid, timeout=max(1, 30 - (time.monotonic() - sent))) == '0')
-    stopped = stack.container('celery')['State']
-    require(stopped['StartedAt'] == started and stopped['Status'] == 'exited'
-            and stopped['ExitCode'] == 0 and stopped['Pid'] == 0 and not stopped['OOMKilled'])
-    rows = json.loads(docker('exec', helper, 'python', '-c', RESULT, task_id, timeout=4))
+    require_exit(0, timeout=max(1, 30 - (time.monotonic() - sent)))
+    rows = result_rows()
     (status, raw, name), = rows
     require(status == 'SUCCESS' and name == TASK)
     result = json.loads(raw)
