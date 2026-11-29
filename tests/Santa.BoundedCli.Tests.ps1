@@ -25,8 +25,8 @@ if sys.argv[3] == "overflow":
 time.sleep(60)
 '@)
 
-            function Complete-ProcessFixture {
-                param([string]$PidFile, [datetime]$StartedAt)
+            function Assert-ProcessFixtureExited {
+                param([string]$PidFile)
 
                 if (-not (Test-Path -LiteralPath $PidFile)) { return }
                 $childId = [int](Get-Content -LiteralPath $PidFile -Raw)
@@ -34,17 +34,8 @@ time.sleep(60)
                 if (-not $child) { return }
 
                 try {
-                    if ($child.WaitForExit(1000)) { return }
-                    # Hold the handle while checking identity and cleaning up.
-                    $null = $child.SafeHandle
-                    if ($child.ProcessName -notmatch '^python' -or $child.StartTime -lt $StartedAt.AddSeconds(-1)) {
-                        throw 'Unexpected fixture process identity.'
-                    }
-                    if (-not $child.HasExited) {
-                        $child.Kill($true)
-                        $child.WaitForExit(3000) | Should -BeTrue -Because 'fallback cleanup must reap the fixture'
-                        throw 'The bounded invocation left its fixture process alive.'
-                    }
+                    # The PID may have been recycled. Observe only and let the finite fixture exit on its own.
+                    $child.WaitForExit(1000) | Should -BeTrue -Because 'the bounded invocation must reap its fixture process'
                 } finally {
                     $child.Dispose()
                 }
@@ -81,7 +72,6 @@ time.sleep(60)
         It 'kills and reaps its exact timed-out child after delayed startup' {
             $pidFile = Join-Path $TestDrive 'direct.pid'
             $deadline = if ($IsWindows) { 12 } else { 4 }
-            $startedAt = Get-Date
             $watch = [Diagnostics.Stopwatch]::StartNew()
             try {
                 $arguments = @('-I', $script:processFixture, $pidFile, '1.25', 'timeout')
@@ -94,7 +84,7 @@ time.sleep(60)
                 $watch.Elapsed.TotalSeconds | Should -BeGreaterOrEqual $deadline
                 $watch.Elapsed.TotalSeconds | Should -BeLessThan ($deadline + 6)
             } finally {
-                Complete-ProcessFixture -PidFile $pidFile -StartedAt $startedAt
+                Assert-ProcessFixtureExited -PidFile $pidFile
             }
         }
         It 'bounds real stdout and stderr without exposing their contents' -ForEach @(
@@ -138,7 +128,6 @@ time.sleep(60)
             $command = '"{0}" -I "{1}" "{2}" 3.25 {3}' -f $script:python, $script:processFixture, $pidFile, $mode
             [IO.File]::WriteAllText($script:fakeCli, "@echo off`r`n$command`r`n")
 
-            $startedAt = Get-Date
             $watch = [Diagnostics.Stopwatch]::StartNew()
             try {
                 { Invoke-SantaEndpointAzJson @('account','show') -TimeoutSeconds $deadline } |
@@ -154,7 +143,7 @@ time.sleep(60)
                     $watch.Elapsed.TotalSeconds | Should -BeLessThan ($deadline + 6)
                 }
             } finally {
-                Complete-ProcessFixture -PidFile $pidFile -StartedAt $startedAt
+                Assert-ProcessFixtureExited -PidFile $pidFile
             }
         }
     }
