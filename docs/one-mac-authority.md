@@ -2,8 +2,8 @@
 
 Use one explicit static Intune group containing the authorized Mac in Monitor
 mode. Keep the existing owned five-profile receipt and unchanged assignment.
-Select the pinned Zentral pilot and the same source-IP application window as
-the Mac. The operator must complete real local administrator MFA before using
+Select the pinned Zentral pilot and the [same source-IP application window](application-window.md)
+as the Mac. The operator must complete real local administrator MFA before using
 the bound enrollment. Use PowerShell 7.6+ and existing cached Azure, Graph and
 Defender permissions. The enrollment command accepts the current baseline
 Zentral source pin. Bind any successor image separately before use.
@@ -32,6 +32,10 @@ $issued = ./experiments/server/Invoke-SantaPilotEnrollment.ps1 @enrollment -Acti
 The first invocation is a local plan. After completing initial delivery and
 observing native sync, explicitly revoke the exact active attempt. Review the
 backend's credential rejection separately from its revocation receipt.
+After the revoke response and while the old profile is still installed,
+have the approved Mac operator trigger or observe its next sync. Record the
+selected endpoint's HTTP 403 on that old credential privately before applying
+the replacement. Keep the stage observations distinct if the Mac is offline.
 
 ```powershell
 $revoked = ./experiments/server/Invoke-SantaPilotEnrollment.ps1 @enrollment -Action Revoke `
@@ -91,6 +95,7 @@ Defender library through `Publish-SantaLiveResponseScript.ps1 -ScriptPath
 ./scripts/live-response/Get-SantaProfileState.sh`. Use the existing
 Defender endpoint context. Require the exact library digest, Defender machine
 ID and matching Entra device ID. Use a fresh result path per check.
+[Defender machine identity field](https://learn.microsoft.com/en-us/defender-endpoint/api/get-machine-by-id)
 
 ```powershell
 $deviceCheck = @{
