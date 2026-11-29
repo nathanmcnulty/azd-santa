@@ -57,8 +57,9 @@ volatile ext4 and output preflights.
   seed. A target-only mutation changed the restored census and preserved the
   source seed.
 - The [Elasticsearch run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46275461401)
-  restored the selected snapshot from the same ciphertext as PostgreSQL,
-  checked alias and document equality and verified target-local deletion.
+  restored the selected snapshot from the same ciphertext used for PostgreSQL
+  in that run. It checked alias and document equality and verified target-local
+  deletion.
 - The [fresh-store run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46277655629)
   again validated capture and restore in one run. It bound the stopped
   Redis and RabbitMQ files to the quarantine, provisioned fresh stores from
