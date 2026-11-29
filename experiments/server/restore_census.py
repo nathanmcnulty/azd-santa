@@ -137,6 +137,13 @@ SCHEMA_OBJECTS="""WITH RECURSIVE objects(classid,objid,objsubid) AS (
  ON d.refclassid=o.classid AND d.refobjid=o.objid AND (o.objsubid=0 OR d.refobjsubid=o.objsubid))
 """
 CATALOG = {
+ 'database':"""SELECT json_build_object('version',current_setting('server_version_num'),
+ 'encoding',current_setting('server_encoding'),'database',current_database(),'user',current_user,
+ 'collation',d.datcollate,'ctype',d.datctype,'collation_provider',d.datlocprovider,
+ 'collation_version',d.datcollversion,'actual_collation_version',pg_catalog.pg_database_collation_actual_version(d.oid),
+ 'locale',to_jsonb(d)->>'datlocale','tablespace',sp.spcname,
+ 'read_only',current_setting('transaction_read_only'),'isolation',current_setting('transaction_isolation'))::text
+ FROM pg_database d JOIN pg_tablespace sp ON sp.oid=d.dattablespace WHERE d.datname=current_database()""",
  'schemas':"SELECT json_build_object('name',n.nspname,'owner',pg_get_userbyid(n.nspowner),'acl',n.nspacl)::text FROM pg_namespace n WHERE "+NS,
  'default_privileges':"""SELECT json_build_object('owner',pg_get_userbyid(d.defaclrole),
  'schema',n.nspname,'object_type',d.defaclobjtype,'grants',COALESCE((
@@ -236,7 +243,6 @@ CATALOG = {
  UNION ALL SELECT json_build_object('kind','subscriptions','count',count(subdbid))::text FROM pg_subscription HAVING count(subdbid)>0
  UNION ALL SELECT json_build_object('kind','event_triggers','count',count(*))::text FROM pg_event_trigger HAVING count(*)>0
  UNION ALL SELECT json_build_object('kind','custom_casts','count',count(*))::text FROM pg_cast WHERE oid>=16384 HAVING count(*)>0""",
- 'database':"SELECT json_build_object('version',current_setting('server_version_num'),'encoding',current_setting('server_encoding'),'database',current_database(),'user',current_user,'collation',d.datcollate,'ctype',d.datctype,'collation_provider',d.datlocprovider,'collation_version',d.datcollversion,'locale',to_jsonb(d)->>'datlocale','tablespace',sp.spcname,'read_only',current_setting('transaction_read_only'),'isolation',current_setting('transaction_isolation'))::text FROM pg_database d JOIN pg_tablespace sp ON sp.oid=d.dattablespace WHERE d.datname=current_database()",
 }
 SUPPORTED_CATALOGS=frozenset(('pg_namespace','pg_class','pg_type','pg_proc','pg_constraint',
     'pg_attrdef','pg_trigger','pg_rewrite','pg_policy','pg_default_acl'))
@@ -317,9 +323,21 @@ def collect(connection,registry,*,fingerprint_key,limits=Limits(),clock=time.mon
             ('search_path','pg_catalog, public'),('TimeZone','UTC'),('DateStyle','ISO, YMD'),('IntervalStyle','iso_8601'),('bytea_output','hex'),('extra_float_digits','3')):
             reader.execute('SELECT set_config(%s,%s,true)',(name,value))
         before=registry_manifest(registry,connection);need(len(encoded(before))<=limits.bytes)
-        catalog={key:list(reader.read(sql)) for key,sql in CATALOG.items()}
-        need(len(catalog['database'])==1 and catalog['database'][0]['read_only']=='on'
-             and catalog['database'][0]['isolation']=='repeatable read' and catalog['database'][0]['encoding']=='UTF8')
+        database,=reader.read(CATALOG['database'])
+        need(database['read_only']=='on' and database['isolation']=='repeatable read' and database['encoding']=='UTF8')
+        # Gate fresh reads without changing the v1 manifest or its coverage keys.
+        stored=database['collation_version']
+        actual=database.pop('actual_collation_version')
+        provider=database['collation_provider']
+        locale=database['collation']
+        need(provider in ('c','i','b') and stored==actual)
+        # libc reports no version for C/POSIX variants. Other NULL results
+        # cannot establish that a versioned locale is supported on this host.
+        need((type(actual) is str and bool(actual)) or
+             (actual is None and provider=='c' and type(locale) is str
+              and (locale.lower() in ('c','posix') or locale.lower().startswith('c.'))))
+        catalog={'database':[database]}
+        catalog.update((key,list(reader.read(sql))) for key,sql in CATALOG.items() if key!='database')
         need(len(catalog['relations'])==len({relation_key(r['schema'],r['name']) for r in catalog['relations']}))
         unsupported=[dict(category='catalog',identity=o['identity']) for o in catalog['objects'] if o['catalog'] not in SUPPORTED_CATALOGS]
         unsupported += [dict(category='unreviewed_reference',identity=o['identity']) for o in catalog['unreviewed_references']]

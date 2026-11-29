@@ -146,11 +146,15 @@ END $$;
 \connect postgres
 DROP DATABASE census_storage_db;
 DROP TABLESPACE census_storage;
+-- Simulate a stale version using supported DDL in the disposable cluster.
+CREATE DATABASE census_stale_collation TEMPLATE template0
+  LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' COLLATION_VERSION 'fixture-stale';
 SQL
 } | docker exec -i "$container" psql --no-psqlrc --host /fixture-socket --username postgres --set ON_ERROR_STOP=1
 
 env -i HOME="$fixture_root" PATH="$PATH" LC_ALL=C.UTF-8 \
   "$fixture_python" tests/run_restore_census_django.py "$fixture_root"
+docker exec "$container" dropdb --host /fixture-socket --username postgres census_stale_collation
 
 docker stop --timeout 15 "$container" >/dev/null
 [[ "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$container")" == 'exited 0' ]]
