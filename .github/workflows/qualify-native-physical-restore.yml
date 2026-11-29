@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       synthetic_proof:
-        description: Run the disposable synthetic capture and PostgreSQL and Elasticsearch restores
+        description: Run the disposable capture, physical restores and fresh Redis and RabbitMQ checks
         type: boolean
         default: false
   push:

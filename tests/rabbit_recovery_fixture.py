@@ -27,9 +27,10 @@ def container_absent(result, reference):
     }
 
 
-def owned_container_id(name, owner):
+def owned_container_id(name, owner, docker=None):
+    docker = docker or ['docker']
     details = subprocess.run(
-        ['docker', 'container', 'inspect', '--format', '{{.Id}} {{index .Config.Labels "' + OWNER_LABEL + '"}}', name],
+        docker + ['container', 'inspect', '--format', '{{.Id}} {{index .Config.Labels "' + OWNER_LABEL + '"}}', name],
         capture_output=True, text=True, timeout=15)
     if container_absent(details, name):
         return
@@ -40,58 +41,65 @@ def owned_container_id(name, owner):
     return container_id
 
 
-def remove_container(name, owner):
-    container_id = owned_container_id(name, owner)
+def remove_container(name, owner, docker=None):
+    docker = docker or ['docker']
+    container_id = owned_container_id(name, owner, docker)
     if container_id is None:
         return
-    removed = subprocess.run(['docker', 'rm', '-f', '-v', container_id], capture_output=True,
+    removed = subprocess.run(docker + ['rm', '-f', '-v', container_id], capture_output=True,
                              text=True, timeout=15)
     if not container_absent(removed, container_id):
         removed.check_returncode()
 
 
 @contextmanager
-def broker(root, data, suffix, user, password):
-    assert re.fullmatch(r'rabbitmq@sha256:[a-f0-9]{64}', IMAGE)
+def broker(root, data, suffix, user, password, *, image=IMAGE, docker=None, hostname='rabbitmq', uid=None):
+    docker = docker or ['docker']
+    assert re.fullmatch(r'(?:rabbitmq@)?sha256:[a-f0-9]{64}', image)
     data.mkdir(mode=0o700)
+    if uid is None:
+        uid = os.getuid()
+    else:
+        assert uid > 0
+        os.chown(data, uid, 0)
     name = 'ci' + root.name + '-rabbit-' + suffix
     owner = secrets.token_hex(16)
     environment = {**os.environ, 'RABBITMQ_DEFAULT_USER': user, 'RABBITMQ_DEFAULT_PASS': password}
     container_id = None
 
     def ctl(*args, check=True, timeout=20):
-        return subprocess.run(['docker', 'exec', container_id, 'rabbitmqctl', '-q', *args],
+        return subprocess.run(docker + ['exec', container_id, 'rabbitmqctl', '-q', *args],
                               capture_output=True, text=True, check=check, timeout=timeout)
 
     try:
-        subprocess.run(['docker', 'run', '--detach', '--pull=never', '--name', name,
+        subprocess.run(docker + ['run', '--detach', '--pull=never', '--name', name,
                         '--label', f'{OWNER_LABEL}={owner}', '--network', 'none',
-                        '--hostname', 'rabbitmq', '--add-host', 'rabbitmq:127.0.0.1',
+                        '--hostname', hostname, '--add-host', hostname + ':127.0.0.1',
                         '--memory', '512m', '--cpus', '2', '--pids-limit', '192',
-                        '--user', f'{os.getuid()}:0', '--mount', f'type=bind,source={data},target=/var/lib/rabbitmq',
+                        '--user', f'{uid}:0', '--mount', f'type=bind,source={data},target=/var/lib/rabbitmq',
                         '--env', 'HOME=/var/lib/rabbitmq', '--env', 'RABBITMQ_DEFAULT_USER', '--env', 'RABBITMQ_DEFAULT_PASS',
                         '--env', 'RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=+S 2:2 +SDcpu 1 +SDio 1',
-                        '--env', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +SDcpu 1 +SDio 1', IMAGE],
+                        '--env', 'RABBITMQ_CTL_ERL_ARGS=+S 1:1 +SDcpu 1 +SDio 1', image],
                        env=environment, check=True, capture_output=True, timeout=30)
-        container_id = owned_container_id(name, owner)
+        container_id = owned_container_id(name, owner, docker)
         if container_id is None:
             raise RuntimeError('Synthetic RabbitMQ container disappeared before readiness')
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
-            readiness = subprocess.run(['docker', 'exec', container_id, 'rabbitmq-diagnostics', '-q', 'check_running'],
+            readiness = subprocess.run(docker + ['exec', container_id, 'rabbitmq-diagnostics', '-q', 'check_running'],
                                        capture_output=True, text=True, timeout=10)
             if readiness.returncode == 0:
                 break
             time.sleep(0.5)
         else:
             raise RuntimeError(f'Synthetic RabbitMQ did not become ready: {readiness.stderr[-1000:]}')
-        assert 'rabbit@rabbitmq' in ctl('eval', 'node().').stdout
+        assert f'rabbit@{hostname}' in ctl('eval', 'node().').stdout
         yield container_id, ctl
         ctl('stop')
-        exit_code = subprocess.check_output(['docker', 'wait', container_id], timeout=15)
+        exit_code = subprocess.check_output(docker + ['wait', container_id], timeout=15)
         assert exit_code.strip() == b'0'
     finally:
-        remove_container(container_id or name, owner)
+        remove_container(container_id or name, owner, docker)
 
 
 def inventory(data):
@@ -107,6 +115,12 @@ def inventory(data):
 
 def observed(ctl, *arguments):
     return json.loads(ctl('--formatter=json', *arguments).stdout)
+
+
+def expect_denied(ctl, user, password):
+    result = ctl('authenticate_user', user, password, check=False)
+    assert result.returncode != 0
+    assert 'failed to authenticate' in (result.stdout + result.stderr).casefold()
 
 
 def capture(root):
@@ -138,9 +152,7 @@ def verify(root, quarantine, historical_password, expected_files):
         assert {row['name'] for row in observed(ctl, 'list_vhosts', 'name')} == {'/'}
         assert observed(ctl, 'list_queues', '-p', '/', 'name') == []
         for user in (OLD_USER, NEW_USER):
-            rejected = ctl('authenticate_user', user, historical_password, check=False)
-            assert rejected.returncode != 0
-            assert 'failed to authenticate' in (rejected.stdout + rejected.stderr).casefold()
+            expect_denied(ctl, user, historical_password)
         ctl('authenticate_user', NEW_USER, password)
     assert inventory(data)[COOKIE] != expected_files[COOKIE]
     assert inventory(quarantine) == expected_files
