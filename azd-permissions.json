@@ -467,7 +467,7 @@
         },
         {
           "path": "experiments/server/application_window_guest.py",
-          "sha256": "3f79c31745037f40b1895fc449a1d893840b3ecd5db18a457379c9419c28e078"
+          "sha256": "439b577b0b52c2029bd05ca0d9f350b8fe35a83c6606236cc0fad5178548835e"
         },
         {
           "path": "experiments/server/probe_held_https.py",

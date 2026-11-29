@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import ipaddress
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 
 # The controller embeds the same held-readiness source used for certificate trials.
@@ -24,7 +24,7 @@ def source_network(source):
 
 
 def render(request, edge):
-    facts, state = request['facts'], Path(request['state'])
+    facts, state = request['facts'], PurePosixPath(request['state'])
     host = facts['Fqdn']
     cert = state / 'acme/certificates/acme-v02.api.letsencrypt.org-directory' / host / (host + '.crt')
     network = source_network(request['source_ipv4'])
@@ -37,13 +37,13 @@ def render(request, edge):
     server['automatic_https']['disable_certificates'] = True
     data['apps']['tls'] = {'certificates': {'load_files': [{
         'certificate': str(cert), 'key': str(cert.with_suffix('.key'))}]}}
-    config = Path('/etc/azd-santa-https/pilot') / ('application-' + attempt + '.json')
+    config = PurePosixPath('/etc/azd-santa-https/pilot') / ('application-' + attempt + '.json')
     # Include systemd's maximum termination grace inside the requested deadline.
     unit = edge.unit_text(request['binary'], config, state, port=443, runtime_max_seconds=seconds-15)
     expiry = request['expires_unix']
     held.require(type(expiry) is int and 0 < expiry < 4102444800, 'Invalid application expiration.')
     unit = unit.replace('Type=exec', 'Type=exec\nTimeoutStartSec=15\nExecCondition=/usr/bin/test ! -e '
-                        + str(cancellation(attempt)), 1)
+                        + cancellation(attempt).as_posix(), 1)
     command = request['binary'] + ' run --config ' + str(config)
     # systemd requires doubled dollars for literal shell expansion.
     deadline = (f"""/bin/sh -ec 'remain=$$(({expiry}-$$("/usr/bin/date" +%%s)-5)); """
@@ -68,13 +68,15 @@ def application(request):
     identity = held.metadata()
     held.require(identity['vmId'].lower() == facts['VmInstanceId']
                  and identity['resourceId'].lower() == facts['VmId'].lower(), 'Selected guest identity changed.')
+    binary = PurePosixPath(request['binary'])
     for name in ('https_edge.py', 'prepare_https_proxy.py'):
-        source = Path(request['binary']).with_name(name)
-        held.check_file(source, request['files'][str(source)], 0o644)
-    sys.path.insert(0, str(Path(request['binary']).parent))
+        source = binary.with_name(name)
+        held.check_file(Path(source), request['files'][str(source)], 0o644)
+    sys.path.insert(0, str(binary.parent))
     import https_edge as edge
 
     config, data, unit, cert = render(request, edge)
+    config = Path(config)
     result = dict(action=request['action'], vm_instance_id=facts['VmInstanceId'])
     ctl = '/usr/bin/systemctl'
     cancelled = cancellation(request['attempt'])
