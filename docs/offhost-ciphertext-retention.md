@@ -660,8 +660,10 @@ file. It reads exact Git blobs for a fixed inventory covering image readback,
 native archive quarantine, restore census, offline rewrap, and their local
 dependencies, locks, documentation, and license notices. Git working-tree
 configuration, untracked files, and other committed paths are outside that
-inventory. Retain the emitted commit and bundle SHA-256 through a trusted
-channel alongside the recovery inventory.
+inventory. Retain the build command's JSON summary with the recovery inventory.
+Give the receiver the full reviewed commit and bundle SHA-256 through a
+separate trusted channel. Keep the bundle bytes in the independent recovery
+store and transfer those bytes to the receiver.
 
 Use `build --version 2` to include the Windows recipient exporter, restore
 authority planner and transaction adapter, and their reviewed design.
@@ -679,6 +681,14 @@ installer bundle and confidential image or source artifacts private and retain
 their exact bytes independently. The bundled locks identify dependencies;
 platform/runtime binaries, authenticated transfer, and live acceptance still
 require qualification under [issue #97](https://github.com/nathanmcnulty/azd-santa/issues/97).
+
+The offline CLI test models that handoff with distinct producer and receiver
+directories. It verifies the transferred bytes using the pins from the build
+summary, rejects altered and truncated copies before creating a staging
+directory, and compares every staged file against the reviewed Git commit.
+Live qualification still requires a separately retained copy, receipt of the
+pins through the trusted channel, and verification and staging on a second
+machine. Signed database recovery remains a separate gate.
 
 The optional VM creation-time Storage endpoint setting and GET-only existing
 network proposal are described in [private Storage endpoint wiring](private-storage-endpoint.md).

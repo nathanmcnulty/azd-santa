@@ -1,6 +1,7 @@
 """Check exact Git packaging and independent inert verification."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,65 @@ class BundleTests(unittest.TestCase):
         for commit, digest in ((self.commit, '0' * 64), ('0' * 40, self.digest)):
             with self.assertRaises(bundle.ToolingRejected):
                 bundle.verify(self.raw, commit=commit, bundle_sha256=digest)
+
+    def test_cli_transfer_verifies_external_pins_before_staging(self):
+        tool = ROOT / bundle.SERVER / 'restore_tooling_bundle.py'
+        version = 27
+        scope = bundle.VERSIONS[version]
+        with tempfile.TemporaryDirectory() as folder:
+            producer = Path(folder) / 'producer'
+            receiver = Path(folder) / 'receiver'
+            producer.mkdir()
+            receiver.mkdir()
+            verifier = receiver / tool.name
+            shutil.copyfile(tool, verifier)
+
+            original = producer / 'tooling.json'
+            created = subprocess.run(
+                [sys.executable, '-I', str(tool), 'build', str(ROOT), self.commit,
+                 str(original), '--version', str(version)],
+                cwd=producer, capture_output=True, check=True, timeout=40,
+            )
+            # Model pins delivered separately from the copied bundle.
+            manifest = json.loads(created.stdout)
+            raw = original.read_bytes()
+            self.assertEqual(manifest, {
+                'scope': scope, 'commit': self.commit, 'bundle_sha256': bundle.sha(raw),
+                'files': len(bundle.SECURITY_STORE_PATHS), 'bytes': len(raw),
+            })
+            pins = (manifest['commit'], manifest['bundle_sha256'])
+            received = receiver / original.name
+            shutil.move(original, received)
+            producer.rmdir()
+
+            def receive(action, *args):
+                return subprocess.run(
+                    [sys.executable, '-I', str(verifier), action, str(received), *pins, *args],
+                    cwd=receiver, capture_output=True, timeout=15,
+                )
+
+            destination = receiver / 'staged'
+            for damaged in (raw.replace(manifest['commit'].encode(), b'0' * 40, 1), raw[:-1]):
+                with self.subTest(size=len(damaged)):
+                    received.write_bytes(damaged)
+                    self.assertEqual(receive('verify').returncode, 1)
+                    self.assertEqual(receive('stage', str(destination)).returncode, 1)
+                    self.assertFalse(destination.exists())
+
+            received.write_bytes(raw)
+            for action, args in (('verify', ()), ('stage', (str(destination),))):
+                completed = receive(action, *args)
+                completed.check_returncode()
+                self.assertEqual(json.loads(completed.stdout), manifest)
+            staged = {file.relative_to(destination).as_posix(): file.read_bytes()
+                      for file in destination.rglob('*') if file.is_file()}
+            self.assertEqual(staged, {
+                path: subprocess.check_output(
+                    ['git', '-C', str(ROOT), 'cat-file', 'blob', f'{self.commit}:{path}'],
+                    timeout=15,
+                ) for path in bundle.SECURITY_STORE_PATHS
+            })
+            self.assertEqual(receive('stage', str(destination)).returncode, 1)
 
     def test_authority_version_stages_complete_tools_without_changing_v1(self):
         raw = bundle.build(ROOT, self.commit, version=2)
