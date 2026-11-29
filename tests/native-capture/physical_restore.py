@@ -17,6 +17,7 @@ PYTHON = '/usr/bin/python3'
 UNIT = Path('/etc/systemd/system/azd-santa-runtime.service')
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
 MAXIMUM = 512 * 1024**2
+ELASTIC_UID = 1000
 
 
 def run(argv, *, seconds=180, data=None):
@@ -65,7 +66,33 @@ def linked_capture(control, output, manifest, before, public, target):
     encrypted = output / 'backup.sealed'
     assert sha(encrypted) == receipt['ciphertext_sha256']
     assert 0 < encrypted.stat().st_size == receipt['ciphertext_bytes'] <= MAXIMUM
-    return receipt
+    return receipt, native
+
+
+def restore_search(elastic, scratch, quarantined, compatibility, captured, source_image, owner,
+                   source_api, baseline):
+    reference, image = source_image
+    assert compatibility['images']['elastic'] == {'reference': reference, 'id': image}
+    assert compatibility['native_snapshot'] == captured
+    plan = captured['plan']
+    repository = quarantined / 'elasticsearch_snapshot_repository'
+    # Only this validated subtree is exposed to the unprivileged node. Its
+    # parent stays root-private and the node receives a read-only bind.
+    for path in (repository, *repository.rglob('*')):
+        assert not path.is_symlink() and path.stat().st_gid == 0
+        path.chmod(0o750 if path.is_dir() else 0o640)
+    with elastic.elastic(scratch, repository, restored=True, image=image, location=plan['location'],
+                         uid=ELASTIC_UID, owner=owner, docker=DOCKER) as target_api:
+        stage('Started the exact Elasticsearch source image in an isolated clean target')
+        elastic.restore_selected(target_api, plan, plan['location'], expected=captured)
+        assert elastic.check_events(target_api) == baseline
+        stage('Restored the seeded index from the exact selected snapshot and matched its alias and documents')
+        result = target_api('DELETE', f'/{elastic.INDEX}/_doc/allowed?refresh=true')
+        assert result['result'] == 'deleted'
+        assert target_api('GET', f'/{elastic.INDEX}/_doc/allowed') is None
+        assert source_api('GET', '/')['cluster_uuid'] == plan['cluster_uuid']
+        assert elastic.check_events(source_api) == baseline
+        stage('Target-only Elasticsearch deletion left the original source documents intact')
 
 
 def project_cleanup(rehearsal, config, staged_digest):
@@ -272,8 +299,24 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         source_command = DOCKER + ['exec', '-i', before['web'], 'python']
         baseline = census('source', source_command)
         stage('Collected the fresh restricted-role census before capture')
+        sys.path[:0] = [str(repo / 'tests'), str(reader_server)]
+        import elastic_restore_fixture as elastic
+
+        search, = json.loads(run(DOCKER + ['inspect', before['elastic']]))
+        search_ref = read(rehearse.SERVER / 'dependency-images.lock.json')['elasticsearch']
+        assert search['Config']['Image'] == search_ref
+        search_id = run(DOCKER + ['image', 'inspect', '--format', '{{.Id}}', search_ref]).decode().strip()
+        assert search['Image'] == search_id
+        search_api = elastic.elastic_api(DOCKER, before['elastic'])
+        search_baseline = elastic.seed_events(search_api)
+        search_inventory = search_api('GET', elastic.native.INDICES_PATH)
+        search_info = search_api('GET', '/')
+        stage('Recorded the source Elasticsearch inventory, fixture alias and two seeded documents')
         assert caller('capture', 'true', backup, 1070) == 0
-        receipt = linked_capture(control, output, manifest, before, public, target)
+        receipt, native = linked_capture(control, output, manifest, before, public, target)
+        plan = native['plan']
+        assert (plan['cluster_uuid'], plan['version']) == (search_info['cluster_uuid'], search_info['version']['number'])
+        elastic.native.inventory_matches(search_inventory, plan)
         stage('Verified native capture, generation, request, recipient and ciphertext readback')
         assert caller('resume', 'false', ['backup-resume', *selected], 485) == 0
         rehearse.readiness()
@@ -303,6 +346,9 @@ def proof(repo, pinned, archive, runtime, scratch, netns, namespace_id, owner):
         assert census('mutated', target_command) != baseline
         census('source', source_command)
         stage('Target-only mutation changed the census and the source seed stayed intact')
+        restore_search(elastic, scratch, quarantined, compatibility, native, (search_ref, search_id),
+                       owner, search_api, search_baseline)
+        assert rehearse.ids(config, before) == before
     finally:
         if relay is not None:
             relay.terminate()
