@@ -148,6 +148,49 @@ function Invoke-PrivateVmHeldCertificateTrial {
     [pscustomobject]@{ AttemptDirectory = $directory; Certificate = ($output -join "`n") | ConvertFrom-Json }
 }
 
+function Invoke-PrivateVmApplicationWindow {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High', DefaultParameterSetName = 'Open')]
+    param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
+        [Parameter(Mandatory, ParameterSetName = 'Open')][string]$SourceIPv4,
+        [Parameter(ParameterSetName = 'Open')][ValidateRange(120,1800)][int]$Seconds = 600,
+        [Parameter(Mandatory, ParameterSetName = 'Close')][string]$CloseAttempt)
+    $environment = Get-PrivateEnvironmentDirectory $EnvironmentName
+    if ($PSCmdlet.ParameterSetName -eq 'Open') {
+        $address = [Net.IPAddress]::None
+        if (-not [Net.IPAddress]::TryParse($SourceIPv4, [ref]$address) -or
+            $address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
+            $address.ToString() -cne $SourceIPv4) { throw 'Provide one canonical source IPv4 address.' }
+        $selection = Get-PrivateHeldHttpsSelection $EnvironmentName
+        $facts = $selection.Facts
+        if (-not $PSCmdlet.ShouldProcess($facts.Fqdn, "Open trusted application HTTPS for $SourceIPv4 for up to $Seconds seconds")) { return }
+        $directory = Join-Path $environment ('application-' + [guid]::NewGuid().ToString('N'))
+        Assert-SantaPrivateDestination $directory
+        $null = [IO.Directory]::CreateDirectory($directory)
+        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($directory, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute) }
+        $options = @('application', $SourceIPv4, $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture))
+    } else {
+        $directory = [IO.Path]::GetFullPath($CloseAttempt)
+        if ([IO.Path]::GetDirectoryName($directory) -cne $environment -or
+            [IO.Path]::GetFileName($directory) -cnotmatch '^application-[a-f0-9]{32}$') { throw 'Select the saved application attempt for this environment.' }
+        $directoryItem = Get-Item -LiteralPath $directory -ErrorAction Stop
+        if (-not $directoryItem.PSIsContainer -or ($directoryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Select an existing private attempt directory.' }
+        $endpoint = Get-Item -LiteralPath (Join-Path $directory 'endpoint.json') -ErrorAction Stop
+        if ($endpoint.PSIsContainer -or $endpoint.Length -gt 4096 -or ($endpoint.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Saved endpoint is invalid.' }
+        $facts = Get-Content -LiteralPath $endpoint.FullName -Raw | ConvertFrom-Json -AsHashtable
+        $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $facts.SubscriptionId -EnvironmentName $EnvironmentName
+        foreach ($key in @('TenantId','SubscriptionId','EnvironmentName','VmId','VmInstanceId')) {
+            if ($facts[$key] -cne $target[$key]) { throw 'Saved application endpoint differs from the selected VM.' }
+        }
+        if (-not $PSCmdlet.ShouldProcess($facts.Fqdn, 'Stop the selected application listener and reconcile its NSG')) { return }
+        $options = @('close-application')
+    }
+    Write-Host "Application window attempt $directory"
+    $PSNativeCommandUseErrorActionPreference = $false
+    $output = ($facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory @options
+    if ($LASTEXITCODE -or -not $output) { throw "Application window requires reconciliation. Preserve '$directory' and use -CloseAttempt before another opening." }
+    [pscustomobject]@{ AttemptDirectory = $directory; Evidence = ($output -join "`n") | ConvertFrom-Json }
+}
+
 function Invoke-PrivateVmOperatorSetup {
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -365,4 +408,4 @@ function Invoke-PrivateVmAzdHook {
     Write-Host 'Private backend initialized and binding recorded. Native HTTPS/browser/MFA acceptance remains pending.'
 }
 
-Export-ModuleMember -Function Invoke-PrivateVmAzdHook, Invoke-PrivateVmOperatorSetup, Get-PrivateVmHeldHttpsReadiness, Invoke-PrivateVmHeldCertificateTrial
+Export-ModuleMember -Function Invoke-PrivateVmAzdHook, Invoke-PrivateVmOperatorSetup, Get-PrivateVmHeldHttpsReadiness, Invoke-PrivateVmHeldCertificateTrial, Invoke-PrivateVmApplicationWindow

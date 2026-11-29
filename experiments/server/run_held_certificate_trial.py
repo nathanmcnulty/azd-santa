@@ -14,6 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import certificate_ingress as ingress
+import application_window_guest as application
 import held_https_readiness as guest
 from https_edge import candidate
 import private_arm_adapter as arm
@@ -36,8 +37,32 @@ def renewal_observed(previous, current):
     return True
 
 
-def run(facts, directory, mode='issue'):
-    ingress.require(mode in ('issue', 'renew'), 'Unsupported certificate trial mode.')
+def application_intent(intent, source):
+    rule = intent['temporary']['properties']['securityRules'][0]
+    rule['properties']['sourceAddressPrefix'] = application.source_network(source)
+    return intent
+
+
+def run(facts, directory, mode='issue', *, source=None, seconds=None):
+    app = mode in ('application', 'close-application')
+    close = mode == 'close-application'
+    if close:
+        parameters = json.loads((directory / 'application.json').read_text())
+        source, seconds = parameters['source_ipv4'], parameters['seconds']
+        ingress.require(json.loads((directory / 'endpoint.json').read_text()) == facts,
+                        'Saved endpoint differs from the selected VM.')
+    elif app:
+        parameters = dict(source_ipv4=source, seconds=seconds, attempt=uuid.uuid4().hex,
+                          expires_unix=int(time.time()) + seconds)
+    if app:
+        application.source_network(source)
+        ingress.require(type(seconds) is int and 120 <= seconds <= 1800, 'Application timeout is outside pilot bounds.')
+    deadline = time.monotonic() + seconds if app else None
+    def selected_intent():
+        value = ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId']))
+        return application_intent(value, source) if app else value
+
+    ingress.require(mode in ('issue', 'renew', 'application', 'close-application'), 'Unsupported certificate trial mode.')
     candidate.validate_facts(facts)
     subscription = facts['SubscriptionId']
     group = 'rg-azd-santa-vm-' + facts['EnvironmentName']
@@ -49,10 +74,17 @@ def run(facts, directory, mode='issue'):
     cli = arm.resolve_cli()
 
     def record(name, value):
-        with (directory / (name + '.json')).open('x', encoding='utf-8') as output:
+        prefix = 'reconcile-' + uuid.uuid4().hex + '-' if close else ''
+        with (directory / (prefix + name + '.json')).open('x', encoding='utf-8') as output:
             json.dump(value, output, sort_keys=True)
             output.flush()
             os.fsync(output.fileno())
+        if os.name != 'nt':
+            descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
 
     def token():
         result = arm.cached_cli(['account', 'get-access-token', '--subscription', subscription,
@@ -71,6 +103,10 @@ def run(facts, directory, mode='issue'):
 
     def put(path, body, version):
         ingress.require(path == nsg, 'ARM write escaped the selected NSG.')
+        rules = body['properties']['securityRules']
+        if app and len(rules) == 2:
+            ingress.require(not close and time.monotonic() + 15 < deadline,
+                            'The selected application window has insufficient time remaining.')
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), guest.NoRedirect())
         request = urllib.request.Request(url(path), method='PUT', data=json.dumps(body).encode(), headers={
             'Authorization': 'Bearer ' + token(), 'If-Match': version, 'Content-Type': 'application/json'})
@@ -82,10 +118,24 @@ def run(facts, directory, mode='issue'):
             return error.code
 
     def invoke_guest(action):
-        script = guest.render_script(facts, action, mode)
+        if app:
+            import base64
+            request = {**guest.render_request(facts), **parameters, 'action': action}
+            token = base64.b64encode(json.dumps(request).encode()).decode()
+            source_text = guest.source_bytes(guest.__file__).decode()
+            source_text = source_text[:source_text.index("if __name__ == '__main__':")]
+            application_text = guest.source_bytes(application.__file__).decode().replace(
+                'import held_https_readiness as held', 'held = sys.modules[__name__]')
+            script = ("set -eu\n/usr/bin/python3 -I -B - '" + token + "' <<'SANTA_APPLICATION_PY'\n"
+                      + source_text + application_text
+                      + "\nprint('SANTA_HELD_READY:'+json.dumps(application(json.loads(base64.b64decode(sys.argv[1],validate=True)))) )"
+                      + "\nSANTA_APPLICATION_PY\n")
+        else:
+            script = guest.render_script(facts, action, mode)
         nonce = 'SANTA_CERTIFICATE_GUEST_DONE:' + uuid.uuid4().hex
         script += f"printf '%s\\n' '{nonce}'\n"
-        path = directory / f'{action}-held.sh'
+        name = f'{action}-{uuid.uuid4().hex}.sh' if app else f'{action}-held.sh'
+        path = directory / name
         with path.open('x', encoding='utf-8', newline='\n') as output:
             output.write(script)
         response = arm.bounded_cli(['vm', 'run-command', 'invoke', '--subscription', subscription, '--resource-group', group,
@@ -98,27 +148,68 @@ def run(facts, directory, mode='issue'):
                         'Guest trial action did not produce terminal evidence.')
         proof = json.loads(markers[0].split(':', 1)[1])
         expected = dict(action=action, vm_instance_id=instance)
+        if action == 'start' and app:
+            expected['certificate'] = validate_previous(proof['certificate'])
         if action == 'start' and mode == 'renew':
             expected['previous_certificate'] = validate_previous(proof['previous_certificate'])
         ingress.require(proof == expected, 'Guest trial evidence differs from the selection.')
         record('guest-' + action, proof)
         return proof
 
+    if close:
+        ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance, 'Selected VM changed.')
+        stopped = invoke_guest('stop')
+        intent_file = directory / 'ingress-intent.json'
+        if not intent_file.exists():
+            ingress.require(ingress.policy(read(nsg), nsg, subnet) == selected_intent()['original'],
+                            'Original owned policy is not verified.')
+            return dict(guest_stopped=bool(stopped), ingress_verified_closed=True)
+        saved = json.loads(intent_file.read_text())
+        # Reconstruct the only allowed write from current topology and the saved
+        # original policy. Never use a caller-supplied URL or an arbitrary NSG body.
+        view = read(nsg)
+        original = {**view, 'properties': {**view['properties'], **saved['original']['properties']}}
+        expected = application_intent(ingress.plan(facts, original, read(subnet), read(facts['NicId'])), source)
+        ingress.require(all(saved[key] == expected[key] for key in ('resource_id','subnet_id','original','temporary')),
+                        'Saved ingress intent does not match the exact owned pilot policy.')
+        current = ingress.policy(view, nsg, subnet)
+        original_outcome = directory / 'ingress-outcome.json'
+        verified = current == saved['temporary'] or (
+            original_outcome.exists() and json.loads(original_outcome.read_text()).get('verified_closed') is True)
+        ingress.restore(saved, read, put)
+        record('ingress-outcome', {'guest_stopped': True, 'verified_closed': verified})
+        ingress.require(verified, 'NSG opening is still uncertain. Preserve the attempt and resolve the Azure operation.')
+        return {'guest_stopped': True, 'ingress_verified_closed': True}
+
+    if app:
+        record('application', parameters)
     record('endpoint', facts)
     endpoint = directory / 'endpoint.json'
     digest = hashlib.sha256(endpoint.read_bytes()).hexdigest()
     ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance, 'The selected VM instance changed.')
-    intent = ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId']))
+    intent = selected_intent()
 
-    def observe(previous):
-        deadline = time.monotonic() + 150
+    def observe(previous, expected_certificate=None):
+        probe_deadline = min(deadline, time.monotonic() + 150) if app else time.monotonic() + 150
         unchanged = None
-        while time.monotonic() < deadline:
+        while time.monotonic() < probe_deadline:
             try:
-                result = probe.observe(endpoint, digest)
+                result = (probe.observe(endpoint, digest, application=True) if app
+                          else probe.observe(endpoint, digest))
             except (OSError, http.client.RemoteDisconnected):
                 time.sleep(3)
                 continue
+            if app:
+                ingress.require(result['certificate_sha256'] == expected_certificate['certificate_sha256'],
+                                'Trusted endpoint returned a different leaf.')
+                record('certificate', result)
+                print('Trusted one-source HTTPS window is open. Press Ctrl+C to close early.', file=sys.stderr, flush=True)
+                try:
+                    while time.monotonic() < deadline:
+                        time.sleep(min(2, max(0, deadline-time.monotonic())))
+                except KeyboardInterrupt:
+                    pass
+                return result
             if previous is None:
                 record('certificate', result)
                 return result
@@ -137,9 +228,10 @@ def run(facts, directory, mode='issue'):
     try:
         started = invoke_guest('start')
         ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance
-                        and ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId'])) == intent,
+                        and selected_intent() == intent
+                        and (not app or time.monotonic() + 15 < deadline),
                         'Selected VM or network changed while preparing the held listener.')
-        return ingress.run(intent, read, put, lambda: observe(started.get('previous_certificate')), record)
+        return ingress.run(intent, read, put, lambda: observe(started.get('previous_certificate'), started.get('certificate')), record)
     finally:
         invoke_guest('stop')
 
@@ -147,7 +239,8 @@ def run(facts, directory, mode='issue'):
 if __name__ == '__main__':
     try:
         mode = sys.argv[2] if len(sys.argv) > 2 else 'issue'
-        result = run(json.load(sys.stdin), Path(sys.argv[1]), mode)
+        options = dict(source=sys.argv[3], seconds=int(sys.argv[4])) if mode == 'application' else {}
+        result = run(json.load(sys.stdin), Path(sys.argv[1]), mode, **options)
         print(json.dumps(result, sort_keys=True))
     except Exception:
         raise SystemExit('Certificate trial failed or is uncertain. Inspect this attempt directory and the selected NSG before another action.') from None
