@@ -382,7 +382,7 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "86b15c2e2a7309fdf3c28846e7099f9ae872983bbe1c2d9dcf036838aa8a1b33" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "dd220befe82728a6cbf7ad0d3953cb94dca2ca274cdded6ac7dbf2cec6289aac" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
         { "path": "experiments/server/held_https_readiness.py", "sha256": "0aac3c930f261efed7d4bfe24358ffb42e13c4ecee7fe1512cbc2724673da202" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
@@ -407,8 +407,42 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/vm/Invoke-SantaHeldCertificateTrial.ps1", "sha256": "d8f6c0f834d60be9b18ae0aa8202f5f1eb844dae71ed76eb41517dd3ee570c50" },
-        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "3680b442d03d0bd148ca3b8039a9c446f358c2824988e9d37f85027d4ba00ec2" },
+        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "bbb161ced223eae1510b0fe2b215d680aff47a22bfc10f769e6f738a44586d41" },
         { "path": "experiments/server/certificate_ingress.py", "sha256": "44d505927d7c0789fe2e405de0712d6c4f954ca77f1fe96b85709c1ae31921d7" }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/runCommand/action; Microsoft.Network/networkInterfaces/read; Microsoft.Network/publicIPAddresses/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/networkSecurityGroups/write",
+      "principal": "Selected private pilot operator (existing rights only)",
+      "phase": "deployment",
+      "feature": "optional-private-vm-application-window",
+      "defaultEnabled": false,
+      "scope": "Selected owned VM and its existing NSG on the single host subnet",
+      "rationale": "Explicit application window uses the selected owned VM and one source IPv4 at the application edge and NSG. Guest cutoff is independent of the workstation. Conditional restore and explicit closure verify the same ARM intent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "experiments/vm/Invoke-SantaApplicationWindow.ps1",
+          "sha256": "09380de8a2dbaba1f03a481a99679b0c6d1825e68107ad3f71020ea6406bc170"
+        },
+        {
+          "path": "experiments/vm/PrivateVmInstall.psm1",
+          "sha256": "dd220befe82728a6cbf7ad0d3953cb94dca2ca274cdded6ac7dbf2cec6289aac"
+        },
+        {
+          "path": "experiments/server/run_held_certificate_trial.py",
+          "sha256": "bbb161ced223eae1510b0fe2b215d680aff47a22bfc10f769e6f738a44586d41"
+        },
+        {
+          "path": "experiments/server/application_window_guest.py",
+          "sha256": "3f79c31745037f40b1895fc449a1d893840b3ecd5db18a457379c9419c28e078"
+        },
+        {
+          "path": "experiments/server/probe_held_https.py",
+          "sha256": "f972e1e66f9c2ac2b5693fee475bd0a569c6dc5176c126f6ad600619b3d3bcc5"
+        }
       ]
     },
     {

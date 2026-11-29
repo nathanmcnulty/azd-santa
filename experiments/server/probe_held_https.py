@@ -14,25 +14,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import https_edge as edge
 
 
-def probe(host, address, port, context):
+def probe(host, address, port, context, *, application=False):
     """Connect to the selected address and use only the selected SNI and Host."""
     with socket.create_connection((address, port), timeout=6) as raw:
         with context.wrap_socket(raw, server_hostname=host) as connection:
             certificate = connection.getpeercert()
             fingerprint = hashlib.sha256(connection.getpeercert(binary_form=True)).hexdigest()
-            connection.sendall(f'GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode('ascii'))
+            path = '/accounts/login/' if application else '/'
+            connection.sendall(f'GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode('ascii'))
             with http.client.HTTPResponse(connection, method='GET') as response:
                 response.begin()
                 expected_body = edge.HELD_BODY.encode()
-                if (response.status != 503 or response.headers.get_all('Retry-After') != ['60']
+                if application and response.status != 200:
+                    raise ValueError('The selected login endpoint did not return HTTP 200.')
+                if not application and (response.status != 503 or response.headers.get_all('Retry-After') != ['60']
                         or response.headers.get_all('Cache-Control') != ['no-store']
                         or response.read(len(expected_body) + 1) != expected_body):
                     raise ValueError('The selected endpoint did not return the held HTTPS response.')
     expiry = datetime.fromtimestamp(ssl.cert_time_to_seconds(certificate['notAfter']), timezone.utc)
-    return dict(certificate_sha256=fingerprint, certificate_expires_utc=expiry.isoformat(), http_status=503)
+    return dict(certificate_sha256=fingerprint, certificate_expires_utc=expiry.isoformat(), http_status=200 if application else 503)
 
 
-def observe(facts_path, expected_facts_sha256):
+def observe(facts_path, expected_facts_sha256, *, application=False):
     with Path(facts_path).open('rb') as source:
         data = source.read(4097)
     if len(data) > 4096 or hashlib.sha256(data).hexdigest() != expected_facts_sha256:
@@ -51,8 +54,9 @@ def observe(facts_path, expected_facts_sha256):
 
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    proof = probe(host, address, 443, context)
-    return dict(scope='santa-held-https-client-observation-v1', facts_sha256=expected_facts_sha256,
+    proof = (probe(host, address, 443, context, application=True) if application
+             else probe(host, address, 443, context))
+    return dict(scope='santa-application-https-client-observation-v1' if application else 'santa-held-https-client-observation-v1', facts_sha256=expected_facts_sha256,
                 vm_instance_id=facts['VmInstanceId'], fqdn=host, address=address,
                 observed_at_utc=datetime.now(timezone.utc).isoformat(), **proof)
 

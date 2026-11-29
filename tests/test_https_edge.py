@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'experiments/server'))
+import application_window_guest as application
 import https_edge as edge
 import certificate_ingress as ingress
 import held_https_readiness as readiness
@@ -100,11 +101,16 @@ class CertificateWindow(unittest.TestCase):
     def test_controller_compares_renewal_against_the_stored_certificate(self):
         self.exercise_controller('renew')
 
+    def test_application_window_uses_one_source_and_restores_on_early_close(self):
+        self.exercise_controller('application')
+
     def exercise_controller(self, mode):
         history = []
         selected = self.selected
         previous = {'certificate_sha256': 'a' * 64, 'certificate_expires_utc': '2030-01-02T00:00:00+00:00'}
         renewed = {'certificate_sha256': 'b' * 64, 'certificate_expires_utc': '2030-01-03T00:00:00+00:00'}
+        if mode == 'application':
+            self.intent = trial.application_intent(self.intent, '8.8.8.8')
         def read(_method, url, *args):
             path = url.removeprefix('https://management.azure.com').split('?')[0]
             return copy.deepcopy(self.arm_views[path])
@@ -116,6 +122,12 @@ class CertificateWindow(unittest.TestCase):
             evidence = dict(action=action, vm_instance_id=selected['VmInstanceId'])
             if mode == 'renew' and action == 'start':
                 evidence['previous_certificate'] = previous
+            if mode == 'application':
+                script = file.read_text()
+                compile(script.split("<<'SANTA_APPLICATION_PY'\n", 1)[1].split('\nSANTA_APPLICATION_PY', 1)[0],
+                        'application.py', 'exec')
+                if action == 'start':
+                    evidence['certificate'] = previous
             proof = json.dumps(evidence)
             return dict(value=[dict(code='ComponentStatus/StdOut/succeeded', message=f'SANTA_HELD_READY:{proof}\n{nonce}')])
         def write(request, **kwargs):
@@ -123,28 +135,59 @@ class CertificateWindow(unittest.TestCase):
             history.append('open' if body == self.intent['temporary'] else 'restore')
             self.put(self.intent['resource_id'], body, request.get_header('If-match'))
             return unittest.mock.MagicMock(**{'__enter__.return_value.status': 202})
-        def observe(*args):
+        def observe(*args, **kwargs):
             history.append('probe')
+            if mode == 'application':
+                self.assertTrue(kwargs['application'])
+                return {'http_status': 200, **previous}
             return {'http_status': 503} if mode == 'issue' else {'http_status': 503, **renewed}
         credentials = dict(tenant=selected['TenantId'], subscription=selected['SubscriptionId'], accessToken='fixture')
         with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
              patch.object(trial.arm, 'cached_cli', return_value=credentials), patch.object(trial.arm, 'https', side_effect=read), \
              patch.object(trial.arm, 'bounded_cli', side_effect=guest), patch.object(trial.probe, 'observe', side_effect=observe), \
-             patch.object(ingress.time, 'sleep'), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
-            result = trial.run(selected, Path(folder), mode)
-            expected = {'http_status': 503}
+             patch.object(ingress.time, 'sleep', side_effect=[KeyboardInterrupt, None] if mode == 'application' else None), \
+             patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+            options = {'source': '8.8.8.8', 'seconds': 300} if mode == 'application' else {}
+            result = trial.run(selected, Path(folder), mode, **options)
+            expected = {'http_status': 200, **previous} if mode == 'application' else {'http_status': 503}
             if mode == 'renew':
                 expected.update(renewed, renewal_observed=True, previous_certificate=previous)
             self.assertEqual(result, expected)
             outcome = json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())
             self.assertTrue(outcome['verified_closed'])
-        self.assertEqual(history, ['start', 'open', 'probe', 'restore', 'stop'])
+            if mode == 'application':
+                terminal = json.loads((Path(folder) / 'application-closed.json').read_bytes())
+                self.assertTrue(terminal['guest_stopped'])
+                self.assertTrue(trial.run(selected, Path(folder), 'close-application')['ingress_verified_closed'])
+        expected_history = ['start', 'open', 'probe', 'restore', 'stop']
+        if mode == 'application':
+            expected_history.append('stop')
+        self.assertEqual(history, expected_history)
 
     def test_renewal_requires_a_changed_fingerprint_and_later_expiration(self):
         prior = dict(certificate_sha256='a' * 64, certificate_expires_utc='2030-01-02T00:00:00+00:00')
         self.assertFalse(trial.renewal_observed(prior, prior))
         with self.assertRaisesRegex(ValueError, 'does not extend'):
             trial.renewal_observed(prior, dict(prior, certificate_sha256='b' * 64))
+
+
+class ApplicationWindow(unittest.TestCase):
+    def test_static_certificate_one_source_and_absolute_deadline(self):
+        request = dict(readiness.render_request(facts()), source_ipv4='8.8.8.8', seconds=300,
+                       expires_unix=1893456000, attempt='a' * 32)
+        _, raw, unit, _ = application.render(request, edge)
+        config = json.loads(raw)
+        server = config['apps']['http']['servers']['https']
+        self.assertEqual(server['routes'][0]['match'][0]['remote_ip'], {'ranges': ['8.8.8.8/32']})
+        self.assertTrue(server['automatic_https']['disable_certificates'])
+        self.assertNotIn('automation', config['apps']['tls'])
+        self.assertIn(b'RuntimeMaxSec=285', unit)
+        self.assertIn(b'1893456000', unit)
+        self.assertIn(b'ExecCondition=/usr/bin/test ! -e /run/systemd/system/azd-santa-https-cancel-', unit)
+        self.assertIn(b'timeout --kill-after=5s', unit)
+        for source in ('10.0.0.1', '224.0.0.1', '8.8.8.8/32', '::1'):
+            with self.assertRaises(ValueError):
+                application.render(dict(request, source_ipv4=source), edge)
 
 
 class HeldObservation(unittest.TestCase):
