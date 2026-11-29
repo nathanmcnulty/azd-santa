@@ -105,3 +105,23 @@ parent's grace period. Success requires exit zero, the original parent's clean
 marker for the observed forkserver child, one version-1 commit, an empty input
 queue and exactly the matching add-machine and heartbeat events. This qualifies
 one callback through the selected parent and broker.
+
+## Successor Celery and a held inventory export
+
+Select `successor-celery` with the exact producer artifact ID on manual
+dispatch. For a same-repository draft, use the artifact ID line and apply
+`qualify-zentral-celery`. The case uses the same pinned image and private stack
+with no published ports. It starts the normal Celery entry point with one
+prefork process and publishes one genuine machine-snapshot export for a
+synthetic source in a fresh database.
+
+PostgreSQL must report the exact task as STARTED and the export query blocked
+by the fixture's table lock. While the lock is held, RabbitMQ must report zero
+ready and zero unacknowledged task messages, consistent with early
+acknowledgement. The case observes the same blocked query after the Celery
+main process reports warm shutdown. It then releases the lock and requires a
+clean exit, the exact SUCCESS result in PostgreSQL, one valid empty ZIP in
+the isolated media volume, and zero ready messages, unacknowledged messages,
+and consumers. These observations cover completion of one active export
+during warm TERM. They provide no evidence of crash redelivery or
+exactly-once execution.

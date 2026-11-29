@@ -10,7 +10,7 @@ on:
       case:
         description: Qualification case
         type: choice
-        options: [held-worker, successor-parent]
+        options: [held-worker, successor-parent, successor-celery]
         default: held-worker
   pull_request:
     types: [labeled]
@@ -24,7 +24,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       ((github.event.label.name == 'qualify-rabbit-held-worker' ||
-        github.event.label.name == 'qualify-zentral-parent') &&
+        github.event.label.name == 'qualify-zentral-parent' ||
+        github.event.label.name == 'qualify-zentral-celery') &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -46,9 +47,10 @@ jobs:
           case_name="$DISPATCH_CASE"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             case_name=held-worker
-            if [[ "$(jq -er .label.name "$GITHUB_EVENT_PATH")" == qualify-zentral-parent ]]; then
-              case_name=successor-parent
-            fi
+            case "$(jq -er .label.name "$GITHUB_EVENT_PATH")" in
+              qualify-zentral-parent) case_name=successor-parent ;;
+              qualify-zentral-celery) case_name=successor-celery ;;
+            esac
             artifact=$(jq -er '.pull_request.body | split("\n") | map(rtrimstr("\r") |
               select(startswith("RabbitMQ fixture artifact: ")) | ltrimstr("RabbitMQ fixture artifact: ")) |
               select(length == 1) | .[0]' "$GITHUB_EVENT_PATH")
@@ -84,7 +86,7 @@ jobs:
               timeout 90s docker pull "$rabbit"
               timeout --signal=INT 150s python3 -B tests/rabbit_held_worker_fixture.py
               ;;
-            successor-parent)
+            successor-parent|successor-celery)
               # The staging renderer reads the reviewed baseline profile. Django
               # initializes the database using the selected successor image.
               base=88e67b3ce49033aab028029937a6e14f7c489073
@@ -93,7 +95,11 @@ jobs:
               mkdir "$work/source"
               tar -xzf "$work/baseline.tar.gz" --strip-components=1 -C "$work/source" \
                 "zentral-$base/Dockerfile" "zentral-$base/LICENSE" "zentral-$base/conf/start/zentral/base.json"
-              timeout --signal=INT 720s python3 -B tests/zentral_parent_fixture.py "$work/source" "$work/runtime"
+              fixture_args=()
+              if [[ "$case_name" == successor-celery ]]; then
+                fixture_args+=(--celery)
+              fi
+              timeout --signal=INT 720s python3 -B tests/zentral_parent_fixture.py "${fixture_args[@]}" "$work/source" "$work/runtime"
               ;;
             *) exit 1 ;;
           esac
