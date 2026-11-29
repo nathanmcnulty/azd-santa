@@ -263,13 +263,18 @@ class Stack:
     def initialize(self):
         output = self.workspace / 'initialization'
         output.mkdir(mode=0o700)
+        # The maintained initializer requires a root-owned 0600 input. Copy the
+        # runner-owned bind into the one-off container, leaving the host file private.
+        initialize = (
+            'install -m 0600 /run/azd-runtime-input.env /run/azd-runtime.env && '
+            'exec python server/manage.py operator_database initialize '
+            '--runtime-env-file /run/azd-runtime.env --receipt /run/azd-db-init/attempt.json'
+        )
         self.run('run', '--rm', '--no-deps', '--pull', 'never', '-T', '--user', '0',
                  '--env-from-file', str(self.workspace / 'migration.env'),
-                 '--volume', str(self.workspace / 'runtime.env') + ':/run/azd-runtime.env:ro',
+                 '--volume', str(self.workspace / 'runtime.env') + ':/run/azd-runtime-input.env:ro',
                  '--volume', str(output) + ':/run/azd-db-init:rw',
-                 '--entrypoint', 'python', 'helper', 'server/manage.py', 'operator_database', 'initialize',
-                 '--runtime-env-file', '/run/azd-runtime.env', '--receipt', '/run/azd-db-init/attempt.json',
-                 timeout=360)
+                 '--entrypoint', '/bin/sh', 'helper', '-ec', initialize, timeout=360)
         # The database initializer writes its private receipt as container root.
         receipt = self.run('run', '--rm', '--no-deps', '--pull', 'never', '-T', '--user', '0',
                            '--volume', str(output) + ':/run/azd-db-init:ro', '--entrypoint', 'cat',
