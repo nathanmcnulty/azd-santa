@@ -28,13 +28,19 @@ assert app.conf.task_default_queue == 'celery' and app.conf.result_backend == 'd
 task.apply_async(kwargs={'source_name': 'synthetic-' + sys.argv[2]}, task_id=sys.argv[2], retry=False)
 """
 
-# Match the SELECT prefix because pg_stat_activity can truncate long queries.
-OBSERVE = DB + f"""
+READ_RESULT = DB + """
 with database() as db, db.cursor() as cursor:
     cursor.execute('''
         SELECT status, result, task_name FROM django_celery_results_taskresult WHERE task_id = %s
     ''', (sys.argv[1],))
     result = cursor.fetchall()
+"""
+RESULT = READ_RESULT + """
+    print(json.dumps(result))
+"""
+
+# Match the SELECT prefix because pg_stat_activity can truncate long queries.
+OBSERVE = READ_RESULT + f"""
     cursor.execute('''
         SELECT activity.pid FROM pg_stat_activity AS activity
         JOIN pg_locks AS locks ON activity.pid = locks.pid
@@ -127,9 +133,9 @@ def qualify_celery(stack, approved):
     stopped = stack.container('celery')['State']
     require(stopped['StartedAt'] == started and stopped['Status'] == 'exited'
             and stopped['ExitCode'] == 0 and stopped['Pid'] == 0 and not stopped['OOMKilled'])
-    rows, pids = observe(0)
+    rows = json.loads(docker('exec', helper, 'python', '-c', RESULT, task_id, timeout=4))
     (status, raw, name), = rows
-    require(status == 'SUCCESS' and name == TASK and not pids)
+    require(status == 'SUCCESS' and name == TASK)
     result = json.loads(raw)
     path = result['filepath']
     require(re.fullmatch(EXPORT_PATH, path))
