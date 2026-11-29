@@ -267,7 +267,8 @@ class CensusTests(unittest.TestCase):
                 ('pg_proc','function','pg_catalog','pg_catalog.local_fn(integer)'),
                 ('pg_collation','collation','pg_catalog','pg_catalog.local_order'),
                 ('pg_opclass','operator class','information_schema','information_schema.local_ops FOR btree'),
-                ('pg_am','access method',None,'census_heap')):
+                ('pg_am','access method',None,'census_heap'),
+                ('pg_tablespace','tablespace',None,'census_storage')):
             with self.subTest(catalog=catalog):
                 self.setUp()
                 self.db.catalog['unreviewed_references']=[dict(catalog=catalog,type=kind,schema=schema,identity=identity)]
