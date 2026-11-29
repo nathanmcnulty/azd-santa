@@ -1,6 +1,7 @@
-"""Observe a held Kombu delivery across TERM on disposable RabbitMQ."""
+"""Observe acknowledgment and redelivery of held Kombu deliveries on disposable RabbitMQ."""
 
 import argparse
+from contextlib import contextmanager
 from functools import partial
 import hashlib
 import json
@@ -14,6 +15,8 @@ import tempfile
 import time
 
 QUEUE = 'santa-held-worker'
+BODY = {'fixture': 'held'}
+FAULT_ID = 'santa-held-worker-pre-ack-disconnect'
 PROVENANCE = Path(__file__).with_name('rabbit_held_worker_provenance.json')
 
 
@@ -50,7 +53,7 @@ def verify_kombu(evidence, approved):
         raise ValueError('Worker did not use the approved Kombu version and mixin bytes')
 
 
-def worker():
+def worker(role):
     import threading
 
     import kombu
@@ -58,6 +61,12 @@ def worker():
 
     sys.path.insert(0, '/fixture')
     from worker_lifecycle import run_worker
+
+    evidence = {
+        'kombu_version': kombu.__version__,
+        'kombu_mixins_sha256': hashlib.sha256(Path(mixins.__file__).read_bytes()).hexdigest(),
+    }
+    message_id = FAULT_ID if role == 'fault' else 'santa-held-worker-term'
 
     class Worker(mixins.ConsumerMixin):
         received = False
@@ -67,22 +76,32 @@ def worker():
                              prefetch_count=1)]
 
         def receive(self, body, message):
-            if self.received or body != {'fixture': 'held'}:
+            if (self.received or body != BODY
+                    or message.properties.get('message_id') != message_id):
                 raise ValueError('Unexpected synthetic delivery')
             self.received = True
             deadline = time.monotonic() + 20
             while not self.should_stop:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError('TERM did not reach the held callback')
+                    raise TimeoutError('Held callback exceeded its deadline')
                 time.sleep(0.05)
+            if role == 'fault':
+                raise RuntimeError('Fault worker received TERM instead of being killed')
             message.ack()
 
     queue = kombu.Queue(QUEUE)
     with kombu.Connection(hostname='127.0.0.1', userid='santa-held-worker',
                           password=os.environ.pop('SANTA_FIXTURE_PASSWORD'),
                           connect_timeout=3) as connection:
+        if role == 'receiver':
+            with connection.channel() as channel:
+                received = receive_returned(queue(channel))
+            print(json.dumps({**evidence, 'delivery': received}), flush=True)
+            return
+        if role == 'fault':
+            print(json.dumps(evidence), flush=True)
         with connection.channel() as channel:
-            kombu.Producer(channel).publish({'fixture': 'held'}, routing_key=QUEUE,
+            kombu.Producer(channel).publish(BODY, routing_key=QUEUE, message_id=message_id,
                                              serializer='json', declare=[queue], retry=False)
         consumer = Worker()
         consumer.connection = connection
@@ -90,10 +109,24 @@ def worker():
         run_worker(consumer, threading.Event(), proof)
         if not (consumer.received and proof.is_set()):
             raise RuntimeError('Held worker exited without clean callback proof')
-    print(json.dumps({
-        'kombu_version': kombu.__version__,
-        'kombu_mixins_sha256': hashlib.sha256(Path(mixins.__file__).read_bytes()).hexdigest(),
-    }), flush=True)
+    print(json.dumps(evidence), flush=True)
+
+
+def receive_returned(queue):
+    message = queue.get(no_ack=False, accept=['json'])
+    if message is None:
+        raise RuntimeError('Replacement receiver found no delivery')
+    delivery = {
+        'message_id': message.properties.get('message_id'),
+        'redelivered': message.delivery_info.get('redelivered'),
+    }
+    if (message.payload != BODY or delivery['message_id'] != FAULT_ID
+            or delivery['redelivered'] is not True):
+        raise RuntimeError('Replacement receiver did not get the expected redelivery')
+    message.ack()
+    if queue.get(no_ack=False, accept=['json']) is not None:
+        raise RuntimeError('Replacement receiver found an extra delivery')
+    return delivery
 
 
 def docker(*arguments, timeout=15, env=None):
@@ -112,61 +145,85 @@ def observe(approved, root):
 
     password = secrets.token_hex(32)
     with broker(root, root / 'held', 'held', QUEUE, password) as (broker_id, ctl):
-        container = f'ci{root.name}-rabbit-held-worker'
-        owner = secrets.token_hex(16)
         env = {**os.environ, 'SANTA_FIXTURE_PASSWORD': password}
         helper = SERVER / 'worker_lifecycle.py'
         fixture = Path(__file__).resolve()
-        worker_id = None
 
         def queues():
             return observed(partial(ctl, timeout=5), 'list_queues', '-p', '/', 'name',
                             'messages_ready', 'messages_unacknowledged')
 
-        # A unique name lets cleanup also cover a failed or interrupted create.
-        try:
-            docker('run', '--detach', '--pull=never', '--name', container,
-                   '--label', f'{OWNER_LABEL}={owner}',
-                   '--network', f'container:{broker_id}', '--read-only', '--user', '65534:65534',
-                   '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-                   '--memory', '256m', '--cpus', '1', '--pids-limit', '32',
-                   '--mount', f'type=bind,source={helper},target=/fixture/worker_lifecycle.py,readonly',
-                   '--mount', f'type=bind,source={fixture},target=/fixture/probe.py,readonly',
-                   '--env', 'SANTA_FIXTURE_PASSWORD', '--entrypoint', 'python',
-                   image, '-I', '-B', '/fixture/probe.py', '--worker', env=env)
-            worker_id = owned_container_id(container, owner)
-            if worker_id is None:
-                raise RuntimeError('Held worker container disappeared before queue inspection')
+        @contextmanager
+        def run(role):
+            container = f'ci{root.name}-rabbit-held-{role}'
+            owner = secrets.token_hex(16)
+            worker_id = None
+            # The unique name also lets cleanup cover an interrupted create.
+            try:
+                docker('run', '--detach', '--pull=never', '--name', container,
+                       '--label', f'{OWNER_LABEL}={owner}',
+                       '--network', f'container:{broker_id}', '--read-only', '--user', '65534:65534',
+                       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+                       '--memory', '256m', '--cpus', '1', '--pids-limit', '32',
+                       '--mount', f'type=bind,source={helper},target=/fixture/worker_lifecycle.py,readonly',
+                       '--mount', f'type=bind,source={fixture},target=/fixture/probe.py,readonly',
+                       '--env', 'SANTA_FIXTURE_PASSWORD', '--entrypoint', 'python',
+                       image, '-I', '-B', '/fixture/probe.py', '--worker', role, env=env)
+                worker_id = owned_container_id(container, owner)
+                if worker_id is None:
+                    raise RuntimeError(f'{role} container disappeared before queue inspection')
+                yield worker_id
+            finally:
+                remove_container(worker_id or container, owner)
+
+        def wait_for_counts(ready, unacknowledged):
+            expected = {'name': QUEUE, 'messages_ready': ready, 'messages_unacknowledged': unacknowledged}
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline:
-                before = queues()
-                if before == [{'name': QUEUE, 'messages_ready': 0, 'messages_unacknowledged': 1}]:
-                    break
+                if queues() == [expected]:
+                    return expected
                 time.sleep(0.2)
-            else:
-                raise RuntimeError('RabbitMQ never observed one held delivery')
+            raise RuntimeError(f'RabbitMQ never reported the expected queue state {expected}')
+
+        with run('term') as worker_id:
+            before = wait_for_counts(0, 1)
             docker('kill', '--signal=TERM', worker_id)
             if docker('wait', worker_id) != '0':
                 raise RuntimeError('Held worker did not exit cleanly')
             evidence = json.loads(docker('logs', worker_id))
             verify_kombu(evidence, approved)
-            after = queues()
-            if after != [{'name': QUEUE, 'messages_ready': 0, 'messages_unacknowledged': 0}]:
-                raise RuntimeError('RabbitMQ retained the delivery after worker disconnect')
-            return {**evidence, 'worker_image': image, 'rabbitmq_image': IMAGE,
-                    'worker_helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest(),
-                    'before_term': before[0], 'after_worker_exit': after[0]}
-        finally:
-            remove_container(worker_id or container, owner)
+            after = wait_for_counts(0, 0)
+
+        with run('fault') as worker_id:
+            before_kill = wait_for_counts(0, 1)
+            docker('kill', '--signal=KILL', worker_id)
+            if docker('wait', worker_id) != '137':
+                raise RuntimeError('Fault worker did not exit with the expected SIGKILL status')
+            verify_kombu(json.loads(docker('logs', worker_id)), approved)
+            returned = wait_for_counts(1, 0)
+
+        with run('receiver') as worker_id:
+            if docker('wait', worker_id) != '0':
+                raise RuntimeError('Replacement receiver did not validate and drain the redelivery')
+            receiver = json.loads(docker('logs', worker_id))
+            delivery = receiver.pop('delivery')
+            verify_kombu(receiver, approved)
+            drained = wait_for_counts(0, 0)
+
+        return {**evidence, 'worker_image': image, 'rabbitmq_image': IMAGE,
+                'worker_helper_sha256': hashlib.sha256(helper.read_bytes()).hexdigest(),
+                'before_term': before, 'after_worker_exit': after,
+                'redelivery': {'before_kill': before_kill, 'after_kill': returned,
+                               'delivery': delivery, 'after_receiver_exit': drained}}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--worker', choices=('term', 'fault', 'receiver'), help=argparse.SUPPRESS)
     parser.add_argument('--verify-provenance', nargs=3, metavar=('ARTIFACT_ID', 'RUN_JSON', 'ARTIFACT_JSON'))
     args = parser.parse_args()
     if args.worker:
-        worker()
+        worker(args.worker)
         return
     approved = read_json(PROVENANCE)
     if args.verify_provenance:

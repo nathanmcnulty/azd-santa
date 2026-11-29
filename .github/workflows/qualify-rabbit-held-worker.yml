@@ -28,7 +28,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Stage explicitly selected images and qualify one held delivery
+      - name: Stage explicitly selected images and qualify acknowledgment and redelivery
         env:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_ARTIFACT: ${{ inputs.artifact_id }}
@@ -68,4 +68,4 @@ jobs:
           [[ "$rabbit" =~ ^rabbitmq@sha256:[a-f0-9]{64}$ ]]
           timeout 90s docker pull "$rabbit"
           printf 'Source %s, artifact %s, archive sha256:%s\n' "$(git rev-parse HEAD)" "$artifact" "$archive_sha"
-          timeout --signal=INT 115s python3 -B tests/rabbit_held_worker_fixture.py
+          timeout --signal=INT 150s python3 -B tests/rabbit_held_worker_fixture.py
