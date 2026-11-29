@@ -120,7 +120,7 @@ class RevisionMaintenance(unittest.TestCase):
             raise TimeoutError('fixture: reply lost after successful disk change')
 
         with tempfile.TemporaryDirectory() as temporary:
-            intent = Path(temporary) / (self.pins['vm_instance_id'] + '-upgrade.json')
+            intent = Path(temporary).resolve(strict=True) / (self.pins['vm_instance_id'] + '-upgrade.json')
             with patch.object(maintenance, 'refresh', side_effect=[original, candidate]):
                 with self.assertRaises(TimeoutError):
                     maintenance.apply_swap('upgrade', original, self.pins, reviewed, intent, submit)
