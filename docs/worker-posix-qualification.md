@@ -87,3 +87,21 @@ records all three queue states and the received AMQP identity.
 The cases cover AMQP acknowledgment and redelivery of individual synthetic
 messages. Application idempotence, parent supervision, Celery, and backup
 acceptance remain separate gates.
+
+## Successor parent and a held inventory delivery
+
+Select the `successor-parent` case and the exact artifact ID on manual dispatch.
+For a same-repository draft, use the same artifact ID line and apply the
+`qualify-zentral-parent` label. The opt-in case uses the isolated pinned
+dependency stack with no published ports and starts the selected image through
+its normal entry point with only the genuine `preprocess worker`.
+
+A separate runtime-role transaction takes a bounded SHARE lock on the inventory
+commit table. The fixture sends one synthetic snapshot and requires PostgreSQL
+to identify the worker container's INSERT waiting on the exact lock holder,
+while RabbitMQ reports one unacknowledged input and zero outputs. It rechecks
+both observations after TERM dispatch, then releases the lock within the
+parent's grace period. Success requires exit zero, the original parent's clean
+marker for the observed forkserver child, one version-1 commit, an empty input
+queue and exactly the matching add-machine and heartbeat events. This qualifies
+one callback through the selected parent and broker.
