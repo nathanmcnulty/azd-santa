@@ -50,6 +50,32 @@ Describe 'Single owned sync profile publisher (offline)' {
             throw 'Unexpected request'
         }
     }
+    It 'previews the exact merged profile without mutation and rejects a different proposed digest' {
+        $script:params.Action = 'Preview'
+        $preview = Invoke-SantaIntuneSyncProfile @script:params
+        $preview.state | Should -Be 'read-only-preview'
+        $preview.nativeAcceptance | Should -BeFalse
+        ($preview | ConvertTo-Json) | Should -Not -Match 'Bearer|A{64}'
+        $script:patches | Should -Be 0
+        Test-Path $script:params.CheckpointPath | Should -BeFalse
+        $script:params.Action = 'Apply'
+        $script:params.ExpectedProposedProfileSha256 = '0' * 64
+        { Invoke-SantaIntuneSyncProfile @script:params } | Should -Throw
+        $script:patches | Should -Be 0
+        $script:params.ExpectedProposedProfileSha256 = $preview.proposedProfileSha256
+        (Invoke-SantaIntuneSyncProfile @script:params).profileSha256 | Should -BeExactly $preview.proposedProfileSha256
+    }
+    It 'binds reviewed provider bytes and derives a private credential fingerprint' {
+        $destination = "$($script:qualPath).generated"
+        $inputs = @{ ProviderProfilePath = $script:providerPath; ReviewEvidencePath = $script:reviewPath; QualificationPath = $destination }
+        $qualification = & "$root/scripts/New-SantaPilotProfileQualification.ps1" @inputs
+        $qualification.nativeAcceptance | Should -BeFalse
+        $qualification.credentialFingerprint | Should -Match '^[a-f0-9]{64}$'
+        Get-Content $destination -Raw | Should -Not -Match 'Bearer|A{64}'
+        $script:params.Action = 'Preview'
+        $script:params.QualificationPath = $destination
+        (Invoke-SantaIntuneSyncProfile @script:params).state | Should -Be 'read-only-preview'
+    }
     It 'is disabled without reading inputs or requesting context' {
         (Invoke-SantaIntuneSyncProfile).state|Should -Be 'disabled'
         Should -Invoke Get-MgContext -ModuleName Santa.SyncProfilePublisher -Times 0

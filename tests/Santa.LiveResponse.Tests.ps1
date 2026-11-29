@@ -383,6 +383,46 @@ Describe 'Private Live Response receipts and bounded polling' {
         (Get-Content $receiptPath -Raw | ConvertFrom-Json).state | Should -Be 'binding-mismatch'
         Test-Path $resultPath | Should -BeFalse
     }
+    It 'checks the exact Entra ID, fresh mode and credential fingerprint independently of action success' -ForEach @(
+        @{ Case = 'present' }; @{ Case = 'removed' }; @{ Case = 'wrong-credential' }; @{ Case = 'stale' }; @{ Case = 'wrong-device' }
+    ) {
+        $device = '11111111-1111-4111-8111-111111111111'
+        $fingerprint = 'a' * 64
+        $handler.Responses.Clear()
+        $handler.ScriptName = 'Get-SantaProfileState.sh'
+        $machineDevice = if ($Case -eq 'wrong-device') { [guid]::NewGuid().ToString('D') } else { $device }
+        Add-Response @{ id = 'a' * 40; computerDnsName = 'fixture-mac'; osPlatform = 'macOS'; onboardingStatus = 'Onboarded'; aadDeviceId = $machineDevice }
+        $localProfile = Join-Path (Split-Path -Parent $runner) 'live-response/Get-SantaProfileState.sh'
+        Add-Response @{ value = @(@{ fileName = $handler.ScriptName; description = 'managed by azd-santa'; sha256 = (Get-FileHash $localProfile).Hash }) }
+        Add-Response @{ id = $actionId }
+        Add-Action 'Succeeded' -ScriptName $handler.ScriptName
+        Add-Response @{ value = 'https://example.test/signed-fixture' }
+        $cutoff = [DateTimeOffset]::UtcNow.AddMinutes(-3)
+        $stamp = if ($Case -eq 'stale') { $cutoff.AddMinutes(-1) } else { $cutoff.AddMinutes(1) }
+        $state = if ($Case -eq 'removed') { 'Absent' } else { 'Present' }
+        $output = "capturedAtUtc=$($stamp.ToString('yyyy-MM-ddTHH:mm:ssZ'))`nresult=passed`nupdatedInnerPayloadUuidXml=present`nmanagedSantaMode=monitor`nmanagedSyncState=$($state.ToLowerInvariant())`n"
+        if ($state -eq 'Present') {
+            $value = if ($Case -eq 'wrong-credential') { 'b' * 64 } else { $fingerprint }
+            $output += "managedSyncOrigin=https://sync.example.invalid`nmanagedCredentialFingerprint=$value`n"
+            $parameters.ExpectedSyncOrigin = 'https://sync.example.invalid'
+            $parameters.ExpectedCredentialFingerprint = $fingerprint
+        }
+        Add-Response @{ script_name = $handler.ScriptName; exit_code = 0; script_output = $output } -Handler $downloadHandler
+        $parameters.ScriptName = $handler.ScriptName
+        $parameters.ExpectedEntraDeviceId = $device
+        $parameters.ExpectedManagedSyncState = $state
+        $parameters.CapturedAfterUtc = $cutoff
+        if ($Case -eq 'wrong-device') {
+            { & $runner @parameters } | Should -Throw '*exact selected Entra device*'
+            @($handler.Requests | Where-Object { $_ -like 'POST *' }).Count | Should -Be 0
+        } elseif ($Case -in @('wrong-credential','stale')) {
+            { & $runner @parameters } | Should -Throw '*fresh managed profile output*'
+            Test-Path $resultPath | Should -BeFalse
+        } else {
+            & $runner @parameters
+            (Get-Content $receiptPath -Raw | ConvertFrom-Json).state | Should -Be 'verified-completion'
+        }
+    }
     It 'rejects a wrong receipt target without issuing requests' {
         @{ schemaVersion = '1.0'; tenantId = 'wrong' } | ConvertTo-Json | Set-Content $receiptPath
         { & $runner @parameters -ExistingActionId $actionId } | Should -Throw '*receipt does not match*'

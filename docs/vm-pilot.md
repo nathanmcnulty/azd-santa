@@ -67,6 +67,10 @@ sign-in. Entra Easy Auth remains deferred. [Issue #108](https://github.com/natha
 
 ## 3. Preview and apply one Mac's sync settings
 
+Use the [one-Mac credential and delivery sequence](one-mac-authority.md) for
+issuance, rotation and the independent Defender evidence. The selector below
+is shared by Preview, Apply, Observe and Remove.
+
 From the repository root, use [the enrollment command](pilot-enrollment-transport.md)
 with its default Plan action. Supply the private deployment binding, cached Azure
 account, administrator username/email, exact Mac serial and hardware UUID, and
@@ -90,9 +94,8 @@ $enrollment = @{
 
 Reconcile any unknown attempt before another Create. Prepare and review the
 exact provider material using the [offline plan](provider-profile-planning.md).
-The operator still supplies the source-review and qualification files. There is
-no maintained single command that emits those bound inputs from the private
-enrollment export. The current export-to-Intune sequence requires live
+Use the maintained qualification generator in that sequence to bind the
+private export and the operator-supplied source review. The current export-to-Intune sequence requires live
 qualification on the selected VM and Mac.
 
 In PowerShell, keep the exact selector together for all four Intune actions.
