@@ -4,11 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       synthetic_proof:
-        description: Run the disposable synthetic capture and PostgreSQL restore
+        description: Run the disposable synthetic capture and PostgreSQL and Elasticsearch restores
         type: boolean
         default: false
   push:
-    branches: [pilot/native-ciphertext-physical-restore-qualification]
+    branches:
+      - pilot/native-ciphertext-physical-restore-qualification
+      - pilot/native-ciphertext-elasticsearch-restore-proof
 
 permissions:
   contents: read
