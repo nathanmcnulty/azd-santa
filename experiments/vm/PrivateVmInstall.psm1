@@ -164,9 +164,6 @@ function Invoke-PrivateVmApplicationWindow {
         $facts = $selection.Facts
         if (-not $PSCmdlet.ShouldProcess($facts.Fqdn, "Open trusted application HTTPS for $SourceIPv4 for up to $Seconds seconds")) { return }
         $directory = Join-Path $environment ('application-' + [guid]::NewGuid().ToString('N'))
-        Assert-SantaPrivateDestination $directory
-        $null = [IO.Directory]::CreateDirectory($directory)
-        if (-not $IsWindows) { [IO.File]::SetUnixFileMode($directory, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute) }
         $options = @('application', $SourceIPv4, $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture))
     } else {
         $directory = [IO.Path]::GetFullPath($CloseAttempt)
@@ -184,11 +181,29 @@ function Invoke-PrivateVmApplicationWindow {
         if (-not $PSCmdlet.ShouldProcess($facts.Fqdn, 'Stop the selected application listener and reconcile its NSG')) { return }
         $options = @('close-application')
     }
-    Write-Host "Application window attempt $directory"
-    $PSNativeCommandUseErrorActionPreference = $false
-    $output = ($facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory @options
-    if ($LASTEXITCODE -or -not $output) { throw "Application window requires reconciliation. Preserve '$directory' and use -CloseAttempt before another opening." }
-    [pscustomobject]@{ AttemptDirectory = $directory; Evidence = ($output -join "`n") | ConvertFrom-Json }
+    try {
+        $lock = [IO.File]::Open((Join-Path $environment 'application-window.lock'),
+            [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    } catch { throw 'Another application window or close operation holds the environment lock.' }
+    try {
+        if ($PSCmdlet.ParameterSetName -eq 'Open') {
+            $attempts = Get-ChildItem -LiteralPath $environment -Directory -Filter 'application-*'
+            foreach ($attempt in $attempts) {
+                if ((Test-Path -LiteralPath (Join-Path $attempt.FullName 'endpoint.json')) -and
+                    -not (Test-Path -LiteralPath (Join-Path $attempt.FullName 'application-closed.json'))) {
+                    throw "Close or reconcile the existing application attempt '$($attempt.FullName)' first."
+                }
+            }
+            Assert-SantaPrivateDestination $directory
+            $null = [IO.Directory]::CreateDirectory($directory)
+            if (-not $IsWindows) { [IO.File]::SetUnixFileMode($directory, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute) }
+        }
+        Write-Host "Application window attempt $directory"
+        $PSNativeCommandUseErrorActionPreference = $false
+        $output = ($facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory @options
+        if ($LASTEXITCODE -or -not $output) { throw "Application window requires reconciliation. Preserve '$directory' and use -CloseAttempt before another opening." }
+        [pscustomobject]@{ AttemptDirectory = $directory; Evidence = ($output -join "`n") | ConvertFrom-Json }
+    } finally { $lock.Dispose() }
 }
 
 function Invoke-PrivateVmOperatorSetup {

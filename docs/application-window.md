@@ -36,7 +36,10 @@ run the following before considering another opening.
   -CloseAttempt $attemptDirectory
 ```
 
-The close path requires the same tagged VM instance, exact unit contents and
+Wait for the opening command to terminate before invoking Close. The environment
+lock excludes parallel local attempts and an unresolved journal blocks another
+opening. The close path prevents a delayed guest start for the same attempt and
+requires the same tagged VM instance, exact unit contents and
 saved one-source ingress change. Observe TCP443 unbound and the original
 deny-all policy. An apparently unchanged NSG after an unknown opening can
 precede a delayed Azure write. Resolve that operation before opening again.

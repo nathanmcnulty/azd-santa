@@ -155,7 +155,14 @@ class CertificateWindow(unittest.TestCase):
             self.assertEqual(result, expected)
             outcome = json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())
             self.assertTrue(outcome['verified_closed'])
-        self.assertEqual(history, ['start', 'open', 'probe', 'restore', 'stop'])
+            if mode == 'application':
+                terminal = json.loads((Path(folder) / 'application-closed.json').read_bytes())
+                self.assertTrue(terminal['guest_stopped'])
+                self.assertTrue(trial.run(selected, Path(folder), 'close-application')['ingress_verified_closed'])
+        expected_history = ['start', 'open', 'probe', 'restore', 'stop']
+        if mode == 'application':
+            expected_history.append('stop')
+        self.assertEqual(history, expected_history)
 
     def test_renewal_requires_a_changed_fingerprint_and_later_expiration(self):
         prior = dict(certificate_sha256='a' * 64, certificate_expires_utc='2030-01-02T00:00:00+00:00')
@@ -176,6 +183,7 @@ class ApplicationWindow(unittest.TestCase):
         self.assertNotIn('automation', config['apps']['tls'])
         self.assertIn(b'RuntimeMaxSec=285', unit)
         self.assertIn(b'1893456000', unit)
+        self.assertIn(b'ExecCondition=/usr/bin/test ! -e /run/systemd/system/azd-santa-https-cancel-', unit)
         self.assertIn(b'timeout --kill-after=5s', unit)
         for source in ('10.0.0.1', '224.0.0.1', '8.8.8.8/32', '::1'):
             with self.assertRaises(ValueError):

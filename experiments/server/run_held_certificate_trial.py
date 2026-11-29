@@ -74,7 +74,7 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
     cli = arm.resolve_cli()
 
     def record(name, value):
-        prefix = 'reconcile-' + uuid.uuid4().hex + '-' if close else ''
+        prefix = 'reconcile-' + uuid.uuid4().hex + '-' if close and name != 'application-closed' else ''
         with (directory / (prefix + name + '.json')).open('x', encoding='utf-8') as output:
             json.dump(value, output, sort_keys=True)
             output.flush()
@@ -85,6 +85,15 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
                 os.fsync(descriptor)
             finally:
                 os.close(descriptor)
+
+    def closed_proof():
+        proof = {'guest_stopped': True, 'ingress_verified_closed': True, 'attempt': parameters['attempt']}
+        path = directory / 'application-closed.json'
+        if path.exists():
+            ingress.require(json.loads(path.read_text()) == proof, 'Saved terminal proof differs.')
+        else:
+            record('application-closed', proof)
+        return proof
 
     def token():
         result = arm.cached_cli(['account', 'get-access-token', '--subscription', subscription,
@@ -105,7 +114,8 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
         ingress.require(path == nsg, 'ARM write escaped the selected NSG.')
         rules = body['properties']['securityRules']
         if app and len(rules) == 2:
-            ingress.require(not close and time.monotonic() + 15 < deadline,
+            ingress.require(not close and not (directory / 'close-requested.json').exists()
+                            and time.monotonic() + 15 < deadline,
                             'The selected application window has insufficient time remaining.')
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), guest.NoRedirect())
         request = urllib.request.Request(url(path), method='PUT', data=json.dumps(body).encode(), headers={
@@ -157,13 +167,21 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
         return proof
 
     if close:
+        try:
+            with (directory / 'close-requested.json').open('x') as output:
+                json.dump({'attempt': parameters['attempt']}, output)
+                output.flush()
+                os.fsync(output.fileno())
+        except FileExistsError:
+            ingress.require(json.loads((directory / 'close-requested.json').read_text()) ==
+                            {'attempt': parameters['attempt']}, 'Another attempt owns closure.')
         ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance, 'Selected VM changed.')
-        stopped = invoke_guest('stop')
+        invoke_guest('stop')
         intent_file = directory / 'ingress-intent.json'
         if not intent_file.exists():
             ingress.require(ingress.policy(read(nsg), nsg, subnet) == selected_intent()['original'],
                             'Original owned policy is not verified.')
-            return dict(guest_stopped=bool(stopped), ingress_verified_closed=True)
+            return closed_proof()
         saved = json.loads(intent_file.read_text())
         # Reconstruct the only allowed write from current topology and the saved
         # original policy. Never use a caller-supplied URL or an arbitrary NSG body.
@@ -175,11 +193,13 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
         current = ingress.policy(view, nsg, subnet)
         original_outcome = directory / 'ingress-outcome.json'
         verified = current == saved['temporary'] or (
-            original_outcome.exists() and json.loads(original_outcome.read_text()).get('verified_closed') is True)
+            original_outcome.exists() and json.loads(original_outcome.read_text()).get('verified_closed') is True) or (
+            (directory / 'application-closed.json').exists() and
+            json.loads((directory / 'application-closed.json').read_text()).get('attempt') == parameters['attempt'])
         ingress.restore(saved, read, put)
         record('ingress-outcome', {'guest_stopped': True, 'verified_closed': verified})
         ingress.require(verified, 'NSG opening is still uncertain. Preserve the attempt and resolve the Azure operation.')
-        return {'guest_stopped': True, 'ingress_verified_closed': True}
+        return closed_proof()
 
     if app:
         record('application', parameters)
@@ -234,6 +254,9 @@ def run(facts, directory, mode='issue', *, source=None, seconds=None):
         return ingress.run(intent, read, put, lambda: observe(started.get('previous_certificate'), started.get('certificate')), record)
     finally:
         invoke_guest('stop')
+        outcome = directory / 'ingress-outcome.json'
+        if app and outcome.exists() and json.loads(outcome.read_text()).get('verified_closed') is True:
+            closed_proof()
 
 
 if __name__ == '__main__':

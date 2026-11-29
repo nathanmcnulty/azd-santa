@@ -12,6 +12,9 @@ import held_https_readiness as held
 UNIT = 'azd-santa-pilot-https-application.service'
 UNIT_PATH = Path('/run/systemd/system') / UNIT
 
+def cancellation(attempt):
+    return UNIT_PATH.with_name('azd-santa-https-cancel-' + attempt)
+
 
 def source_network(source):
     address = ipaddress.IPv4Address(source)
@@ -39,7 +42,8 @@ def render(request, edge):
     unit = edge.unit_text(request['binary'], config, state, port=443, runtime_max_seconds=seconds-15)
     expiry = request['expires_unix']
     held.require(type(expiry) is int and 0 < expiry < 4102444800, 'Invalid application expiration.')
-    unit = unit.replace('Type=exec', 'Type=exec\nTimeoutStartSec=15', 1)
+    unit = unit.replace('Type=exec', 'Type=exec\nTimeoutStartSec=15\nExecCondition=/usr/bin/test ! -e '
+                        + str(cancellation(attempt)), 1)
     command = request['binary'] + ' run --config ' + str(config)
     # systemd requires doubled dollars for literal shell expansion.
     deadline = (f"""/bin/sh -ec 'remain=$$(({expiry}-$$("/usr/bin/date" +%%s)-5)); """
@@ -73,7 +77,9 @@ def application(request):
     config, data, unit, cert = render(request, edge)
     result = dict(action=request['action'], vm_instance_id=facts['VmInstanceId'])
     ctl = '/usr/bin/systemctl'
+    cancelled = cancellation(request['attempt'])
     if request['action'] == 'start':
+        held.require(not os.path.lexists(cancelled), 'The selected application attempt was cancelled.')
         held.require(datetime.now(timezone.utc).timestamp() + 10 < request['expires_unix'],
                      'The application window deadline has passed.')
         held.observe(request)
@@ -105,6 +111,10 @@ def application(request):
         held.require(held.command(ctl, 'is-active', UNIT) == 'active', 'Application HTTPS did not start.')
         result['certificate'] = certificate
     elif request['action'] == 'stop':
+        try:
+            exclusive(cancelled, b'cancelled\n')
+        except FileExistsError:
+            held.check_file(cancelled, held.sha256(b'cancelled\n'), 0o644)
         if os.path.lexists(UNIT_PATH):
             held.check_file(UNIT_PATH, held.sha256(unit), 0o644)
             held.command(ctl, 'stop', UNIT)
