@@ -76,7 +76,7 @@ def initialize_snapshot_volume(project, configured, run):
         raise ValueError('Native repository ownership was not established')
 
 
-def stage(source, lock_path, destination, image_id, *, https_origin=None):
+def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_env=None):
     require_host()
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink():
@@ -97,7 +97,18 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
     if labels.get('org.opencontainers.image.revision') != COMMIT or labels.get('io.azd-santa.variant') != 'core-experiment':
         raise ValueError('Built image labels do not match the reviewed core experiment')
     lock = json.loads(Path(lock_path).read_text())
-    prepare(source, image_id, lock, destination, 'core-experiment', https_origin=https_origin)
+    entra = None
+    if entra_env is not None:
+        with private_file(Path(entra_env)).open('rb') as stream:
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            raise ValueError('Entra environment exceeds its size limit')
+        pairs = [line.split('=', 1) for line in raw.decode('ascii').splitlines()]
+        entra = dict(pairs)
+        if len(entra) != len(pairs):
+            raise ValueError('Duplicate Entra environment key')
+    options = {'entra': entra} if entra is not None else {}
+    prepare(source, image_id, lock, destination, 'core-experiment', https_origin=https_origin, **options)
     config_dir = destination / 'docker-config'
     config_dir.mkdir(mode=0o700)
     environment['DOCKER_CONFIG'] = str(config_dir)
@@ -224,9 +235,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'lock', 'destination', 'image'):
         parser.add_argument('--' + name, required=True)
+    parser.add_argument('--https-origin')
+    parser.add_argument('--entra-env', type=Path)
     args = parser.parse_args()
     try:
-        stage(args.source, args.lock, args.destination, args.image)
+        stage(args.source, args.lock, args.destination, args.image,
+              https_origin=args.https_origin, entra_env=args.entra_env)
     except Exception:
         print('Private fresh staging failed; preserve files/data and inspect before any retry.', file=sys.stderr)
         raise SystemExit(1)

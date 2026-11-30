@@ -1,0 +1,238 @@
+"""Offline Entra browser contract with synthetic UUIDs and an ephemeral signer."""
+import base64
+from hashlib import sha256
+import os
+from pathlib import Path
+import sys
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import django
+from django.conf import settings
+
+if not settings.configured:
+    settings.configure(SECRET_KEY='synthetic-entra-fixture', INSTALLED_APPS=[
+        'django.contrib.auth', 'django.contrib.contenttypes',
+    ], LOGOUT_REDIRECT_URL='/signed-out/', ROOT_URLCONF=__name__)
+    django.setup()
+
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.views import LogoutView
+from django.core.exceptions import ImproperlyConfigured
+from django.http import HttpResponse
+from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.urls import path
+import jwt
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'experiments/server'))
+import operator_mfa as policy
+
+
+urlpatterns = [
+    path('accounts/login/', lambda request: HttpResponse(), name='login'),
+    path('accounts/logout/', LogoutView.as_view(), name='logout'),
+    path('santa/sync/<path:rest>', lambda request, rest: HttpResponse(), name='sync'),
+]
+ORIGIN = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+TENANT = '11111111-1111-4111-8111-111111111111'
+CLIENT = '22222222-2222-4222-8222-222222222222'
+OPERATOR = '33333333-3333-4333-8333-333333333333'
+AUTHORITY = 'https://login.microsoftonline.com/' + TENANT
+CONFIG = dict(tenant=TENANT, client=CLIENT, operator=OPERATOR, secret='synthetic',
+              authority=AUTHORITY, issuer=AUTHORITY + '/v2.0', origin=ORIGIN)
+JWKS = 'https://login.microsoftonline.com/common/discovery/v2.0/keys'
+
+
+class Session(dict):
+    def flush(self):
+        self.clear()
+
+    def set_expiry(self, seconds):
+        self.seconds = seconds
+
+
+class Entra(SimpleTestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    def setUp(self):
+        self.factory = RequestFactory(HTTP_HOST=ORIGIN.removeprefix('https://'))
+        self.session = Session()
+        username = policy._entra_identity(CONFIG)
+        self.user = SimpleNamespace(pk=1, username=username, email=username + '@example.invalid',
+                                    is_authenticated=True, is_active=True, is_superuser=True,
+                                    is_remote=True, is_service_account=False, has_usable_password=lambda: False,
+                                    get_session_auth_hash=lambda: 'synthetic-hash', last_login=True)
+
+    def request(self, route, data=None, *, method='GET', user=None, secure=True, **headers):
+        request = getattr(self.factory, method.lower())(route, data=data, secure=secure, **headers)
+        request.session = self.session
+        request.user = AnonymousUser() if user is None else user
+        return request
+
+    def start(self):
+        response = policy._entra_start(self.request('/accounts/login/'), CONFIG)
+        params = parse_qs(urlsplit(response.url).query)
+        flow = self.session[policy.OIDC_FLOW]
+        self.assertEqual(params['state'], [flow['state']])
+        self.assertEqual(params['nonce'], [flow['nonce']])
+        self.assertEqual(params['code_challenge_method'], ['S256'])
+        challenge = base64.urlsafe_b64encode(sha256(flow['verifier'].encode()).digest()).rstrip(b'=')
+        self.assertEqual(params['code_challenge'], [challenge.decode()])
+        self.assertEqual(params['redirect_uri'], [ORIGIN + policy.OIDC_CALLBACK])
+        self.assertEqual(params['scope'], ['openid profile'])
+        return flow
+
+    def token(self, flow, **changes):
+        now = int(time.time())
+        claims = dict(iss=CONFIG['issuer'], aud=CLIENT, tid=TENANT, oid=OPERATOR, sub='synthetic',
+                      ver='2.0', nonce=flow['nonce'], roles=[policy.OIDC_ROLE],
+                      exp=now + 120, nbf=now - 1, iat=now - 1)
+        claims.update(changes)
+        return jwt.encode(claims, self.signer, algorithm='RS256', headers={'kid': 'fixture'})
+
+    def response(self, flow, **changes):
+        metadata = {'issuer': CONFIG['issuer'], 'token_endpoint': AUTHORITY + '/oauth2/v2.0/token',
+                    'jwks_uri': JWKS}
+        public = jwt.algorithms.RSAAlgorithm.to_jwk(self.signer.public_key(), as_dict=True)
+        public.update(kid='fixture', use='sig', alg='RS256')
+        return [Mock(status_code=200, json=Mock(return_value=value)) for value in (
+            metadata, {'id_token': self.token(flow, **changes)}, {'keys': [public]},
+        )]
+
+    def exchange(self, http, flow, **changes):
+        responses = self.response(flow, **changes)
+        http.side_effect = [MockContext(response) for response in responses]
+        return policy._entra_exchange(CONFIG, 'synthetic-code', flow)
+
+    def test_configuration_is_explicit_and_rejects_partial_or_cookie_only_setup(self):
+        with patch.dict(os.environ, {}, clear=True):
+            namespace = {}
+            policy._entra_settings(None, namespace)
+            self.assertNotIn('AZD_SANTA_ENTRA', namespace)
+            os.environ['AZD_SANTA_ENTRA_TENANT_ID'] = TENANT
+            with self.assertRaises(ImproperlyConfigured):
+                policy._entra_settings(ORIGIN, namespace)
+            os.environ.update(AZD_SANTA_ENTRA_CLIENT_ID=CLIENT,
+                              AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=OPERATOR,
+                              AZD_SANTA_ENTRA_CLIENT_SECRET='synthetic')
+            for bad in ({'SESSION_COOKIE_SAMESITE': 'Strict'},
+                        {'SESSION_ENGINE': 'django.contrib.sessions.backends.signed_cookies'}):
+                with self.assertRaises(ImproperlyConfigured):
+                    policy._entra_settings(ORIGIN, bad)
+            with self.assertRaises(ImproperlyConfigured):
+                policy._entra_settings(None, namespace)
+            policy._entra_settings(ORIGIN, namespace)
+            self.assertEqual(namespace['AZD_SANTA_ENTRA'], CONFIG)
+
+    @patch('requests.request')
+    def test_code_exchange_and_signed_claim_checks(self, http):
+        flow = self.start()
+        claims = self.exchange(http, flow)
+        self.assertTrue(policy._entra_claims(CONFIG, claims, flow['nonce']))
+        exchange = http.call_args_list[1]
+        self.assertEqual(exchange.args, ('POST', AUTHORITY + '/oauth2/v2.0/token'))
+        form = parse_qs(exchange.kwargs['data'])
+        self.assertEqual(form['code_verifier'], [flow['verifier']])
+        self.assertEqual(form['client_id'], [CLIENT])
+        self.assertEqual(form['redirect_uri'], [ORIGIN + policy.OIDC_CALLBACK])
+        self.assertTrue(all(not call.kwargs['allow_redirects'] for call in http.call_args_list))
+
+    @patch('requests.request')
+    def test_wrong_issuer_audience_and_expiry(self, http):
+        flow = self.start()
+        for field, value in (('iss', AUTHORITY), ('aud', OPERATOR), ('aud', [CLIENT]), ('exp', 1)):
+            with self.subTest(field=field, value=value), self.assertRaises(jwt.PyJWTError):
+                self.exchange(http, flow, **{field: value})
+
+    @patch('requests.request')
+    def test_wrong_nonce_tenant_identity_or_role(self, http):
+        flow = self.start()
+        for field, value in (('nonce', 'different'), ('tid', CLIENT), ('oid', CLIENT),
+                             ('roles', []), ('roles', policy.OIDC_ROLE)):
+            with self.subTest(field=field, value=value):
+                self.assertFalse(policy._entra_claims(CONFIG, self.exchange(http, flow, **{field: value}),
+                                                      flow['nonce']))
+
+    @patch.object(policy, '_cache_add', return_value=False)
+    @patch.object(policy, '_entra_exchange')
+    def test_wrong_stale_and_consumed_state_skip_token_exchange(self, exchange, claim):
+        for case in ('wrong', 'stale', 'used', 'duplicate'):
+            with self.subTest(case=case):
+                flow = self.start()
+                if case == 'stale':
+                    flow['issued'] -= policy.OIDC_FLOW_SECONDS
+                state = 'wrong' if case == 'wrong' else flow['state']
+                states = [state, state] if case == 'duplicate' else [state]
+                request = self.request(policy.OIDC_CALLBACK, {'state': states, 'code': 'synthetic'})
+                self.assertEqual(policy._entra_callback(request, CONFIG).status_code, 403)
+                self.assertNotIn(policy.OIDC_FLOW, self.session)
+        exchange.assert_not_called()
+        claim.assert_called_once()
+
+    @override_settings(AZD_SANTA_ENTRA=CONFIG, ALLOWED_HOSTS=[ORIGIN.removeprefix("https://")])
+    def test_bound_session_origin_expiry_logout_and_anonymous_sync(self):
+        downstream = Mock(side_effect=lambda request: HttpResponse('downstream'))
+        middleware = policy.RequireOperatorMFA(downstream)
+        with patch.object(policy, 'check_security_store'), patch.object(policy, '_cache_add', return_value=True), \
+                patch.object(policy, '_store_operation', return_value=True), patch('requests.request') as http, \
+                patch('django.contrib.auth.login', side_effect=self.attach_user), \
+                patch.object(policy, 'get_user_model') as model:
+            flow = self.start()
+            http.side_effect = [MockContext(response) for response in self.response(flow)]
+            model.return_value.objects.get_or_create.return_value = (self.user, True)
+            params = {'state': flow['state'], 'code': 'synthetic', 'next': 'https://example.invalid'}
+            callback = middleware(self.request(policy.OIDC_CALLBACK, params))
+            self.assertEqual(callback.url, '/')
+            self.assertEqual(callback['Cache-Control'], 'no-store')
+            self.assertNotIn('mfa_authenticated', self.session)
+            self.assertNotIn(policy.OIDC_FLOW, self.session)
+            self.assertTrue(policy.entra_enrollment_evidence(self.user, ORIGIN))
+            self.assertFalse(policy.entra_enrollment_evidence(self.user, 'https://example.invalid'))
+            self.assertTrue(policy._entra_session(self.request('/', user=self.user), CONFIG))
+            self.assertFalse(policy._entra_session(self.request('/', user=self.user, secure=False), CONFIG))
+            self.session[policy.OIDC_PROOF]['expires'] = 1
+            self.assertFalse(policy._entra_session(self.request('/', user=self.user), CONFIG))
+
+            request = self.request('/accounts/logout/', method='POST', user=self.user)
+            request._dont_enforce_csrf_checks = True
+            middleware = policy.RequireOperatorMFA(LogoutView.as_view())
+            response = middleware(request)
+            self.assertEqual(response.url, '/signed-out/')
+            self.assertEqual(self.session, {})
+
+            self.assertEqual(policy.RequireOperatorMFA(downstream)(
+                self.request('/santa/sync/synthetic')).content, b'downstream')
+
+    @staticmethod
+    def attach_user(request, user, backend):
+        request.session['_auth_user_backend'] = backend
+
+    @override_settings(AZD_SANTA_ENTRA=CONFIG, ALLOWED_HOSTS=[ORIGIN.removeprefix("https://")])
+    def test_local_recovery_and_readiness_keep_existing_route(self):
+        policy_middleware = policy.RequireOperatorMFA(lambda request: HttpResponse('local'))
+        with patch.object(policy, 'check_security_store'):
+            self.assertEqual(policy_middleware(self.request('/accounts/login/')).status_code, 302)
+            self.assertEqual(policy_middleware(self.request('/accounts/login/?recovery=1')).content, b'local')
+            self.assertEqual(policy_middleware(self.request('/accounts/login/', secure=False)).content, b'local')
+            self.assertEqual(policy_middleware(self.request(policy.OIDC_CALLBACK, secure=False)).status_code, 403)
+
+
+class MockContext:
+    def __init__(self, response):
+        self.response = response
+
+    def __enter__(self):
+        return self.response
+
+    def __exit__(self, *_):
+        pass
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -121,9 +121,10 @@ class FreshOrigin(unittest.TestCase):
     def test_real_settings_hook_consumes_profile_and_preserves_private_defaults(self):
         path = Path(installer.__file__).with_name('operator_mfa.py')
         tree = ast.parse(path.read_bytes())
-        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'install_policy')
+        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+                     and n.name in {'install_policy', '_entra_settings'}]
         scope = dict(os=os, re=re, ImproperlyConfigured=ValueError)
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), 'exec'), scope)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), scope)
         def settings():
             return dict(CACHES={'default': {'LOCATION': 'redis://redis:6379/1'}},
                 MIDDLEWARE=['realms.middlewares.realm_session_middleware'])

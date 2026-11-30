@@ -148,8 +148,11 @@ def check_runtime(request):
     policy.check_security_store()
     _, User, TOTP, WebAuthn, *_ = models()
     user = User.objects.get(username=request['operator_username'], is_active=True, is_superuser=True)
-    need(user.last_login is not None and (TOTP.objects.filter(user=user).exists()
-                                        or WebAuthn.objects.filter(user=user).exists()))
+    if user.is_remote:
+        need(policy.entra_enrollment_evidence(user, request['origin']))
+    else:
+        need(user.last_login is not None and (TOTP.objects.filter(user=user).exists()
+                                            or WebAuthn.objects.filter(user=user).exists()))
 
 
 def projection(request):

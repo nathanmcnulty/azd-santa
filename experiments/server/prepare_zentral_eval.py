@@ -19,6 +19,7 @@ SOURCE_HASHES = {
     'LICENSE': '00f43b4775da6dcbe63d20b3b2c36e616f35af5595d02c590278e75d9d86793c',
     'conf/start/zentral/base.json': 'ffd5c071c63d15ca5c529d522855345de814e8473f493eb973d2487aa7c44c2a',
 }
+ENTRA_ENV = {'AZD_SANTA_ENTRA_' + key for key in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET')}
 DEPENDENCIES = ('postgres', 'redis', 'rabbitmq', 'elasticsearch')
 DIGEST_REF = re.compile(r'[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}')
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}')
@@ -39,12 +40,18 @@ def json_text(value):
     return json.dumps(value, indent=2, sort_keys=True) + '\n'
 
 
-def prepare(source, image, lock, destination, variant='upstream-evaluation', *, app_profile=None, https_origin=None):
+def prepare(source, image, lock, destination, variant='upstream-evaluation', *, app_profile=None, https_origin=None, entra=None):
     if https_origin is not None and (type(https_origin) is not str or not re.fullmatch(
             r'https://santa-[a-f0-9]{16}-[a-z0-9-]{2,32}-vm\.[a-z0-9]{2,32}\.cloudapp\.azure\.com', https_origin)):
         raise ValueError('Canonical selected HTTPS origin required')
     if https_origin is not None and variant != 'core-experiment':
         raise ValueError('Fresh HTTPS origin requires the maintained core profile')
+    if entra is not None and (
+            https_origin is None or not isinstance(entra, dict) or set(entra) != ENTRA_ENV
+            or any(not isinstance(value, str) or not re.fullmatch(
+                r'[A-Za-z0-9_.~-]{1,512}' if key.endswith('_SECRET') else r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',
+                value) for key, value in entra.items())):
+        raise ValueError('Complete Entra configuration requires a selected core HTTPS origin')
     if variant not in ('upstream-evaluation', 'core-experiment'):
         raise ValueError('Unknown evaluation image variant')
     if app_profile is None:
@@ -145,6 +152,8 @@ def prepare(source, image, lock, destination, variant='upstream-evaluation', *, 
             'volumes': ['./conf:/zentral-eval-conf:ro', 'media_data:/var/zentral'],
             'depends_on': ['db', 'redis', 'rabbitmq', 'elastic'],
         }
+    if entra is not None:
+        services['web']['env_file'].append('./entra.env')
     services['web']['ports'] = ['127.0.0.1:8000:8000']
     compose = {'name': 'santa-zentral-eval-' + secrets.token_hex(6), 'services': services,
                'volumes': {name: {} for name in (
@@ -161,6 +170,8 @@ def prepare(source, image, lock, destination, variant='upstream-evaluation', *, 
     (destination / 'conf/base.json').chmod(0o644)
     for filename, values in (('db.env', database), ('rabbitmq.env', broker), ('runtime.env', runtime)):
         write_new(destination / filename, ''.join(f'{key}={value}\n' for key, value in values.items()))
+    if entra is not None:
+        write_new(destination / 'entra.env', ''.join(f'{key}={value}\n' for key, value in sorted(entra.items())))
     if split_roles:
         migration = {**runtime, 'POSTGRES_USER': database['POSTGRES_USER'],
                      'POSTGRES_PASSWORD': database['POSTGRES_PASSWORD']}

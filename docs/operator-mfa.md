@@ -61,6 +61,65 @@ password reset alone never resets MFA. Its later private acceptance is recorded
 in [operator recovery](operator-recovery.md). The customer `azd` bootstrap and
 private setup-link delivery flow remain separate implementation work.
 
+
+## Entra operator onboarding
+
+The private community core can use a single-tenant Microsoft Entra web application
+for the selected HTTPS origin. Use the ShareMyLab tenant and a disposable user
+for rehearsal. The Entra app requires a **Web** redirect URI of
+`https://<selected-host>/accounts/entra/callback/`, a confidential client secret,
+and a user app role with value `Santa.Operator`. Require enterprise application
+assignment and assign that role to the selected user's object ID. The portal
+requests `openid profile`. Enforce the intended sign-in policy in Entra.
+
+Build the updated community core image. On the private staging host, use the
+existing fresh staging command with `--https-origin` and `--entra-env`. Supply
+an absolute path to a root-owned mode-0600 file with these four literal keys.
+The three IDs are lowercase UUIDs. Supply the client secret through the private
+file and keep it out of command lines, logs and source control.
+
+```dotenv
+AZD_SANTA_ENTRA_TENANT_ID=<tenant UUID>
+AZD_SANTA_ENTRA_CLIENT_ID=<application client UUID>
+AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=<assigned user object UUID>
+AZD_SANTA_ENTRA_CLIENT_SECRET=<client secret value>
+```
+
+Staging copies the settings into a private, web-only `entra.env` file. Its
+contents are bound by the private runtime service manifest. Use the existing
+admission and bounded HTTPS setup for the selected runtime. Open
+`/accounts/login/` on that origin to sign in. Successful sign-in creates an
+operator record named `entra-<tenant UUID>-<user object UUID>` with an unusable
+password and a record address of that name followed by `@example.invalid`.
+The `Santa.Operator` role and exact object ID together authorize the one
+pilot administrator. Existing local operators retain their own identities.
+The browser session expires at the earlier of token expiry and one hour.
+The portal's normal POST sign-out discards the Santa session. The next Entra
+sign-in requires a fresh sign-in prompt.
+
+Use that record name and address for the operator identity in the existing
+one-device enrollment command. The remote operator must sign in to the
+selected runtime before enrollment. The worker checks a short-lived record in
+the same guarded security store before it can create the Monitor enrollment.
+The existing deployment binding and encrypted recipient checks still apply.
+
+For recovery, `/accounts/login/?recovery=1` opens the local password and MFA
+form. Keep the tested local recovery path available during migration. For
+rollback, quiesce the private runtime and use the previously validated
+local-only generation, or rebuild the runtime binding without the four Entra
+settings and recreate the web container. Do not edit a running generation's
+bound files in place. Verify local MFA, session rejection for the remote
+identity, and device-sync behavior before reopening the bounded listener.
+Revoke the rehearsal secret and remove the disposable assignment, enterprise
+application, registration, and user once verification is complete. Confirm
+absence and remove owner-private rehearsal files.
+
+Recovery ciphertext custody is separate from this browser flow. For a
+synthetic rehearsal, use a disposable recovery recipient and deliver its
+passphrase through separate operator-controlled local storage. Keep the
+ciphertext, recipient material and passphrase out of test logs and source
+control.
+
 ## Actual private request acceptance, 2026-11-06
 
 The 137-test offline suite passed. The real image
