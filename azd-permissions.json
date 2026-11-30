@@ -390,7 +390,7 @@
         { "path": "experiments/server/private_install_transport.py", "sha256": "04d3c6e2df4034983ab63308531c094e017faad6b4d6328dc8cfad90b40bc7af" },
         { "path": "experiments/server/prepare_held_https.py", "sha256": "acbf1b485462cd86bfce98fe3f7b4d8cbb8c822ce73306cd4971d05aa42d7a3e" },
         { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "e45c46392b5b2b95b00c7ee250817acff904b0991c3c8fc823d7a7d4588f4418" },
-        { "path": "experiments/server/stage_runtime.py", "sha256": "a10b700e421fc8280665ec4ff2c995a9b635578d8bfd5c90089f96aab191f6fb" },
+        { "path": "experiments/server/stage_runtime.py", "sha256": "002e64db36bdc5836dc2b9f413a1c602bee7c3f1ffbacbbba03fdaab47b37180" },
         { "path": "experiments/server/operator_mfa.py", "sha256": "299c9fde0ab7484c9fbdf412eec3829996be3d7ce54e22c6d7488a5b315a6756" }
       ]
     },
