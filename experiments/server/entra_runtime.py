@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import types
+import uuid
 
 GROUP = 1999
 CONTROLLER_SHA256 = 'f0a8961f64e48471eed71757805ae4e29ee080aef30c6ab9ec040eafaf443099'
@@ -61,6 +62,20 @@ def verify_credential(compose, services, checked_path):
         raise ValueError('Entra credential checksum differs')
 
 
+def helper_compose(data):
+    # One-off management commands need base.json, never the credential mount.
+    web = {**data['services']['web']}
+    web.pop('group_add')
+    web['env_file'] = ['./runtime.env']
+    web['volumes'] = ['./conf/base.json:/zentral-eval-conf/base.json:ro', 'media_data:/var/zentral']
+    return {**data, 'services': {**data['services'], 'web': web}}
+
+
+def helper_command(docker, compose, config, project):
+    return docker + ['compose', '--project-name', project, '--project-directory',
+                     str(compose.parent), '-f', str(config)]
+
+
 def admit(runtime, pinned, selected):
     pinned.load_manifest(runtime.manifest_path, runtime.digest)
     verify_credential(Path(runtime.binding['compose']), runtime.data['services'], pinned.checked_path)
@@ -92,7 +107,18 @@ def runtime_type(pinned):
 
         def oneoff(self, label, args, timeout=60):
             self.check_entra()
-            return super().oneoff(label, args, timeout)
+            compose = Path(self.binding['compose'])
+            config = self.evidence / 'entra-management-compose.json'
+            if not config.exists():
+                pinned.private_write(config, helper_compose(self.data))
+            command = helper_command(pinned.DOCKER, compose, config, self.project)
+            name = 'santa-runtime-check-' + uuid.uuid4().hex
+            self.helpers.add(name)
+            try:
+                return self.call(label, command + ['run', '--rm', '--no-deps', '--pull', 'never',
+                                 '--name', name, '--entrypoint', 'python', 'web', *args], timeout=timeout)
+            finally:
+                self.stop_helpers()
 
         def start_ids(self, label, names):
             self.check_entra()
@@ -106,12 +132,19 @@ def install(pinned, script, manifest, digest):
     verify_credential(Path(binding['compose']), data['services'], pinned.checked_path)
     raw = pinned.unit_text(script, manifest, digest).encode()
     unit = pinned.UNIT
-    descriptor = os.open(unit, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-    with os.fdopen(descriptor, 'wb') as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
-    pinned.sync_directory(unit.parent)
+    try:
+        descriptor = os.open(unit, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except FileExistsError:
+        info = unit.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+                or unit.read_bytes() != raw):
+            raise ValueError('Existing service differs; deliberate upgrade required') from None
+    else:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        pinned.sync_directory(unit.parent)
     subprocess.run(['systemctl', 'daemon-reload'], check=True, capture_output=True, timeout=30)
     subprocess.run(['systemctl', 'enable', '--now', unit.name], check=True, capture_output=True, timeout=450)
 

@@ -117,7 +117,7 @@ def reject_plugin_overrides():
 def load_stage(bundle):
     # Isolated Python does not search the uploaded bundle directory. Register
     # each verified dependency before stage() imports its worker hash contract.
-    for name in ('prepare_zentral_eval', 'prepare_database_roles', 'runtime_service'):
+    for name in ('prepare_zentral_eval', 'prepare_database_roles', 'runtime_service', 'entra_runtime'):
         load(bundle, name)
     return load(bundle, 'stage_runtime')
 
@@ -130,8 +130,14 @@ def activate_runtime(bundle, compose, work):
                                    'sealed': 'sealed_setup.py', 'admission': 'santa_admission.py'}.items()}
     manifest = runtime.prepare(compose, work / 'runtime-service', policies)
     digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
-    runtime.Runtime(manifest, digest).bind_admission_fresh()
-    runtime.install_unit(manifest, digest, enable_now=True)
+    supervisor = runtime.Runtime(manifest, digest)
+    supervisor.bind_admission_fresh()
+    if './entra.env' in supervisor.data['services']['web'].get('env_file', []):
+        entra = load(bundle, 'entra_runtime')
+        script = runtime.checked_path(bundle / 'entra_runtime.py')
+        entra.install(runtime, script, manifest, digest)
+    else:
+        runtime.install_unit(manifest, digest, enable_now=True)
 
 
 class InstallFailure(ValueError):

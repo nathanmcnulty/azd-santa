@@ -496,14 +496,43 @@ class EntraStartup(unittest.TestCase):
             self.runtime.backing_data()
         backing.assert_called_once_with()
 
-    def test_enabling_unit_selects_qualified_entry_point(self):
+    def test_supervisor_management_job_receives_only_base_config(self):
+        self.runtime.evidence = self.runtime.manifest_path.parent
+        self.runtime.helpers = set()
+        self.runtime.stop_helpers = Mock()
+        self.runtime.data['services']['web']['volumes'] = ['./conf:/zentral-eval-conf:ro',
+                                                           'media_data:/var/zentral']
+
+        def run(label, args, **kwargs):
+            if label != 'schema-check':
+                return self.docker(label, args, **kwargs)
+            self.assertEqual(args[args.index('--project-directory') + 1], str(self.runtime.evidence))
+            web = json.loads(Path(args[args.index('-f') + 1]).read_text())['services']['web']
+            self.assertEqual(web['env_file'], ['./runtime.env'])
+            self.assertNotIn('group_add', web)
+            self.assertEqual(web['volumes'], ['./conf/base.json:/zentral-eval-conf/base.json:ro',
+                                              'media_data:/var/zentral'])
+
+        self.runtime.call.side_effect = run
+        self.runtime.oneoff('schema-check', ['server/manage.py', 'check'])
+        self.runtime.stop_helpers.assert_called_once_with()
+
+    def test_enabling_unit_selects_qualified_entry_point_and_retries_reload(self):
         with patch.object(service, 'ROOT', self.runtime.manifest_path.parent), \
                 patch.object(service, 'UNIT', self.runtime.manifest_path.with_suffix('.service')), \
                 patch.object(service, 'load_manifest', return_value=(self.runtime.binding, self.runtime.data)), \
                 patch.object(entra_runtime.subprocess, 'run') as systemctl:
             script = service.ROOT / 'entra_runtime.py'
-            entra_runtime.install(service, script, self.runtime.manifest_path, self.runtime.digest)
-            self.assertIn(f'ExecStart=/usr/bin/python3 -I {script} run ', service.UNIT.read_text())
+            systemctl.side_effect = subprocess.CalledProcessError(1, 'systemctl')
+            with self.assertRaises(subprocess.CalledProcessError):
+                entra_runtime.install(service, script, self.runtime.manifest_path, self.runtime.digest)
+            raw = service.UNIT.read_text()
+            self.assertIn(f'ExecStart=/usr/bin/python3 -I {script} run ', raw)
+            unit_metadata = SimpleNamespace(st_uid=0, st_mode=0o100644)
+            systemctl.side_effect = None
+            with patch.object(Path, 'lstat', return_value=unit_metadata):
+                entra_runtime.install(service, script, self.runtime.manifest_path, self.runtime.digest)
+            self.assertEqual(service.UNIT.read_text(), raw)
             self.assertEqual(systemctl.call_args.args[0], ['systemctl', 'enable', '--now', service.UNIT.name])
 
 

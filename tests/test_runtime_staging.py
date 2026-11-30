@@ -73,6 +73,12 @@ class Staging(unittest.TestCase):
         self.assertEqual(args[:3], runtime.DOCKER)
         self.assertFalse(any(key.startswith(('COMPOSE_', 'DOCKER_')) for key in kwargs['env'] if key != 'DOCKER_CONFIG'))
         output, status = '', 0
+        if 'compose' in args and 'run' in args and args[-1] != '--help' and (self.destination / 'entra.env').exists():
+            job = json.loads(Path(args[args.index('-f') + 1]).read_text())['services']['web']
+            self.assertEqual(job['env_file'], ['./runtime.env'])
+            self.assertNotIn('group_add', job)
+            self.assertEqual(job['volumes'], ['./conf/base.json:/zentral-eval-conf/base.json:ro',
+                                              'media_data:/var/zentral'])
         if args[3:5] == ['image', 'inspect']:
             labels = {'org.opencontainers.image.revision': runtime.COMMIT, 'io.azd-santa.variant': 'core-experiment'}
             output = json.dumps([{'Id': self.image, 'Config': {'Labels': {} if self.failure == 'image-label' else labels}}])
@@ -209,14 +215,30 @@ class Staging(unittest.TestCase):
         self.assertEqual(stops, [runtime.DOCKER + ['stop', '--time', '5', 'c' * 64]])
         self.assertFalse((self.destination / 'stage-receipt.json').exists())
 
-    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
-    def test_entra_secret_is_local_to_web_config_and_absent_from_failure_evidence(self):
+    def entra_input(self):
         path = self.generated.root / 'source-entra.env'
         path.write_text(
             'AZD_SANTA_ENTRA_TENANT_ID=11111111-1111-4111-8111-111111111111\n'
             'AZD_SANTA_ENTRA_CLIENT_ID=22222222-2222-4222-8222-222222222222\n'
             'AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=33333333-3333-4333-8333-333333333333\n'
             'AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret\n')
+        return path
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
+    def test_entra_fresh_staging_creates_stopped_apps_after_credential_free_jobs(self):
+        info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        with patch.object(entra_runtime.os, 'fstat', return_value=info):
+            receipt = self.run_stage(https_origin=origin, entra_env=self.entra_input())
+        self.assertFalse(receipt['listener_started'])
+        self.assertIn(['operator_security_store', 'fresh'], [args[-2:] for args in self.calls])
+        self.assertEqual(self.calls[-1][-8:], ['create', '--no-build', '--no-recreate', '--pull', 'never',
+                                              'web', 'workers', 'celery'])
+        self.assertEqual(Path(self.calls[-1][self.calls[-1].index('-f') + 1]), self.destination / 'compose.json')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
+    def test_entra_secret_is_local_to_web_config_and_absent_from_failure_evidence(self):
+        path = self.entra_input()
         self.failure = 'timeout'
         origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
         info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)

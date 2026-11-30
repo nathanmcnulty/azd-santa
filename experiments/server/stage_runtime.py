@@ -126,13 +126,17 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     environment['DOCKER_CONFIG'] = str(config_dir)
     compose_path = private_file(destination / 'compose.json')
     configured = json.loads(compose_path.read_text())
-    if entra is not None:
-        from entra_runtime import verify_credential
-        verify_credential(compose_path, configured['services'], checked_credential_path)
     project = configured['name']
     if not re.fullmatch(r'santa-zentral-eval-[a-f0-9]{12}', project):
         raise ValueError('Generated project identity mismatch')
     compose = DOCKER + ['compose', '--project-name', project, '-f', str(compose_path)]
+    jobs = compose
+    if entra is not None:
+        from entra_runtime import helper_command, helper_compose, verify_credential
+        verify_credential(compose_path, configured['services'], checked_credential_path)
+        job_config = config_dir / 'entra-management-compose.json'
+        write_private(job_config, helper_compose(configured))
+        jobs = helper_command(DOCKER, compose_path, job_config, project)
     files = {}
     for filename in ('db.env', 'runtime.env', 'migration.env'):
         path = private_file(destination / filename)
@@ -202,7 +206,7 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     wait('broker', compose + ['exec', '-T', 'rabbitmq', 'rabbitmq-diagnostics', '-q', 'check_running'])
     wait('redis', compose + ['exec', '-T', 'redis', 'redis-cli', 'PING'], expected='PONG')
     search = "import json,urllib.request; o=urllib.request.build_opener(urllib.request.ProxyHandler({})); r=json.load(o.open('http://elastic:9200/_cluster/health?wait_for_status=yellow&timeout=5s',timeout=8)); assert not r['timed_out'] and r['status'] in ('yellow','green')"
-    wait('search', compose + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', '-c', search])
+    wait('search', jobs + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', '-c', search])
     evidence = destination / 'database-initialization'
     evidence.mkdir(mode=0o700)
     binding = dict(scope='fresh-private-database-initialization', image=image_id, project=project,
@@ -212,7 +216,7 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     write_private(evidence / 'binding.json', binding)
     name = 'santa-db-initialize-' + uuid.uuid4().hex
     try:
-        run('initialize', compose + ['run', '--rm', '--no-deps', '--pull', 'never', '--name', name,
+        run('initialize', jobs + ['run', '--rm', '--no-deps', '--pull', 'never', '--name', name,
             '--user', '0', '--env-from-file', str(destination / 'migration.env'),
             '--volume', str(destination / 'runtime.env') + ':/run/azd-runtime.env:ro',
             '--volume', str(evidence) + ':/run/azd-db-init:rw', '--entrypoint', 'python',
@@ -240,10 +244,14 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     if complete.get('scope') != 'fresh-database-initialization' or complete.get('state') != 'runtime-role-checked':
         raise RuntimeError('Initialization completion receipt missing or invalid; inspect privately')
     # All remaining jobs inherit only the normal runtime environment.
-    manage = compose + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', 'server/manage.py']
+    manage = jobs + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', 'server/manage.py']
     run('runtime-authority', manage + ['operator_database', 'check'])
     run('django-check', manage + ['check'])
     run('store-import-check', manage + ['shell', '--no-imports', '-c', "import importlib; importlib.import_module('zentral.core.stores.provisioning')"])
+    if entra is not None:
+        run('fresh-security-store', manage + ['operator_security_store', 'fresh'])
+        run('create-app-containers', compose + ['create', '--no-build', '--no-recreate', '--pull', 'never',
+                                               'web', 'workers', 'celery'])
     result = dict(scope='private-synthetic-database-staging-only', image_id=image_id, upstream_commit=COMMIT,
                   compose_sha256=binding['compose_sha256'], database_initialization='runtime-role-checked',
                   listener_started=False, limitation='No security-store admission, live role harness, operator/browser or sync acceptance')

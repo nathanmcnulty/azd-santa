@@ -88,9 +88,10 @@ AZD_SANTA_ENTRA_CLIENT_SECRET=<client secret value>
 Staging writes the credential to a protected file inside the read-only
 application configuration mount. Only the web container receives the group
 that can read the credential. The web-only `entra.env` contains the IDs
-and credential hash. The runtime manifest binds that file. Create the stopped
-app containers and prepare and bind the manifest using the existing fresh
-admission procedure. Install and start the Entra supervisor with the exact
+and credential hash. Entra staging initializes the fresh security store and
+creates the stopped app containers. Its management jobs receive only the
+non-credential configuration. Prepare and bind the manifest using the
+existing fresh admission procedure. Install and start the Entra supervisor with the exact
 manifest path and SHA-256 from that procedure:
 
 ```sh
