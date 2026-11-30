@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'experiments/server'))
+import entra_runtime
 import runtime_service as service
 
 
@@ -417,6 +418,93 @@ class Lifecycle(unittest.TestCase):
         (data / 'appendonly.aof.1.incr.aof').unlink()
         with self.assertRaises((OSError, ValueError)):
             service.check_redis_data(root)
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Entra admission uses Linux file metadata and Docker')
+class EntraStartup(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        (root / 'conf').mkdir()
+        secret = b'synthetic-test-secret'
+        (root / 'conf/entra-secret').write_bytes(secret)
+        digest = service.sha(secret)
+        (root / 'entra.env').write_text(''.join(
+            f'{key}={digest if key == entra_runtime.DIGEST_KEY else "synthetic"}\n'
+            for key in sorted(entra_runtime.WEB_ENV)))
+        self.runtime = object.__new__(entra_runtime.runtime_type(service))
+        self.runtime.manifest_path = root / 'manifest.json'
+        self.runtime.digest = 'a' * 64
+        self.runtime.binding = {'compose': str(root / 'compose.json')}
+        self.runtime.project = 'santa-zentral-eval-000000000000'
+        self.runtime.command = service.DOCKER + ['compose', '-f', self.runtime.binding['compose']]
+        self.runtime.stopping = False
+        self.runtime.data = {'services': {name: {'image': 'image'} for name in (*service.APPS, *service.DEPENDENCIES)}}
+        self.runtime.data['services']['web'].update(
+            group_add=['1999'], env_file=['./runtime.env', './entra.env'])
+        self.runtime.images = {'image': {'Id': 'sha256:' + 'a' * 64}}
+        self.selected = {name: f'{i:064x}' for i, name in enumerate(self.runtime.data['services'])}
+        self.rows = [{'id': cid, 'image': self.runtime.images['image']['Id'], 'project': self.runtime.project,
+                      'service': name, 'oneoff': 'False', 'groups': ['1999'] if name == 'web' else None}
+                     for name, cid in self.selected.items()]
+        self.runtime.inspect = Mock(return_value=self.selected)
+        self.runtime.container_generation = Mock(return_value={'container_ids': self.selected})
+        self.runtime.call = Mock(side_effect=self.docker)
+        self.metadata = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        for mock in (patch.object(service, 'load_manifest'), patch.object(service, 'checked_path', side_effect=lambda p, **_: p),
+                     patch.object(entra_runtime.os, 'fstat', return_value=self.metadata)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def docker(self, label, args, **kwargs):
+        if label == 'entra-container-groups':
+            self.assertEqual(args, service.DOCKER + ['inspect', '--format', entra_runtime.READBACK, *self.selected.values()])
+            self.assertIs(kwargs['record'], False)
+            return SimpleNamespace(stdout='\n'.join(map(json.dumps, self.rows)))
+        self.assertIn(label, ('close-admission', 'compose-config'))
+
+    def assert_start_blocked(self, message):
+        with patch.object(service.Runtime, 'backing_data') as backing:
+            with self.assertRaisesRegex(ValueError, message):
+                self.runtime.start()
+        backing.assert_not_called()
+        calls = self.runtime.call.call_args_list
+        self.assertEqual(calls[0].args[0], 'close-admission')
+        self.assertEqual(calls[0].args[1][-3:], [self.selected[name] for name in service.APPS])
+        self.assertFalse(any(call.args[1][3] in ('start', 'run') for call in calls))
+
+    def test_matching_hash_with_world_readable_credential_blocks_start(self):
+        self.metadata.st_mode = 0o100444
+        self.assert_start_blocked('credential metadata')
+
+    def test_unexpected_worker_or_celery_group_blocks_start(self):
+        for name in ('workers', 'celery'):
+            with self.subTest(service=name):
+                row = next(row for row in self.rows if row['service'] == name)
+                row['groups'] = ['1999']
+                self.runtime.call.reset_mock()
+                self.assert_start_blocked('container group')
+                row['groups'] = None
+
+    def test_declared_group_drift_blocks_start(self):
+        self.runtime.data['services']['workers']['group_add'] = ['1999']
+        self.assert_start_blocked('web-only credential')
+
+    def test_exact_credential_and_groups_allow_backing_data_check(self):
+        with patch.object(service.Runtime, 'backing_data') as backing:
+            self.runtime.backing_data()
+        backing.assert_called_once_with()
+
+    def test_enabling_unit_selects_qualified_entry_point(self):
+        with patch.object(service, 'ROOT', self.runtime.manifest_path.parent), \
+                patch.object(service, 'UNIT', self.runtime.manifest_path.with_suffix('.service')), \
+                patch.object(service, 'load_manifest', return_value=(self.runtime.binding, self.runtime.data)), \
+                patch.object(entra_runtime.subprocess, 'run') as systemctl:
+            script = service.ROOT / 'entra_runtime.py'
+            entra_runtime.install(service, script, self.runtime.manifest_path, self.runtime.digest)
+            self.assertIn(f'ExecStart=/usr/bin/python3 -I {script} run ', service.UNIT.read_text())
+            self.assertEqual(systemctl.call_args.args[0], ['systemctl', 'enable', '--now', service.UNIT.name])
 
 
 if __name__ == '__main__':

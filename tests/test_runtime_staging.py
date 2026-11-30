@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'experiments/server'))
 import lock_dependencies as dependencies
+import entra_runtime
 import stage_runtime as runtime
 import test_zentral_eval as generated
 
@@ -217,8 +219,10 @@ class Staging(unittest.TestCase):
             'AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret\n')
         self.failure = 'timeout'
         origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
-        with self.assertRaisesRegex(RuntimeError, 'timed out'):
-            self.run_stage(https_origin=origin, entra_env=path)
+        info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        with patch.object(entra_runtime.os, 'fstat', return_value=info):
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                self.run_stage(https_origin=origin, entra_env=path)
         services = json.loads((self.destination / 'compose.json').read_text())['services']
         self.assertEqual([name for name, service in services.items()
                           if './entra.env' in service.get('env_file', [])], ['web'])

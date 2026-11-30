@@ -88,9 +88,22 @@ AZD_SANTA_ENTRA_CLIENT_SECRET=<client secret value>
 Staging writes the credential to a protected file inside the read-only
 application configuration mount. Only the web container receives the group
 that can read the credential. The web-only `entra.env` contains the IDs
-and credential hash. The runtime manifest binds that file, and the web process
-checks the credential hash before startup. Use the existing
-admission and bounded HTTPS setup for the selected runtime. Open
+and credential hash. The runtime manifest binds that file. Create the stopped
+app containers and prepare and bind the manifest using the existing fresh
+admission procedure. Install and start the Entra supervisor with the exact
+manifest path and SHA-256 from that procedure:
+
+```sh
+sudo python3 -I /var/lib/azd-santa-qualification/<bundle>/entra_runtime.py install \
+  --manifest <absolute-manifest-path> --sha256 <manifest-sha256>
+```
+
+Include `entra_runtime.py` alongside the reviewed runtime controller and its
+helpers in the root-owned qualification bundle. Use this entry point for
+Entra runtime installation. On startup and restart, it verifies the root-owned
+mode-0440 credential and bound hash, and checks the declared and actual
+supplemental groups of the exact container generation before starting the
+application. Use the existing bounded HTTPS setup for the selected runtime. Open
 `/accounts/login/` on that origin to sign in. Successful sign-in creates an
 operator record named `entra-<tenant UUID>-<user object UUID>` with an unusable
 password and a record address of that name followed by `@example.invalid`.

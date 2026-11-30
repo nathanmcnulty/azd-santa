@@ -49,6 +49,13 @@ def private_file(path):
     return path
 
 
+def checked_credential_path(path, *, private):
+    if private:
+        return private_file(path)
+    private_directory(path.parent)
+    return path  # The credential gate opens without following the final link.
+
+
 def require_host():
     if sys.platform != 'linux' or os.geteuid() != 0:
         raise ValueError('Fresh staging requires the selected privileged Linux host')
@@ -119,6 +126,9 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     environment['DOCKER_CONFIG'] = str(config_dir)
     compose_path = private_file(destination / 'compose.json')
     configured = json.loads(compose_path.read_text())
+    if entra is not None:
+        from entra_runtime import verify_credential
+        verify_credential(compose_path, configured['services'], checked_credential_path)
     project = configured['name']
     if not re.fullmatch(r'santa-zentral-eval-[a-f0-9]{12}', project):
         raise ValueError('Generated project identity mismatch')
