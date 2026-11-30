@@ -29,7 +29,7 @@ class Staging(unittest.TestCase):
         self.failure = None
         self.search_attempts = 0
 
-    def run_stage(self):
+    def run_stage(self, **options):
         def prepare(*args, **kwargs):
             with patch.dict(generated.generator.SOURCE_HASHES, self.generated.hashes, clear=True):
                 generated.generator.prepare(*args, **kwargs)
@@ -39,7 +39,7 @@ class Staging(unittest.TestCase):
                 patch.object(runtime, 'initialize_snapshot_volume') as snapshot_volume, \
                 patch.object(runtime, 'prepare', side_effect=prepare), \
                 patch.object(runtime.subprocess, 'run', side_effect=self.docker):
-            return runtime.stage(self.generated.source, self.lock, self.destination, self.image)
+            return runtime.stage(self.generated.source, self.lock, self.destination, self.image, **options)
 
     def test_native_repository_ownership_only_touches_fresh_verified_empty_volume(self):
         from types import SimpleNamespace
@@ -86,7 +86,7 @@ class Staging(unittest.TestCase):
                 status = 1
         elif '--env-from-file' in args:
             if self.failure and self.failure.startswith('timeout'):
-                raise subprocess.TimeoutExpired(args, 600, stderr='private-owner-timeout')
+                raise subprocess.TimeoutExpired(args, 600, stderr=b'private-owner-timeout synthetic-entra-secret')
             if self.failure == 'initialize':
                 status = 1
             elif self.failure != 'missing-completion':
@@ -97,11 +97,13 @@ class Staging(unittest.TestCase):
             if self.failure and self.failure.startswith('timeout'):
                 name = args[-1]
                 project = json.loads((self.destination / 'compose.json').read_text())['name']
-                output = json.dumps([{'Id': 'c' * 64, 'Name': '/' + name,
+                self.assertEqual(args[4], '--format')
+                self.assertNotIn('.Config.Env', args[5])
+                output = json.dumps({'Id': 'c' * 64, 'Name': '/' + name,
                                       'Image': 'sha256:' + 'b' * 64 if self.failure == 'timeout-wrong-owner' else self.image,
                                       'Config': {'Labels': {'com.docker.compose.project': project,
                                                             'com.docker.compose.service': 'web',
-                                                            'com.docker.compose.oneoff': 'True'}}}])
+                                                            'com.docker.compose.oneoff': 'True'}}})
             else:
                 status = 1
         elif self.failure == 'django-check' and args[-2:] == ['server/manage.py', 'check']:
@@ -202,6 +204,26 @@ class Staging(unittest.TestCase):
         stops = [args for args in self.calls if args[3] == 'stop']
         self.assertEqual(stops, [runtime.DOCKER + ['stop', '--time', '5', 'c' * 64]])
         self.assertFalse((self.destination / 'stage-receipt.json').exists())
+
+    def test_entra_secret_is_local_to_web_config_and_absent_from_failure_evidence(self):
+        path = self.generated.root / 'source-entra.env'
+        path.write_text(
+            'AZD_SANTA_ENTRA_TENANT_ID=11111111-1111-4111-8111-111111111111\n'
+            'AZD_SANTA_ENTRA_CLIENT_ID=22222222-2222-4222-8222-222222222222\n'
+            'AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=33333333-3333-4333-8333-333333333333\n'
+            'AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret\n')
+        self.failure = 'timeout'
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        with self.assertRaisesRegex(RuntimeError, 'timed out'):
+            self.run_stage(https_origin=origin, entra_env=path)
+        services = json.loads((self.destination / 'compose.json').read_text())['services']
+        self.assertEqual([name for name, service in services.items()
+                          if './entra.env' in service.get('env_file', [])], ['web'])
+        self.assertEqual((self.destination / 'entra.env').stat().st_mode & 0o777, 0o600)
+        for diagnostic in self.destination.glob('*.json'):
+            self.assertNotIn('synthetic-entra-secret', diagnostic.read_text())
+        timeout = next(self.destination.glob('*-initialize.json'))
+        self.assertIn('<redacted>', timeout.read_text())
 
     def test_zero_exit_without_completion_does_not_admit_runtime(self):
         self.failure = 'missing-completion'

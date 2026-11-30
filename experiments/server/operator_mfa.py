@@ -1,4 +1,4 @@
-"""Original local-operator policy for the pinned private Zentral core build.
+"""Original operator policy for the pinned private Zentral core build.
 
 Human browser access requires a fresh, factor-bound proof. API automation retains
 dedicated service identities and upstream PBAC; device sync has its own authority.
@@ -18,7 +18,7 @@ from django.core import signing
 from django.core.cache import caches
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import transaction
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect, QueryDict
 from django.urls import Resolver404, resolve, reverse
 from django.utils.crypto import constant_time_compare, salted_hmac
 
@@ -417,12 +417,15 @@ def _entra_exchange(config, code, flow):
     token = request_json('POST', endpoint, data=body,
                          headers={'Content-Type': 'application/x-www-form-urlencoded'})['id_token']
     kid = jwt.get_unverified_header(token)['kid']
-    keys = jwt.PyJWKSet.from_dict(request_json('GET', metadata['jwks_uri']))
-    matching = [key for key in keys.keys if key.key_id == kid and key.algorithm_name == 'RS256'
-                and key.public_key_use in (None, 'sig')]
+    allowed_issuers = {config['issuer'], 'https://login.microsoftonline.com/{tenantid}/v2.0'}
+    matching = [key for key in request_json('GET', metadata['jwks_uri'])['keys']
+                if key.get('kid') == kid and key.get('issuer') in allowed_issuers
+                and key.get('kty') == 'RSA' and key.get('use') == 'sig'
+                and key.get('alg', 'RS256') == 'RS256']
     if len(matching) != 1:
         raise ValueError('Unknown Entra signing key')
-    return jwt.decode(token, matching[0].key, algorithms=['RS256'], audience=config['client'],
+    key = jwt.PyJWK.from_dict(matching[0], algorithm='RS256')
+    return jwt.decode(token, key.key, algorithms=['RS256'], audience=config['client'],
                       issuer=config['issuer'], options={'strict_aud': True, 'enforce_minimum_key_length': True,
                       'require': ['iss', 'aud', 'exp', 'iat', 'nbf', 'sub', 'tid', 'oid', 'nonce', 'roles']})
 
@@ -453,13 +456,18 @@ def _entra_callback(request, config):
 
     denied = HttpResponse('Entra operator sign-in was denied.', status=403)
     flow = request.session.pop(OIDC_FLOW, None)
-    states = request.GET.getlist('state')
+    query = request.GET
+    # Zentral sign-in events use the full request path. Strip the callback secrets
+    # before emitting an event or handing the request to other middleware.
+    request.META['QUERY_STRING'] = ''
+    request.GET = QueryDict()
+    states = query.getlist('state')
     if (request.user.is_authenticated or not flow or len(states) != 1
             or not constant_time_compare(states[0], flow['state'])
             or not 0 <= time.time() - flow['issued'] < OIDC_FLOW_SECONDS):
         return denied
-    codes = request.GET.getlist('code')
-    if 'error' in request.GET or len(codes) != 1 or not 0 < len(codes[0]) <= 8192:
+    codes = query.getlist('code')
+    if 'error' in query or len(codes) != 1 or not 0 < len(codes[0]) <= 8192:
         return denied
     try:
         if not _cache_add('entra-code:' + _digest(flow['state']), True, OIDC_FLOW_SECONDS):
@@ -488,10 +496,13 @@ def _entra_callback(request, config):
                          _entra_evidence_key(user, config), remaining)
     except Exception:
         return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
+    # The login signal writes last_login with update_fields. Zentral regenerates
+    # the remote user's unusable password in memory without persisting it here.
+    stamp = _stamp(user)
     request.session.flush()
     login(request, user, backend=LOCAL_BACKEND)
-    request.session[OIDC_PROOF] = dict(_stamp(user), expires=expiry, client=config['client'],
-                                            origin=config['origin'])
+    request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
+                                      origin=config['origin'])
     request.session.set_expiry(remaining)
     return HttpResponseRedirect('/')
 

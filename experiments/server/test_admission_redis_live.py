@@ -19,7 +19,7 @@ import time
 import types
 
 PINS = {'santa_admission.py': '20b0a79508fbbca37b8c59e85f0e08033288835387eba03eb6d410bcb7986613',
-        'operator_mfa.py': 'eeef0571be1857f03e2181eeff91046fd952439dde673f0f09a6dd0501ecee12'}
+        'operator_mfa.py': 'b4aea7e1943de94d277bec4c898c76ce22c63ccbcb015e8d3e3c005f21886402'}
 LABEL = 'santa-admission-lua-v1'
 FAILURE_KINDS = frozenset(('redis_rejection', 'command_exit', 'malformed_json',
                            'output_limit', 'invariant', 'timeout', 'internal_error'))

@@ -129,6 +129,11 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
         raise ValueError('Fresh owner/runtime credential separation failed')
     module_hash = hashlib.sha256(Path(__file__).with_name('database_roles.py').read_bytes().replace(b'\r\n', b'\n')).hexdigest()
     sequence = 0
+    entra_secret = (entra or {}).get('AZD_SANTA_ENTRA_CLIENT_SECRET')
+
+    def diagnostic(value):
+        text = value.decode('utf-8', errors='replace') if isinstance(value, bytes) else str(value)
+        return text.replace(entra_secret, '<redacted>') if entra_secret else text
 
     def run(label, args, *, timeout=60, allowed_failure=False):
         nonlocal sequence
@@ -137,9 +142,9 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
         try:
             result = subprocess.run(args, capture_output=True, text=True, env=environment, timeout=timeout)
         except subprocess.TimeoutExpired as error:
-            write_private(output, dict(timeout=True, stdout=str(error.stdout), stderr=str(error.stderr)))
+            write_private(output, dict(timeout=True, stdout=diagnostic(error.stdout), stderr=diagnostic(error.stderr)))
             raise RuntimeError('Private staging step timed out: ' + label) from None
-        write_private(output, dict(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr))
+        write_private(output, dict(returncode=result.returncode, stdout=diagnostic(result.stdout), stderr=diagnostic(result.stderr)))
         if result.returncode and not allowed_failure:
             raise RuntimeError('Private staging step failed: ' + label)
         return result
@@ -199,9 +204,11 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
             'web', 'server/manage.py', 'operator_database', 'initialize',
             '--runtime-env-file', '/run/azd-runtime.env', '--receipt', '/run/azd-db-init/attempt.json'], timeout=600)
     except Exception:
-        inspected = run('initializer-inspection', DOCKER + ['inspect', name], allowed_failure=True)
+        fields = ('{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},'
+                  '"Config":{"Labels":{{json .Config.Labels}}}}')
+        inspected = run('initializer-inspection', DOCKER + ['inspect', '--format', fields, name], allowed_failure=True)
         if inspected.returncode == 0:
-            rows = json.loads(inspected.stdout)
+            rows = [json.loads(line) for line in inspected.stdout.splitlines()]
             if (len(rows) != 1 or rows[0]['Name'] != '/' + name or rows[0]['Image'] != image_id
                     or not re.fullmatch(r'[a-f0-9]{64}', rows[0]['Id'])
                     or rows[0]['Config']['Labels'].get('com.docker.compose.project') != project

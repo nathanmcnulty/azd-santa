@@ -20,6 +20,7 @@ if not settings.configured:
     django.setup()
 
 from cryptography.hazmat.primitives.asymmetric import rsa
+from django.contrib.auth import HASH_SESSION_KEY, get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.auth.views import LogoutView
 from django.core.exceptions import ImproperlyConfigured
@@ -50,6 +51,9 @@ JWKS = 'https://login.microsoftonline.com/common/discovery/v2.0/keys'
 class Session(dict):
     def flush(self):
         self.clear()
+
+    def cycle_key(self):
+        pass
 
     def set_expiry(self, seconds):
         self.seconds = seconds
@@ -96,11 +100,11 @@ class Entra(SimpleTestCase):
         claims.update(changes)
         return jwt.encode(claims, self.signer, algorithm='RS256', headers={'kid': 'fixture'})
 
-    def response(self, flow, **changes):
+    def response(self, flow, key_issuer=CONFIG['issuer'], **changes):
         metadata = {'issuer': CONFIG['issuer'], 'token_endpoint': AUTHORITY + '/oauth2/v2.0/token',
                     'jwks_uri': JWKS}
         public = jwt.algorithms.RSAAlgorithm.to_jwk(self.signer.public_key(), as_dict=True)
-        public.update(kid='fixture', use='sig', alg='RS256')
+        public.update(kid='fixture', use='sig', alg='RS256', issuer=key_issuer)
         return [Mock(status_code=200, json=Mock(return_value=value)) for value in (
             metadata, {'id_token': self.token(flow, **changes)}, {'keys': [public]},
         )]
@@ -151,6 +155,15 @@ class Entra(SimpleTestCase):
                 self.exchange(http, flow, **{field: value})
 
     @patch('requests.request')
+    def test_signing_key_issuer_must_cover_the_configured_tenant(self, http):
+        flow = self.start()
+        claims = self.exchange(http, flow, key_issuer='https://login.microsoftonline.com/{tenantid}/v2.0')
+        self.assertTrue(policy._entra_claims(CONFIG, claims, flow['nonce']))
+        for issuer in ('https://login.microsoftonline.com/' + CLIENT + '/v2.0', None):
+            with self.subTest(issuer=issuer), self.assertRaisesRegex(ValueError, 'Unknown Entra signing key'):
+                self.exchange(http, flow, key_issuer=issuer)
+
+    @patch('requests.request')
     def test_wrong_nonce_tenant_identity_or_role(self, http):
         flow = self.start()
         for field, value in (('nonce', 'different'), ('tid', CLIENT), ('oid', CLIENT),
@@ -181,14 +194,34 @@ class Entra(SimpleTestCase):
         middleware = policy.RequireOperatorMFA(downstream)
         with patch.object(policy, 'check_security_store'), patch.object(policy, '_cache_add', return_value=True), \
                 patch.object(policy, '_store_operation', return_value=True), patch('requests.request') as http, \
-                patch('django.contrib.auth.login', side_effect=self.attach_user), \
                 patch.object(policy, 'get_user_model') as model:
             flow = self.start()
             http.side_effect = [MockContext(response) for response in self.response(flow)]
-            model.return_value.objects.get_or_create.return_value = (self.user, True)
+            user = get_user_model()(pk=self.user.pk, username=self.user.username, email=self.user.email,
+                                    is_active=True, is_superuser=True)
+            user.is_remote = True
+            user.is_service_account = False
+            user.set_unusable_password()
+            persisted_password = user.password
+
+            def signal_save(*, update_fields):
+                # Mirrors Zentral remote user's save(update_fields=['last_login']).
+                self.assertEqual(update_fields, ['last_login'])
+                user.set_unusable_password()
+
+            user.save = signal_save
+            persisted_hash = user.get_session_auth_hash()
+            model.return_value.objects.get_or_create.return_value = (user, True)
             params = {'state': flow['state'], 'code': 'synthetic', 'next': 'https://example.invalid'}
-            callback = middleware(self.request(policy.OIDC_CALLBACK, params))
+            request = self.request(policy.OIDC_CALLBACK, params)
+            callback = middleware(request)
             self.assertEqual(callback.url, '/')
+            self.assertEqual(request.get_full_path_info(), policy.OIDC_CALLBACK)
+            self.assertNotEqual(user.password, persisted_password)
+            self.assertEqual(self.session[HASH_SESSION_KEY], persisted_hash)
+            user.password = persisted_password  # The next request loads the persisted DB state.
+            self.user = user
+            self.assertEqual(middleware(self.request('/', user=user)).content, b'downstream')
             self.assertEqual(callback['Cache-Control'], 'no-store')
             self.assertNotIn('mfa_authenticated', self.session)
             self.assertNotIn(policy.OIDC_FLOW, self.session)
@@ -208,10 +241,6 @@ class Entra(SimpleTestCase):
 
             self.assertEqual(policy.RequireOperatorMFA(downstream)(
                 self.request('/santa/sync/synthetic')).content, b'downstream')
-
-    @staticmethod
-    def attach_user(request, user, backend):
-        request.session['_auth_user_backend'] = backend
 
     @override_settings(AZD_SANTA_ENTRA=CONFIG, ALLOWED_HOSTS=[ORIGIN.removeprefix("https://")])
     def test_local_recovery_and_readiness_keep_existing_route(self):

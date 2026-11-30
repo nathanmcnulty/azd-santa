@@ -4,7 +4,7 @@ The optional private core image installs the original `operator_mfa.py` policy
 automatically. Customers must not assemble middleware or edit Django settings.
 This is work toward #51, not a production or native-Mac acceptance claim.
 
-The intended flow is password sign-in, scan the supplied authenticator QR code,
+For local onboarding and recovery, sign in with a password, scan the supplied authenticator QR code,
 confirm the code, then sign in with password plus authenticator. First-time
 password authority lasts ten minutes and permits only TOTP setup and logout.
 The setup seed is bound to the server-side session. Existing password-only or
@@ -16,7 +16,7 @@ Names, WebAuthn counters and update timestamps are excluded. Proof lasts at most
 eight hours from actual MFA; factor changes do not renew that clock.
 Password/factor changes invalidate other sessions. All local human
 operators are covered, including superusers and users without staff status.
-Remote/realm and service-account browser sign-in are unavailable in this policy.
+The local path accepts local human accounts. The optional Entra path is described below.
 Existing PBAC authorization still runs after the MFA gate.
 
 Human API tokens are rejected centrally, including existing tokens. Dedicated

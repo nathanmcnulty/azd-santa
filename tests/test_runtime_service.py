@@ -269,6 +269,20 @@ class Lifecycle(unittest.TestCase):
             write.assert_not_called()
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_entra_client_secret_is_removed_from_persisted_runtime_output(self):
+        runtime = service.Runtime.__new__(service.Runtime)
+        runtime.environment, runtime.evidence = {}, self.root
+        runtime.stopping = False
+        runtime.entra_secret = 'synthetic-entra-secret'
+        result = SimpleNamespace(returncode=0, stdout='AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret',
+                                 stderr='private detail synthetic-entra-secret')
+        with patch.object(service.subprocess, 'run', return_value=result):
+            observed = runtime.call('container-inspection', ['inspect'])
+        self.assertIn(runtime.entra_secret, observed.stdout)
+        evidence = json.loads(next(self.root.glob('container-inspection-*.json')).read_text())
+        self.assertEqual(evidence['stdout'], 'AZD_SANTA_ENTRA_CLIENT_SECRET=<redacted>')
+        self.assertEqual(evidence['stderr'], 'private detail <redacted>')
+
     def test_cancelled_start_or_wait_never_performs_another_step(self):
         runtime, _ = self.inspection_fixture()
         runtime.stopping = True
