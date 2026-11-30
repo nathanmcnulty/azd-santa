@@ -38,7 +38,7 @@ class Staging(unittest.TestCase):
                 patch.object(runtime, 'private_file', side_effect=lambda path: Path(path)), \
                 patch.object(runtime, 'initialize_snapshot_volume') as snapshot_volume, \
                 patch.object(runtime, 'prepare', side_effect=prepare), \
-                patch.object(runtime.os, 'chown') as chown, \
+                patch.object(runtime.os, 'chown', create=True) as chown, \
                 patch.object(runtime.subprocess, 'run', side_effect=self.docker):
             self.chown = chown
             return runtime.stage(self.generated.source, self.lock, self.destination, self.image, **options)
@@ -207,6 +207,7 @@ class Staging(unittest.TestCase):
         self.assertEqual(stops, [runtime.DOCKER + ['stop', '--time', '5', 'c' * 64]])
         self.assertFalse((self.destination / 'stage-receipt.json').exists())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
     def test_entra_secret_is_local_to_web_config_and_absent_from_failure_evidence(self):
         path = self.generated.root / 'source-entra.env'
         path.write_text(
