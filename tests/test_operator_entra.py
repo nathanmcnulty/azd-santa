@@ -56,6 +56,9 @@ class Session(dict):
     def cycle_key(self):
         pass
 
+    def save(self):
+        pass
+
     def set_expiry(self, seconds):
         self.seconds = seconds
 
@@ -248,6 +251,28 @@ class Entra(SimpleTestCase):
 
             self.assertEqual(policy.RequireOperatorMFA(downstream)(
                 self.request('/santa/sync/synthetic')).content, b'downstream')
+
+    def test_failed_returning_login_does_not_refresh_enrollment_evidence(self):
+        from django.contrib.auth.signals import user_logged_in
+
+        flow = self.start()
+        user = get_user_model()(pk=self.user.pk, username=self.user.username, email=self.user.email,
+                                is_active=True, is_superuser=True)
+        user.is_remote, user.is_service_account = True, False
+        user.set_unusable_password()
+        user.save = Mock()
+        user.last_login = time.time()
+        request = self.request(policy.OIDC_CALLBACK, {'state': flow['state'], 'code': 'synthetic'})
+        with patch.object(policy, '_cache_add', return_value=True), \
+                patch.object(policy, '_store_operation') as evidence, \
+                patch.object(policy, '_entra_exchange', return_value=jwt.decode(
+                    self.token(flow), options={'verify_signature': False})), \
+                patch.object(policy, 'get_user_model') as model, \
+                patch.object(user_logged_in, 'send', side_effect=RuntimeError('synthetic signal failure')):
+            model.return_value.objects.get_or_create.return_value = (user, False)
+            self.assertEqual(policy._entra_callback(request, CONFIG).status_code, 503)
+            self.assertEqual(self.session, {})
+            evidence.assert_not_called()
 
     @override_settings(AZD_SANTA_ENTRA=CONFIG, ALLOWED_HOSTS=[ORIGIN.removeprefix("https://")])
     def test_local_recovery_and_readiness_keep_existing_route(self):

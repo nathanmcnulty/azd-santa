@@ -19,6 +19,7 @@ SOURCE_HASHES = {
     'LICENSE': '00f43b4775da6dcbe63d20b3b2c36e616f35af5595d02c590278e75d9d86793c',
     'conf/start/zentral/base.json': 'ffd5c071c63d15ca5c529d522855345de814e8473f493eb973d2487aa7c44c2a',
 }
+ENTRA_CREDENTIAL_GROUP = 1999
 ENTRA_ENV = {'AZD_SANTA_ENTRA_' + key for key in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET')}
 DEPENDENCIES = ('postgres', 'redis', 'rabbitmq', 'elasticsearch')
 DIGEST_REF = re.compile(r'[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}')
@@ -154,6 +155,7 @@ def prepare(source, image, lock, destination, variant='upstream-evaluation', *, 
         }
     if entra is not None:
         services['web']['env_file'].append('./entra.env')
+        services['web']['group_add'] = [str(ENTRA_CREDENTIAL_GROUP)]
     services['web']['ports'] = ['127.0.0.1:8000:8000']
     compose = {'name': 'santa-zentral-eval-' + secrets.token_hex(6), 'services': services,
                'volumes': {name: {} for name in (

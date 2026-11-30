@@ -502,19 +502,22 @@ def _entra_callback(request, config):
     remaining = expiry - int(time.time())
     if remaining <= 0:
         return denied
-    try:
-        _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
-                         _entra_evidence_key(user, config), remaining)
-    except Exception:
-        return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
     # The login signal writes last_login with update_fields. Zentral regenerates
     # the remote user's unusable password in memory without persisting it here.
     stamp = _stamp(user)
+    evidence_key = _entra_evidence_key(user, config)
     request.session.flush()
-    login(request, user, backend=LOCAL_BACKEND)
-    request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
-                                      origin=config['origin'])
-    request.session.set_expiry(remaining)
+    try:
+        login(request, user, backend=LOCAL_BACKEND)
+        request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
+                                          origin=config['origin'])
+        request.session.set_expiry(remaining)
+        request.session.save()
+        _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
+                         evidence_key, remaining)
+    except Exception:
+        request.session.flush()
+        return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
     return HttpResponseRedirect('/')
 
 

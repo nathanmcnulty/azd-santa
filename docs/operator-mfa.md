@@ -86,7 +86,8 @@ AZD_SANTA_ENTRA_CLIENT_SECRET=<client secret value>
 ```
 
 Staging writes the credential to a protected file inside the read-only
-application configuration mount. The web-only `entra.env` contains the IDs
+application configuration mount. Only the web container receives the group
+that can read the credential. The web-only `entra.env` contains the IDs
 and credential hash. The runtime manifest binds that file, and the web process
 checks the credential hash before startup. Use the existing
 admission and bounded HTTPS setup for the selected runtime. Open

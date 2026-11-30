@@ -226,7 +226,9 @@ class Staging(unittest.TestCase):
         credential = self.destination / 'conf/entra-secret'
         self.assertEqual(credential.read_text(), 'synthetic-entra-secret')
         self.assertEqual(credential.stat().st_mode & 0o777, 0o440)
-        self.chown.assert_called_once_with(credential, 0, 999)
+        self.chown.assert_called_once_with(credential, 0, 1999)
+        self.assertEqual({name: row['group_add'] for name, row in services.items() if 'group_add' in row},
+                         {'web': ['1999']})
         for diagnostic in self.destination.glob('*.json'):
             self.assertNotIn('synthetic-entra-secret', diagnostic.read_text())
         timeout = next(self.destination.glob('*-initialize.json'))

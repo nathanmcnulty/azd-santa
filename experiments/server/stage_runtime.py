@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 
-from prepare_zentral_eval import COMMIT, prepare
+from prepare_zentral_eval import COMMIT, ENTRA_CREDENTIAL_GROUP, prepare
 from prepare_database_roles import OUTPUT as ENTRYPOINT_SHA256
 
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
@@ -111,8 +111,8 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     prepare(source, image_id, lock, destination, 'core-experiment', https_origin=https_origin, **options)
     if entra is not None:
         credential = private_file(destination / 'conf/entra-secret')
-        # The pinned community image runs as UID/GID 999.
-        os.chown(credential, 0, 999)
+        # Only the web container receives this supplementary group.
+        os.chown(credential, 0, ENTRA_CREDENTIAL_GROUP)
         credential.chmod(0o440)
     config_dir = destination / 'docker-config'
     config_dir.mkdir(mode=0o700)

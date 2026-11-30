@@ -27,6 +27,7 @@ GUID = re.compile('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 REDIS = ['redis-server', '--appendonly', 'yes', '--appendfsync', 'always', '--aof-load-truncated',
          'no', '--maxmemory-policy', 'noeviction', '--no-appendfsync-on-rewrite', 'no', '--save', '']
 VOLUMES = {'postgres_data', 'redis_data', 'rabbitmq_data', 'elasticsearch_data', 'media_data', 'elasticsearch_snapshots'}
+ENTRA_CREDENTIAL_GROUP = 1999
 ENTRA_ENV = {'AZD_SANTA_ENTRA_' + key for key in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET_SHA256')}
 ENV_KEYS = {'db.env': {'POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD'},
     'rabbitmq.env': {'RABBITMQ_DEFAULT_USER', 'RABBITMQ_DEFAULT_PASS'},
@@ -202,10 +203,10 @@ def attest_runtime(request):
     if entra_enabled:
         credential = private_path(conf / 'entra-secret', mode=0o440)
         raw = credential.read_bytes()
-        need(credential.stat().st_gid == 999 and re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw)
+        need(credential.stat().st_gid == ENTRA_CREDENTIAL_GROUP and re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw)
              and sha(raw) == environments['entra.env']['AZD_SANTA_ENTRA_CLIENT_SECRET_SHA256'])
     allowed = {'image', 'pull_policy', 'restart', 'mem_limit', 'logging', 'security_opt', 'command',
-               'env_file', 'environment', 'volumes', 'depends_on', 'ports', 'hostname'}
+               'env_file', 'environment', 'volumes', 'depends_on', 'ports', 'hostname', 'group_add'}
     dependency_mounts = {'db': ['postgres_data:/var/lib/postgresql'], 'redis': ['redis_data:/data'],
         'rabbitmq': ['rabbitmq_data:/var/lib/rabbitmq'], 'elastic': ['elasticsearch_data:/usr/share/elasticsearch/data', 'elasticsearch_snapshots:/mnt/azd-santa-snapshots']}
     need(config['services']['elastic'].get('environment', {}).get('path.repo') == '/mnt/azd-santa-snapshots')
@@ -219,6 +220,8 @@ def attest_runtime(request):
         if service == 'web' and entra_enabled:
             envfiles.append('entra.env')
         need(declaration.get('env_file', []) == ['./' + file for file in envfiles])
+        groups = [str(ENTRA_CREDENTIAL_GROUP)] if service == 'web' and entra_enabled else []
+        need(declaration.get('group_add', []) == groups)
         image = declaration['image']
         need(image == b['ImageId'] if service in ('web', 'workers', 'celery') else re.fullmatch('[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}', image))
         ids = docker(['compose', '--project-name', project, '-f', str(compose), 'ps', '--quiet', service]).decode().strip()
@@ -237,6 +240,7 @@ def attest_runtime(request):
         image_info = loads(docker(['image', 'inspect', image]))[0]
         need(info['Image'] == image_info['Id'])
         need(not info['HostConfig']['Privileged'] and not info['HostConfig'].get('CapAdd')
+             and (info['HostConfig'].get('GroupAdd') or []) == groups
              and set(info['NetworkSettings']['Networks']) == {project + '_default'})
         actual_ports(info, service, image_info['Config'].get('ExposedPorts') or {})
         network = info['NetworkSettings']['Networks'][project + '_default']['NetworkID']
