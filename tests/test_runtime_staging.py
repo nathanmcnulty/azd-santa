@@ -231,6 +231,9 @@ class Staging(unittest.TestCase):
         with patch.object(entra_runtime.os, 'fstat', return_value=info):
             receipt = self.run_stage(https_origin=origin, entra_env=self.entra_input())
         self.assertFalse(receipt['listener_started'])
+        self.assertEqual(receipt['scope'], 'fresh-private-entra-staging')
+        self.assertEqual(receipt['security_store_initialization'], 'fresh-complete')
+        self.assertEqual(receipt['app_containers'], 'created-stopped')
         self.assertIn(['operator_security_store', 'fresh'], [args[-2:] for args in self.calls])
         self.assertEqual(self.calls[-1][-8:], ['create', '--no-build', '--no-recreate', '--pull', 'never',
                                               'web', 'workers', 'celery'])

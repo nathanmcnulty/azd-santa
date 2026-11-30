@@ -255,6 +255,11 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     result = dict(scope='private-synthetic-database-staging-only', image_id=image_id, upstream_commit=COMMIT,
                   compose_sha256=binding['compose_sha256'], database_initialization='runtime-role-checked',
                   listener_started=False, limitation='No security-store admission, live role harness, operator/browser or sync acceptance')
+    if entra is not None:
+        result.update(scope='fresh-private-entra-staging',
+                      security_store_initialization='fresh-complete',
+                      app_containers='created-stopped',
+                      limitation='No startup, live operator/browser, or sync acceptance')
     write_private(destination / 'stage-receipt.json', result)
     print(json.dumps(result))
     print('SANTA_REAL_DJANGO_CHECK_PASSED')

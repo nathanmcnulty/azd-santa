@@ -427,9 +427,9 @@ class EntraStartup(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / 'conf').mkdir()
-        secret = b'synthetic-test-secret'
-        (root / 'conf/entra-secret').write_bytes(secret)
-        digest = service.sha(secret)
+        fixture_bytes = os.urandom(16).hex().encode('ascii')
+        (root / 'conf/entra-secret').write_bytes(fixture_bytes)
+        digest = service.sha(fixture_bytes)
         (root / 'entra.env').write_text(''.join(
             f'{key}={digest if key == entra_runtime.DIGEST_KEY else "synthetic"}\n'
             for key in sorted(entra_runtime.WEB_ENV)))
