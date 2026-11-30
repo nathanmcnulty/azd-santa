@@ -334,15 +334,6 @@ class Runtime:
         self.manifest_path, self.digest = Path(manifest), digest
         self.binding, self.data = load_manifest(manifest, digest)
         self.project = self.data['name']
-        self.entra_secret = None
-        if './entra.env' in self.data['services']['web'].get('env_file', []):
-            path = checked_path(Path(self.binding['compose']).parent / 'entra.env', private=True)
-            prefix = 'AZD_SANTA_ENTRA_CLIENT_SECRET='
-            values = [line.removeprefix(prefix) for line in path.read_text().splitlines()
-                      if line.startswith(prefix)]
-            if len(values) != 1 or not values[0]:
-                raise ValueError('Bound Entra web credential is missing')
-            self.entra_secret = values[0]
         self.environment = {k: v for k, v in os.environ.items() if not k.startswith(('DOCKER_', 'COMPOSE_'))}
         self.command = DOCKER + ['compose', '--project-name', self.project, '-f', self.binding['compose']]
         self.evidence = self.manifest_path.parent / ('attempt-' + uuid.uuid4().hex)
@@ -383,13 +374,8 @@ class Runtime:
             private_write(self.evidence / (label + '-' + uuid.uuid4().hex + '.json'), {'timeout': True})
             raise RuntimeError('Private runtime step timed out: ' + label) from None
         if record or result.returncode:
-            stdout, stderr = result.stdout, result.stderr
-            secret = getattr(self, 'entra_secret', None)
-            if secret:
-                stdout = stdout.replace(secret, '<redacted>')
-                stderr = stderr.replace(secret, '<redacted>')
             private_write(self.evidence / (label + '-' + uuid.uuid4().hex + '.json'),
-                          dict(returncode=result.returncode, stdout=stdout, stderr=stderr))
+                          dict(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr))
         if result.returncode and not allowed_failure:
             raise RuntimeError('Private runtime step failed: ' + label)
         if not allow_stopping:

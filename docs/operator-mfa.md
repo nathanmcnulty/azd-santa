@@ -85,8 +85,10 @@ AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=<assigned user object UUID>
 AZD_SANTA_ENTRA_CLIENT_SECRET=<client secret value>
 ```
 
-Staging copies the settings into a private, web-only `entra.env` file. Its
-contents are bound by the private runtime service manifest. Use the existing
+Staging writes the credential to a protected file inside the read-only
+application configuration mount. The web-only `entra.env` contains the IDs
+and credential hash. The runtime manifest binds that file, and the web process
+checks the credential hash before startup. Use the existing
 admission and bounded HTTPS setup for the selected runtime. Open
 `/accounts/login/` on that origin to sign in. Successful sign-in creates an
 operator record named `entra-<tenant UUID>-<user object UUID>` with an unusable
@@ -110,6 +112,11 @@ local-only generation, or rebuild the runtime binding without the four Entra
 settings and recreate the web container. Do not edit a running generation's
 bound files in place. Verify local MFA, session rejection for the remote
 identity, and device-sync behavior before reopening the bounded listener.
+The pinned physical backup and restore workflow uses the previously qualified
+local-only generation and its exact control files. Use a separate fresh
+runtime for this Entra pilot until the added credential configuration has its
+own backup and restore qualification.
+
 Revoke the rehearsal secret and remove the disposable assignment, enterprise
 application, registration, and user once verification is complete. Confirm
 absence and remove owner-private rehearsal files.

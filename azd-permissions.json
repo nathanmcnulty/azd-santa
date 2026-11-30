@@ -389,9 +389,9 @@
         { "path": "experiments/server/private_install.py", "sha256": "9668f31e79765ac592f9d57a2cd56450d085a299fec13c8781df21739832da28" },
         { "path": "experiments/server/private_install_transport.py", "sha256": "04d3c6e2df4034983ab63308531c094e017faad6b4d6328dc8cfad90b40bc7af" },
         { "path": "experiments/server/prepare_held_https.py", "sha256": "acbf1b485462cd86bfce98fe3f7b4d8cbb8c822ce73306cd4971d05aa42d7a3e" },
-        { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "7fd2af146ce24f481ae84433362d67171995d323be797516f74890c62e078aa0" },
-        { "path": "experiments/server/stage_runtime.py", "sha256": "cf18a3da5bb048a4cab60ecfbca65a0de1e9b02dd841b2252ff2d33e29f4397d" },
-        { "path": "experiments/server/operator_mfa.py", "sha256": "b4aea7e1943de94d277bec4c898c76ce22c63ccbcb015e8d3e3c005f21886402" }
+        { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "1395edf19d3c7213de365fbd6edaf1b732db2a5490f03173c8d041d66fd107b4" },
+        { "path": "experiments/server/stage_runtime.py", "sha256": "7d1446d0e45d366ddf019e445bac47215f6a3c66acc8badb17ceb0bb67fd4238" },
+        { "path": "experiments/server/operator_mfa.py", "sha256": "201292816e822f5b90ff37336902cf9ffd31b72721da903c83723fc7bd3d5d62" }
       ]
     },
     {
@@ -440,7 +440,7 @@
       "evidence": [
         { "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" },
         { "path": "experiments/server/installation_readback.py", "sha256": "78ee746115226404f1239febf5cc2c9a90dc0de0ffff3a93484779161bb887dd" },
-        { "path": "experiments/server/operator_setup_host.py", "sha256": "89b2502d6012b4b9ebd9906b77cc7d4d4f5c872485af24b070578a63a91e0cf5" }
+        { "path": "experiments/server/operator_setup_host.py", "sha256": "fe7f0268bc3f77bdf0ceaf0004f3049e7df239c8dbb9e4cf78bb03dc84119d31" }
       ]
     },
     {
@@ -471,7 +471,7 @@
         { "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" },
         { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "cf7d4e36a2dea3a44e5342deb1bbd5b6402250a7495e8165fbf2f9cc09b25e49" },
         { "path": "experiments/vm/Invoke-PrivateBackendOperatorSetup.ps1", "sha256": "4c9e7aca9d8269d00660ef339fd5bd23480da85360100f75c83f1c93aa68437f" },
-        { "path": "experiments/server/operator_setup_host.py", "sha256": "89b2502d6012b4b9ebd9906b77cc7d4d4f5c872485af24b070578a63a91e0cf5" }
+        { "path": "experiments/server/operator_setup_host.py", "sha256": "fe7f0268bc3f77bdf0ceaf0004f3049e7df239c8dbb9e4cf78bb03dc84119d31" }
       ]
     },
     {

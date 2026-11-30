@@ -1,6 +1,7 @@
 """Offline Entra browser contract with synthetic UUIDs and an ephemeral signer."""
 import base64
 from hashlib import sha256
+from io import BytesIO
 import os
 from pathlib import Path
 import sys
@@ -124,14 +125,20 @@ class Entra(SimpleTestCase):
                 policy._entra_settings(ORIGIN, namespace)
             os.environ.update(AZD_SANTA_ENTRA_CLIENT_ID=CLIENT,
                               AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=OPERATOR,
-                              AZD_SANTA_ENTRA_CLIENT_SECRET='synthetic')
+                              AZD_SANTA_ENTRA_CLIENT_SECRET_SHA256=sha256(b'synthetic').hexdigest())
             for bad in ({'SESSION_COOKIE_SAMESITE': 'Strict'},
                         {'SESSION_ENGINE': 'django.contrib.sessions.backends.signed_cookies'}):
                 with self.assertRaises(ImproperlyConfigured):
                     policy._entra_settings(ORIGIN, bad)
             with self.assertRaises(ImproperlyConfigured):
                 policy._entra_settings(None, namespace)
-            policy._entra_settings(ORIGIN, namespace)
+            with patch.object(policy.os, 'open', return_value=5), \
+                    patch.object(policy.os, 'fdopen', return_value=BytesIO(b'wrong')):
+                with self.assertRaises(ImproperlyConfigured):
+                    policy._entra_settings(ORIGIN, namespace)
+            with patch.object(policy.os, 'open', return_value=5), \
+                    patch.object(policy.os, 'fdopen', return_value=BytesIO(b'synthetic')):
+                policy._entra_settings(ORIGIN, namespace)
             self.assertEqual(namespace['AZD_SANTA_ENTRA'], CONFIG)
 
     @patch('requests.request')

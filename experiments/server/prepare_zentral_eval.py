@@ -171,7 +171,11 @@ def prepare(source, image, lock, destination, variant='upstream-evaluation', *, 
     for filename, values in (('db.env', database), ('rabbitmq.env', broker), ('runtime.env', runtime)):
         write_new(destination / filename, ''.join(f'{key}={value}\n' for key, value in values.items()))
     if entra is not None:
-        write_new(destination / 'entra.env', ''.join(f'{key}={value}\n' for key, value in sorted(entra.items())))
+        web_env = dict(entra)
+        secret = web_env.pop('AZD_SANTA_ENTRA_CLIENT_SECRET')
+        web_env['AZD_SANTA_ENTRA_CLIENT_SECRET_SHA256'] = hashlib.sha256(secret.encode('ascii')).hexdigest()
+        write_new(destination / 'conf/entra-secret', secret)
+        write_new(destination / 'entra.env', ''.join(f'{key}={value}\n' for key, value in sorted(web_env.items())))
     if split_roles:
         migration = {**runtime, 'POSTGRES_USER': database['POSTGRES_USER'],
                      'POSTGRES_PASSWORD': database['POSTGRES_PASSWORD']}

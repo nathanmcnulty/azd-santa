@@ -109,6 +109,11 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
             raise ValueError('Duplicate Entra environment key')
     options = {'entra': entra} if entra is not None else {}
     prepare(source, image_id, lock, destination, 'core-experiment', https_origin=https_origin, **options)
+    if entra is not None:
+        credential = private_file(destination / 'conf/entra-secret')
+        # The pinned community image runs as UID/GID 999.
+        os.chown(credential, 0, 999)
+        credential.chmod(0o440)
     config_dir = destination / 'docker-config'
     config_dir.mkdir(mode=0o700)
     environment['DOCKER_CONFIG'] = str(config_dir)

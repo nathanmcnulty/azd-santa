@@ -350,17 +350,28 @@ def _challenge(request):
 
 
 def _entra_settings(origin, namespace):
-    keys = ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET')
+    from hashlib import sha256
+
+    keys = ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET_SHA256')
     values = [os.environ.get('AZD_SANTA_ENTRA_' + key, '') for key in keys]
     if not any(values):
         return
-    tenant, client, operator, secret = values
+    tenant, client, operator, digest = values
     guid = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
     if (not origin or not all(re.fullmatch(guid, value) for value in values[:3])
-            or not secret or namespace.get('SESSION_COOKIE_SAMESITE', 'Lax') != 'Lax'
+            or not re.fullmatch(r'[a-f0-9]{64}', digest) or namespace.get('SESSION_COOKIE_SAMESITE', 'Lax') != 'Lax'
             or namespace.get('SESSION_ENGINE', 'django.contrib.sessions.backends.db')
             != 'django.contrib.sessions.backends.db'):
         raise ImproperlyConfigured('Entra sign-in requires a selected HTTPS origin, server sessions and complete tenant configuration')
+    try:
+        fd = os.open('/zentral-eval-conf/entra-secret', os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as stream:
+            raw = stream.read(513)
+    except OSError as error:
+        raise ImproperlyConfigured('Bound Entra client credential is unavailable') from error
+    if not re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw) or sha256(raw).hexdigest() != digest:
+        raise ImproperlyConfigured('Bound Entra client credential differs')
+    secret = raw.decode('ascii')
     authority = 'https://login.microsoftonline.com/' + tenant
     namespace['AZD_SANTA_ENTRA'] = dict(
         tenant=tenant, client=client, operator=operator, secret=secret,

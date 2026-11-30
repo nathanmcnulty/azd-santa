@@ -27,7 +27,7 @@ GUID = re.compile('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 REDIS = ['redis-server', '--appendonly', 'yes', '--appendfsync', 'always', '--aof-load-truncated',
          'no', '--maxmemory-policy', 'noeviction', '--no-appendfsync-on-rewrite', 'no', '--save', '']
 VOLUMES = {'postgres_data', 'redis_data', 'rabbitmq_data', 'elasticsearch_data', 'media_data', 'elasticsearch_snapshots'}
-ENTRA_ENV = {'AZD_SANTA_ENTRA_' + key for key in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET')}
+ENTRA_ENV = {'AZD_SANTA_ENTRA_' + key for key in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET_SHA256')}
 ENV_KEYS = {'db.env': {'POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD'},
     'rabbitmq.env': {'RABBITMQ_DEFAULT_USER', 'RABBITMQ_DEFAULT_PASS'},
     'runtime.env': {'POSTGRES_USER', 'POSTGRES_PASSWORD', 'ZENTRAL_DJANGO_SECRET', 'ZENTRAL_METRICS_TOKEN',
@@ -199,6 +199,11 @@ def attest_runtime(request):
     conf = compose.parent / 'conf'
     private_path(conf, directory=True)
     private_path(conf / 'base.json', mode=0o644)
+    if entra_enabled:
+        credential = private_path(conf / 'entra-secret', mode=0o440)
+        raw = credential.read_bytes()
+        need(credential.stat().st_gid == 999 and re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw)
+             and sha(raw) == environments['entra.env']['AZD_SANTA_ENTRA_CLIENT_SECRET_SHA256'])
     allowed = {'image', 'pull_policy', 'restart', 'mem_limit', 'logging', 'security_opt', 'command',
                'env_file', 'environment', 'volumes', 'depends_on', 'ports', 'hostname'}
     dependency_mounts = {'db': ['postgres_data:/var/lib/postgresql'], 'redis': ['redis_data:/data'],

@@ -38,7 +38,9 @@ class Staging(unittest.TestCase):
                 patch.object(runtime, 'private_file', side_effect=lambda path: Path(path)), \
                 patch.object(runtime, 'initialize_snapshot_volume') as snapshot_volume, \
                 patch.object(runtime, 'prepare', side_effect=prepare), \
+                patch.object(runtime.os, 'chown') as chown, \
                 patch.object(runtime.subprocess, 'run', side_effect=self.docker):
+            self.chown = chown
             return runtime.stage(self.generated.source, self.lock, self.destination, self.image, **options)
 
     def test_native_repository_ownership_only_touches_fresh_verified_empty_volume(self):
@@ -220,6 +222,11 @@ class Staging(unittest.TestCase):
         self.assertEqual([name for name, service in services.items()
                           if './entra.env' in service.get('env_file', [])], ['web'])
         self.assertEqual((self.destination / 'entra.env').stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('synthetic-entra-secret', (self.destination / 'entra.env').read_text())
+        credential = self.destination / 'conf/entra-secret'
+        self.assertEqual(credential.read_text(), 'synthetic-entra-secret')
+        self.assertEqual(credential.stat().st_mode & 0o777, 0o440)
+        self.chown.assert_called_once_with(credential, 0, 999)
         for diagnostic in self.destination.glob('*.json'):
             self.assertNotIn('synthetic-entra-secret', diagnostic.read_text())
         timeout = next(self.destination.glob('*-initialize.json'))
