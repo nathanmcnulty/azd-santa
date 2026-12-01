@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 
@@ -212,6 +213,16 @@ def stage(raw, destination, *, commit, bundle_sha256):
             output.write(body)
 
 
+def read_bundle(path):
+    def open_nonblocking(name, flags):
+        # Preserve symlink resolution and avoid waiting for a FIFO writer on Unix.
+        return os.open(name, flags | getattr(os, 'O_NONBLOCK', 0))
+
+    with open(path, 'rb', opener=open_nonblocking) as source:
+        need(stat.S_ISREG(os.fstat(source.fileno()).st_mode))
+        return source.read(MAX_BUNDLE + 1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -235,8 +246,7 @@ def main():
             with args.bundle.open('xb') as output:
                 output.write(raw)
         else:
-            with args.bundle.open('rb') as source:
-                raw = source.read(MAX_BUNDLE + 1)
+            raw = read_bundle(args.bundle)
             pins = {'commit': args.commit, 'bundle_sha256': args.bundle_sha256}
             if args.action == 'stage':
                 stage(raw, args.destination, **pins)
