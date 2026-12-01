@@ -1,5 +1,6 @@
 """Check exact Git packaging and independent inert verification."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -104,6 +105,26 @@ class BundleTests(unittest.TestCase):
                 ) for path in bundle.SECURITY_STORE_PATHS
             })
             self.assertEqual(receive('stage', str(destination)).returncode, 1)
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'requires Unix FIFOs')
+    def test_cli_rejects_bundle_fifo_without_a_writer(self):
+        tool = ROOT / bundle.SERVER / 'restore_tooling_bundle.py'
+        with tempfile.TemporaryDirectory() as folder:
+            fifo = Path(folder) / 'tooling.json'
+            os.mkfifo(fifo)
+            destination = Path(folder) / 'staged'
+            for action, extra in (('verify', ()), ('stage', (str(destination),))):
+                with self.subTest(action=action):
+                    result = subprocess.run(
+                        [sys.executable, '-I', str(tool), action, str(fifo),
+                         self.commit, self.digest, *extra],
+                        capture_output=True, timeout=2,
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, b'')
+                    self.assertEqual(result.stderr,
+                                     b'Santa restore tooling operation failed; preserve any existing output\n')
+                    self.assertFalse(destination.exists())
 
     def test_authority_version_stages_complete_tools_without_changing_v1(self):
         raw = bundle.build(ROOT, self.commit, version=2)
