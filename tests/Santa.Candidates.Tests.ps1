@@ -85,6 +85,67 @@ Describe 'Offline Santa candidate artifact verification' {
         [IO.File]::WriteAllBytes($path, [byte[]]@(0xff, 0xfe))
         { & $script:checker -InputPath $path } | Should -Throw
     }
+
+    It 'rejects a Unix FIFO before opening it' -Skip:$IsWindows {
+        $mkfifo = Get-Command mkfifo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $mkfifo) {
+            Set-ItResult -Skipped -Because 'mkfifo is unavailable'
+            return
+        }
+
+        $fifo = Join-Path $TestDrive 'candidate.fifo'
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $creationOutput = & $mkfifo.Source $fifo 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                Set-ItResult -Skipped -Because "mkfifo could not create a FIFO in TestDrive: $creationOutput"
+                return
+            }
+
+            # A FIFO with no writer can block the checker if it tries to open it.
+            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh'))
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $script:checker, '-InputPath', $fifo)) {
+                $start.ArgumentList.Add($argument)
+            }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                $child.WaitForExit(5000) | Should -BeTrue -Because 'the checker must reject the FIFO within five seconds'
+                $child.StandardError.ReadToEnd() | Should -Match 'Input must be a regular non-reparse file'
+                $child.ExitCode | Should -Be 1
+            } finally {
+                try {
+                    if (-not $child.HasExited) {
+                        $child.Kill()
+                        $child.WaitForExit(1000) | Should -BeTrue -Because 'the timed-out checker must exit after being killed'
+                    }
+                } finally { $child.Dispose() }
+            }
+        } finally { [IO.File]::Delete($fifo) }
+    }
+
+    It 'rejects a candidate reached through a Windows junction parent' -Skip:(-not $IsWindows) {
+        $target = Join-Path $TestDrive 'candidate-target'
+        $null = [IO.Directory]::CreateDirectory($target)
+        $name = [IO.Path]::GetFileName($script:artifact)
+        [IO.File]::Copy($script:artifact, (Join-Path $target $name))
+        $junction = Join-Path $TestDrive 'candidate-junction'
+        try {
+            $null = New-Item -ItemType Junction -Path $junction -Target $target -ErrorAction Stop
+        } catch {
+            Set-ItResult -Skipped -Because "a junction could not be created in TestDrive: $($_.Exception.Message)"
+            return
+        }
+        try {
+            $path = Join-Path $junction $name
+            [IO.File]::Exists($path) | Should -BeTrue
+            { & $script:checker -InputPath $path } | Should -Throw '*Reparse paths are not supported*'
+        } finally {
+            # Nonrecursive deletion removes the junction entry without walking its target.
+            [IO.Directory]::Delete($junction)
+        }
+    }
 }
 
 Describe 'Offline Santa candidate boundary' {
