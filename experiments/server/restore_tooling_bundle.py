@@ -213,14 +213,18 @@ def stage(raw, destination, *, commit, bundle_sha256):
             output.write(body)
 
 
-def read_bundle(path):
+def read_regular_file(path, maximum):
     def open_nonblocking(name, flags):
         # Preserve symlink resolution and avoid waiting for a FIFO writer on Unix.
         return os.open(name, flags | getattr(os, 'O_NONBLOCK', 0))
 
     with open(path, 'rb', opener=open_nonblocking) as source:
         need(stat.S_ISREG(os.fstat(source.fileno()).st_mode))
-        return source.read(MAX_BUNDLE + 1)
+        return source.read(maximum + 1)
+
+
+def read_bundle(path):
+    return read_regular_file(path, MAX_BUNDLE)
 
 
 def main():
