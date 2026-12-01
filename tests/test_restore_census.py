@@ -1,18 +1,15 @@
 """Controlled SQL/Django adapter fixtures only; no actual PostgreSQL proof."""
 import copy
-import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-spec=importlib.util.spec_from_file_location('restore_census',Path(__file__).resolve().parents[1]/'experiments/server/restore_census.py')
-c=importlib.util.module_from_spec(spec)
-import sys
-sys.modules[spec.name]=c;spec.loader.exec_module(c)
-sys.path.insert(0, str(Path(spec.origin).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'experiments/server'))
+import restore_census as c
 import restore_census_review as review
 from restore_authority_transaction import Target
 
