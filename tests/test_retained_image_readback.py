@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,6 +18,7 @@ from test_retained_image_archive import fixture
 import retained_image_export as export
 import retained_image_load as loader
 import retained_image_readback as readback
+import restore_tooling_bundle as tooling
 
 
 def sha(data):
@@ -66,6 +68,58 @@ class ReadbackTests(unittest.TestCase):
             self.assertFalse(result['image_loaded'])
         self.assertTrue(archive.closed)
         self.assertEqual(set(self.home.iterdir()), {self.home / 'export'})
+
+    def test_staged_tooling_verifies_synthetic_image_without_docker(self):
+        repo = Path(__file__).resolve().parents[1]
+        commit = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'],
+                                         timeout=15).decode('ascii').strip()
+        bundle = tooling.build(repo, commit, version=27)
+        with TemporaryDirectory(dir=Path.home()) as temporary:
+            receiver = Path(temporary)
+            destination = receiver / 'tooling'
+            tooling.stage(bundle, destination, commit=commit, bundle_sha256=tooling.sha(bundle))
+            completion = receiver / 'completion.json'
+            recipient = receiver / 'recipient.der'
+            ciphertext = receiver / 'image.sealed'
+            raw_completion = export.encoded(self.result)
+            for path, data in (
+                (completion, raw_completion),
+                (recipient, self.key.private_bytes(serialization.Encoding.DER,
+                                                   serialization.PrivateFormat.PKCS8,
+                                                   serialization.NoEncryption())),
+                (ciphertext, self.source.read_bytes()),
+            ):
+                path.write_bytes(data)
+                path.chmod(0o600)
+            staging = receiver / 'staging'
+            staging.mkdir(mode=0o700)
+            script = destination / tooling.SERVER / 'retained_image_load.py'
+            command = [
+                sys.executable, '-E', '-s', '-B', str(script), 'verify',
+                '--ciphertext', str(ciphertext), '--completion', str(completion),
+                '--completion-sha256', sha(raw_completion), '--recipient-key', str(recipient),
+                '--image', 'core', '--image-id', self.image_id, '--staging', str(staging),
+            ]
+
+            def verify(inventory_pin):
+                return subprocess.run([*command, '--inventory-sha256', inventory_pin], cwd=receiver,
+                                      capture_output=True, timeout=20)
+
+            verified = verify(self.inventory_sha256)
+            self.assertEqual(verified.returncode, 0, verified.stderr.decode())
+            receipt = json.loads(verified.stdout)
+            self.assertEqual(receipt['state'], 'verified')
+            self.assertEqual(receipt['image_id'], self.image_id)
+            self.assertEqual(receipt['inventory_sha256'], self.inventory_sha256)
+            self.assertEqual(receipt['archive_sha256'], sha(self.tar))
+            self.assertEqual(receipt['ciphertext_sha256'], self.result['ciphertext_sha256'])
+            self.assertFalse(receipt['image_loaded'])
+            self.assertFalse(receipt['restore_accepted'])
+            rejected = verify('0' * 64)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(rejected.stdout, b'')
+            self.assertIn(b'Santa retained image operation failed or is unknown', rejected.stderr)
+            self.assertEqual(list(staging.iterdir()), [])
 
     def test_external_pins_and_inventory_selection_are_required(self):
         for options in (dict(completion_sha256='0' * 64), dict(image_id='sha256:' + '0' * 64),
