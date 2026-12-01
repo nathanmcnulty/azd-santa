@@ -61,6 +61,36 @@ password reset alone never resets MFA. Its later private acceptance is recorded
 in [operator recovery](operator-recovery.md). The customer `azd` bootstrap and
 private setup-link delivery flow remain separate implementation work.
 
+## Evidence for an optional Entra browser rehearsal
+
+For an authorized rehearsal of an Entra candidate, record the exact source SHA,
+runtime binding, selected HTTPS origin, UTC window and redacted case outcomes.
+Use the [fresh selected origin](fresh-https-origin.md) and the separate certificate
+and application windows described in the
+[Azure hostname qualification](azure-hostname-tls-qualification.md). Confirm
+ordinary browser trust, an exclusive tester route, independent expiry and
+cleanup access before opening the application window.
+
+- **Callback and session:** Observe the browser return to the exact registered
+  Web callback and record the app's acceptance and a correlated app-scoped
+  Entra sign-in event. In the same browser, load a protected Santa page and
+  confirm the expected operator identity and access. Verify that sign-out and
+  session expiry each require a new sign-in on the protected route.
+- **Tenant and role denial:** Use separate fresh browser sessions for a wrong
+  tenant and a tenant user without `Santa.Operator`. Record where each denial
+  occurs (Entra assignment or tenant policy, or Santa callback validation)
+  and verify that neither case can load the protected page. Record an upstream
+  denial as such when the request never reaches Santa.
+- **Cleanup:** Read back revocation of the disposable credential and assignment
+  and absence of owned directory objects, including deleted items where
+  applicable. Verify listener shutdown, restored deny-all ingress, absence of
+  owned disposable Azure resources, and removal of private browser fixtures
+  and rehearsal files. Keep expiry in force through terminal readback.
+
+Keep credential values, callback query strings, tokens, cookies and raw
+identity claims out of shared evidence. A held HTTPS response or a redirect to
+Entra proves only that stage. Record any case that did not complete as open.
+
 ## Actual private request acceptance, 2026-11-06
 
 The 137-test offline suite passed. The real image
