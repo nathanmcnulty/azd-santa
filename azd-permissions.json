@@ -99,7 +99,7 @@
       "evidence": [
         {
           "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
-          "sha256": "aef5ccdd0d0835b7eff7ee4b7294a07cde8ec92c8791f61f73fe8691a93b66e1"
+          "sha256": "01c9c545b7483680d0153785f85ba541f86f2349ebd1a9dda0f3e653a24ee87f"
         },
         {
           "path": "experiments/vm/PrivateStorageEndpointUpdate.psm1",
@@ -189,7 +189,7 @@
       "evidence": [
         {
           "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
-          "sha256": "aef5ccdd0d0835b7eff7ee4b7294a07cde8ec92c8791f61f73fe8691a93b66e1"
+          "sha256": "01c9c545b7483680d0153785f85ba541f86f2349ebd1a9dda0f3e653a24ee87f"
         },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",

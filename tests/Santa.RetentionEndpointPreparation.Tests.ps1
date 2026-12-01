@@ -68,6 +68,26 @@ Describe 'Explicit retention endpoint administrator entry' {
         Should -Invoke Import-Module -Times 0 -Exactly
     }
 
+    It '<Action> rejects omitted and empty <Identity> before import or dispatch' -ForEach @(
+        @{ Action = 'ApplySource'; Identity = 'VerifierVmInstanceId' }
+        @{ Action = 'ApplyVerifier'; Identity = 'SourceVmInstanceId' }
+        @{ Action = 'ApplySource'; Identity = 'SourceVmInstanceId' }
+        @{ Action = 'ApplyVerifier'; Identity = 'VerifierVmInstanceId' }
+        @{ Action = 'ApplySource'; Identity = 'TenantId' }
+        @{ Action = 'ApplyVerifier'; Identity = 'SubscriptionId' }
+        @{ Action = 'Observe'; Identity = 'OwnershipId' }
+    ) {
+        $expected = if ($Identity -eq 'OwnershipId') { '*retained ownership GUID*' } else { '*tenant, subscription and two distinct*' }
+        $operator.Remove($Identity)
+        { & $entry @operator -Action $Action } | Should -Throw $expected
+        $operator[$Identity] = [guid]::Empty
+        { & $entry @operator -Action $Action } | Should -Throw $expected
+        Should -Invoke Import-Module -Times 0 -Exactly
+        Should -Invoke Set-SantaPrivateStorageEndpoint -Times 0 -Exactly
+        Should -Invoke Get-SantaPrivateStorageEndpointUpdate -Times 0 -Exactly
+        Should -Invoke Get-SantaBackupStoreSelection -Times 0 -Exactly
+    }
+
     It 'prepares each target separately and resumes unknown attempts with fresh readback' {
         (& $entry @operator -Action ApplySource).state | Should -BeExactly 'unknown'
         Should -Invoke Set-SantaPrivateStorageEndpoint -Times 1 -Exactly -ParameterFilter {

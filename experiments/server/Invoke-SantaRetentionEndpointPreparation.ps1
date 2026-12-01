@@ -23,9 +23,12 @@ if ($Action -eq 'Disabled') {
     return [pscustomobject]@{ state = 'disabled'; selection = $null }
 }
 
-if ($TenantId -eq [guid]::Empty -or $SubscriptionId -eq [guid]::Empty -or -not $SourceEnvironment -or
-    -not $VerifierEnvironment -or $SourceEnvironment -ieq $VerifierEnvironment -or
-    $SourceVmInstanceId -eq [guid]::Empty -or $VerifierVmInstanceId -eq [guid]::Empty -or $SourceVmInstanceId -eq $VerifierVmInstanceId) {
+if ($null -eq $TenantId -or $TenantId -eq [guid]::Empty -or
+    $null -eq $SubscriptionId -or $SubscriptionId -eq [guid]::Empty -or
+    $null -eq $SourceVmInstanceId -or $SourceVmInstanceId -eq [guid]::Empty -or
+    $null -eq $VerifierVmInstanceId -or $VerifierVmInstanceId -eq [guid]::Empty -or
+    -not $SourceEnvironment -or -not $VerifierEnvironment -or $SourceEnvironment -ieq $VerifierEnvironment -or
+    $SourceVmInstanceId -eq $VerifierVmInstanceId) {
     throw 'Specify a tenant, subscription and two distinct environments and VM instances.'
 }
 
@@ -60,7 +63,8 @@ $verifier = @{
     AttemptDirectory = $verifierPath
 }
 
-if ($Action -eq 'Observe' -and (-not $Location -or -not $BackupResourceGroupName -or -not $BackupStoreName -or $OwnershipId -eq [guid]::Empty)) {
+if ($Action -eq 'Observe' -and (-not $Location -or -not $BackupResourceGroupName -or -not $BackupStoreName -or
+    $null -eq $OwnershipId -or $OwnershipId -eq [guid]::Empty)) {
     throw 'Specify the location, resource group, account and retained ownership GUID of the existing store.'
 }
 
