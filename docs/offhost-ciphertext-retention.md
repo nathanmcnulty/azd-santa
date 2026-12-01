@@ -686,9 +686,22 @@ The offline CLI test models that handoff with distinct producer and receiver
 directories. It verifies the transferred bytes using the pins from the build
 summary, rejects altered and truncated copies before creating a staging
 directory, and compares every staged file against the reviewed Git commit.
-Live qualification still requires a separately retained copy, receipt of the
-pins through the trusted channel, and verification and staging on a second
-machine. Signed database recovery remains a separate gate.
+
+On 2026-12-01, a network-free Debian 13 container on a second physical host
+verified and staged a version 27 bundle from source commit
+`142dba9d4f06f9f528d3cd62230cb1d369b83a82`. The 1,130,743-byte bundle had SHA-256
+`f600b2c424fab3c11bc5dddae034823921182ca2a7ea02d3eb938e952cce70f3`.
+The recipient used a separate trusted verifier and received the pins as
+command arguments apart from the file transfer. All 72 staged files matched
+the source Git blobs. A wrong commit, wrong digest, and truncated input
+were rejected before staging. A preexisting staging directory was preserved.
+No staged source was executed, and guest, storage, and temporary staging
+cleanup was verified.
+
+One coordinator controlled both hosts for this synthetic test. Durable
+independent retention and verification by a separate receiving operator with
+independently delivered pins remain open. Signed database recovery remains a
+separate gate.
 
 The optional VM creation-time Storage endpoint setting and GET-only existing
 network proposal are described in [private Storage endpoint wiring](private-storage-endpoint.md).
