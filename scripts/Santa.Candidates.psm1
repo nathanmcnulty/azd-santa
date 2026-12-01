@@ -183,4 +183,87 @@ function New-SantaRuleCandidate {
     [pscustomobject]@{ candidateId = $candidate.candidateId; outputDigest = $candidate.outputDigest; eventCount = $ids.Length; outputPath = $outputFile; whatIf = [bool]$WhatIfPreference }
 }
 
-Export-ModuleMember -Function New-SantaRuleCandidate
+function ConvertTo-SantaCandidateFieldOrder {
+    param([Collections.IDictionary]$Value, [Collections.IDictionary]$Schema)
+
+    # The 1.1 contract lists fields in wire order, including nested objects.
+    $ordered = [ordered]@{}
+    foreach ($name in $Schema.required) {
+        $field = $Value[$name]
+        if ($field -is [Collections.IDictionary]) {
+            $field = ConvertTo-SantaCandidateFieldOrder $field $Schema.properties[$name]
+        }
+        $ordered.Add($name, $field)
+    }
+    $ordered
+}
+
+function Test-SantaRuleCandidate {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$InputPath)
+
+    $inputFile = Resolve-SantaCandidatePath $InputPath
+    # On Unix, File.Exists also accepts special files such as FIFOs.
+    if (-not $IsWindows) {
+        & /bin/test -f $inputFile
+        if ($LASTEXITCODE -ne 0) { throw 'Input must be a regular non-reparse file.' }
+    }
+    $stream = [IO.File]::Open($inputFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -gt 1MB) { throw 'Input exceeds the 1 MiB limit.' }
+        $bytes = [byte[]]::new([int]$length)
+        $stream.ReadExactly($bytes, 0, $bytes.Length)
+        if ($stream.ReadByte() -ne -1) { throw 'Input changed while being read.' }
+    } finally { $stream.Dispose() }
+
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $json = $utf8.GetString($bytes)
+    $options = [System.Text.Json.JsonDocumentOptions]::new()
+    $options.MaxDepth = 32
+    $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes), $options)
+    try {
+        # Reuse duplicate-key detection before schema validation or conversion.
+        $null = [AzdSanta.CandidateJson]::Canonical($document.RootElement)
+    } finally { $document.Dispose() }
+
+    $schema = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../schemas/candidate-1.1.schema.json') -Raw
+    if (-not (Test-Json -Json $json -Schema $schema -ErrorAction SilentlyContinue)) {
+        throw 'Candidate does not satisfy candidate-1.1.schema.json.'
+    }
+    $candidate = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -Depth 32
+    # A schema regex ending in $ can also match before a trailing newline.
+    if ($candidate.evidenceDigest.Length -ne 64 -or $candidate.proposedRule.identifier.Length -ne 64) {
+        throw 'Candidate evidenceDigest and rule identifier must be exactly 64 characters.'
+    }
+    foreach ($timestamp in @($candidate.evaluationTime, $candidate.reviewExpiresAt,
+            $candidate.observation.firstSeen, $candidate.observation.lastSeen)) {
+        $parsed = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($timestamp, "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+            throw 'Candidate timestamps must use canonical UTC encoding.'
+        }
+    }
+    $canonical = ConvertTo-SantaCandidateFieldOrder $candidate (ConvertFrom-Json -InputObject $schema -AsHashtable)
+    $encoded = $utf8.GetString((ConvertTo-SantaJsonByteArray $canonical))
+    if (-not [string]::Equals($json, $encoded, [StringComparison]::Ordinal)) {
+        throw 'Candidate bytes do not match the canonical 1.1 encoding.'
+    }
+
+    $canonical.Remove('outputDigest')
+    $canonical.Remove('candidateId')
+    $candidateId = 'candidate-' + (Get-SantaDigest (ConvertTo-SantaJsonByteArray $canonical) 'santa/candidate/1.1')
+    if (-not [string]::Equals($candidateId, $candidate.candidateId, [StringComparison]::Ordinal)) {
+        throw 'Candidate candidateId does not match the recomputed identity.'
+    }
+
+    $canonical.Insert(1, 'candidateId', $candidateId)
+    $outputDigest = Get-SantaDigest (ConvertTo-SantaJsonByteArray $canonical)
+    if (-not [string]::Equals($outputDigest, $candidate.outputDigest, [StringComparison]::Ordinal)) {
+        throw 'Candidate outputDigest does not match the recomputed digest.'
+    }
+
+    [pscustomobject]@{ candidateId = $candidateId; outputDigest = $outputDigest }
+}
+
+Export-ModuleMember -Function New-SantaRuleCandidate, Test-SantaRuleCandidate
