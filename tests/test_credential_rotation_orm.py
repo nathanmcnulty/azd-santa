@@ -5,18 +5,20 @@ Run as a non-root user with the pinned upstream requirements installed:
       --pg-bin /path/to/postgresql/18/bin
 """
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 import copy
 import io
 import json
 import os
 from pathlib import Path
 import re
-import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import traceback
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,6 +26,8 @@ from uuid import UUID
 
 
 SERVER = Path(__file__).resolve().parents[1] / "experiments/server"
+ARCHIVE_LIMIT = 50 * 1024 * 1024
+EXERCISE_TIMEOUT = 120
 
 
 class FixtureFailure(Exception):
@@ -42,8 +46,21 @@ def extract_source(archive, root):
     lock = json.loads((SERVER / "zentral-source.lock.json").read_text())
     check((COMMIT, ARCHIVE_SHA256) == (lock["commit"], lock["archiveSha256"]),
           "Zentral source pins disagree")
-    check(archive.stat().st_size <= 50 * 1024 * 1024, "Zentral archive exceeds size limit")
-    verified = Path(shutil.copyfile(archive, root / "source.tar.gz"))
+    verified = root / "source.tar.gz"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(archive, flags)
+    try:
+        info = os.fstat(descriptor)
+        check(stat.S_ISREG(info.st_mode), "Zentral archive must be a regular file")
+        check(info.st_size <= ARCHIVE_LIMIT, "Zentral archive exceeds size limit")
+        remaining = ARCHIVE_LIMIT
+        with os.fdopen(descriptor, "rb", buffering=0, closefd=False) as source, verified.open("xb") as destination:
+            while chunk := source.read(min(1024 * 1024, remaining + 1)):
+                check(len(chunk) <= remaining, "Zentral archive exceeds size limit")
+                destination.write(chunk)
+                remaining -= len(chunk)
+    finally:
+        os.close(descriptor)
     verify_archive(verified)
     prefix = "zentral-" + COMMIT
     with tarfile.open(verified, "r:gz") as bundle:
@@ -54,7 +71,7 @@ def extract_source(archive, root):
 
 
 def exercise_rotation(source, socket_dir):
-    sys.path[:0] = [str(source / "server"), str(source)]
+    sys.path[:0] = [str(source / "server"), str(source), str(SERVER)]
     os.environ.pop("B64GZIP_ZENTRAL_CONF", None)
     os.environ.update(
         DJANGO_SETTINGS_MODULE="server.settings",
@@ -114,7 +131,7 @@ def exercise_rotation(source, socket_dir):
         # A new connection must see the committed rows.
         connection.close()
         return (
-            list(EnrollmentSecret.objects.order_by("pk").values()),
+            {row["id"]: row for row in EnrollmentSecret.objects.values()},
             list(Enrollment.objects.order_by("pk").values()),
         )
 
@@ -131,14 +148,18 @@ def exercise_rotation(source, socket_dir):
 
         for index, action in enumerate(("revoke", "expire")):
             original = copy.deepcopy(fixture)
-            other = 1 - index
+            secret_id = fixture["devices"][index]["secret_id"]
+            timestamp = "revoked_at" if action == "revoke" else "expired_at"
             before_invalidation, before_enrollments = snapshot()
+            check(before_invalidation[secret_id][timestamp] is None, "Selected timestamp already set")
             rotation.change_authority(None, fixture, index, action)
             secrets_before, enrollments_before = snapshot()
-            check(secrets_before[other] == before_invalidation[other]
+            check(secret_id in secrets_before, "Invalidation removed the selected authority")
+            before_invalidation[secret_id][timestamp] = secrets_before[secret_id][timestamp]
+            check(fixture == original and secrets_before == before_invalidation
                   and enrollments_before == before_enrollments,
-                  "Invalidation changed the unselected authority or enrollment rows")
-            selected = EnrollmentSecret.objects.get(pk=fixture["devices"][index]["secret_id"])
+                  "Invalidation changed more than the selected timestamp")
+            selected = EnrollmentSecret.objects.get(pk=secret_id)
             check((selected.is_revoked, selected.is_expired) == (action == "revoke", action == "expire"),
                   "Expected exactly the selected invalidation")
             updated = rotation.change_authority(None, fixture, index, "rotate")
@@ -149,16 +170,41 @@ def exercise_rotation(source, socket_dir):
             expected = copy.deepcopy(original)
             expected["devices"][index]["secret"] = replacement
             check(updated == expected, "Rotation changed unrelated fixture fields")
-            for row in secrets_before:
-                if row["id"] == selected.pk:
-                    row.update(secret=replacement, revoked_at=None, expired_at=None)
+            secrets_before[secret_id].update(secret=replacement, revoked_at=None, expired_at=None)
             check(snapshot() == (secrets_before, enrollments_before),
                   "Committed rotation changed unexpected rows or fields")
             fixture = updated
     connection.close()
 
 
-def run(archive, pg_bin):
+def run_exercise(source, socket_dir, terminated):
+    # Keep libpq and migration waits in a child that the fixture can kill and reap.
+    worker = (
+        "import runpy, sys; from pathlib import Path; "
+        "runpy.run_path(sys.argv[1])['exercise_rotation'](Path(sys.argv[2]), Path(sys.argv[3]))"
+    )
+    deadline = time.monotonic() + EXERCISE_TIMEOUT
+    with subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", worker, __file__, source, socket_dir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ) as process:
+        try:
+            while True:
+                check(not terminated(), "Fixture received SIGTERM")
+                remaining = deadline - time.monotonic()
+                check(remaining > 0, "Migration and ORM exercise timed out")
+                try:
+                    status = process.wait(timeout=min(remaining, 0.2))
+                except subprocess.TimeoutExpired:
+                    continue
+                check(status == 0, "Migration or ORM exercise failed")
+                return
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
+def run_fixture(archive, pg_bin, terminated):
     check(os.geteuid() != 0, "Run the PostgreSQL fixture as a non-root user")
     for name in ("initdb", "pg_ctl", "postgres"):
         check(os.access(pg_bin / name, os.X_OK), f"Missing executable PG18 binary: {name}")
@@ -177,18 +223,35 @@ def run(archive, pg_bin):
         root = Path(directory)
         source = extract_source(archive, root)
         data = root / "pgdata"
+        check(not terminated(), "Fixture received SIGTERM")
         pg("initdb", "-D", data, "--username=santa_fixture", "--auth-local=trust",
            "--auth-host=reject", "--no-locale", "--encoding=UTF8")
+        check(not terminated(), "Fixture received SIGTERM")
         try:
             pg("pg_ctl", "start", "-D", data, "-w", "-t", "30", "-l", root / "postgres.log",
                "-o", f"-c listen_addresses='' -c unix_socket_directories={root} "
                "-c unix_socket_permissions=0700 -c log_min_error_statement=panic -c log_error_verbosity=terse")
-            output = io.StringIO()
-            with redirect_stdout(output), redirect_stderr(output):
-                exercise_rotation(source, root)
+            check(not terminated(), "Fixture received SIGTERM")
+            run_exercise(source, root, terminated)
         finally:
             if (data / "postmaster.pid").exists():
                 pg("pg_ctl", "stop", "-D", data, "-m", "immediate", "-w", "-t", "30")
+
+
+def run(archive, pg_bin):
+    received_term = False
+
+    def note_term(_signum, _frame):
+        # Record the request even during pg_ctl and temporary directory cleanup.
+        nonlocal received_term
+        received_term = True
+
+    previous = signal.signal(signal.SIGTERM, note_term)
+    try:
+        run_fixture(archive, pg_bin, lambda: received_term)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    check(not received_term, "Fixture received SIGTERM")
 
 
 if __name__ == "__main__":
@@ -197,7 +260,7 @@ if __name__ == "__main__":
     parser.add_argument("--pg-bin", required=True, type=Path)
     args = parser.parse_args()
     try:
-        run(args.archive.resolve(), args.pg_bin.resolve())
+        run(args.archive.absolute(), args.pg_bin.resolve())
     except Exception as exc:
         # Database and upstream exceptions may contain fixture values.
         frame = traceback.extract_tb(exc.__traceback__)[-1]
