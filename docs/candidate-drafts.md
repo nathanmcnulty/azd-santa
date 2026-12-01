@@ -92,6 +92,21 @@ values. Thus equivalent property order/escaping collapses, but changed metadata
 or a differently written timestamp under the same ID conflicts. Source event IDs
 and pseudonymous device identifiers are also compared case-sensitively.
 
+## Offline artifact verification
+
+```powershell
+./scripts/Test-SantaRuleCandidate.ps1 -InputPath ./out/candidate.json
+```
+
+The checker reads a local file (up to 1 MiB and 32 JSON levels), rejects duplicate
+keys, validates the 1.1 schema and requires the exact canonical encoding. It
+returns the recomputed `candidateId` and `outputDigest` when both match the
+embedded values. A failure raises a terminating error.
+
+Verification checks the artifact's internal consistency. Anyone who can edit the
+draft can recompute both hashes. The checker cannot verify the embedded
+`evidenceDigest` against source evidence, establish provenance or approve a rule.
+
 ## Review, conflicts and publication gates
 
 Before a draft can become a publishable rule:

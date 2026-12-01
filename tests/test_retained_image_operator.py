@@ -3,7 +3,11 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
+from pathlib import Path
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -13,6 +17,37 @@ import retained_image_operator as operator
 from retained_image_sas import write_record
 
 blob = operator.blob
+
+
+class OperatorInputTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'requires Unix FIFOs')
+    def test_cli_rejects_writerless_selection_fifo(self):
+        with TemporaryDirectory() as folder:
+            fifo = Path(folder) / 'selection'
+            os.mkfifo(fifo)
+            result = subprocess.run(
+                [sys.executable, '-B', operator.__file__, 'apply', '--role', 'verify', '--selection', str(fifo),
+                 '--manifest', 'unused', '--completion', 'unused', '--tooling', 'unused', '--operation', 'unused',
+                 '--manifest-sha256', 'unused', '--completion-sha256', 'unused', '--commit', 'unused',
+                 '--tooling-sha256', 'unused'],
+                capture_output=True, timeout=2,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual(result.stderr, b'Santa image operation rejected or unknown. Preserve the journal and use observe.\n')
+            self.assertEqual(list(Path(folder).iterdir()), [fifo])
+
+    def test_read_bytes_preserves_limit_and_empty_rejection(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'input'
+            for value in (b'data', b'', b'data!'):
+                with self.subTest(value=value):
+                    path.write_bytes(value)
+                    if value == b'data':
+                        self.assertEqual(operator.read_bytes(path, 4), value)
+                    else:
+                        with self.assertRaises(blob.RetentionRejected):
+                            operator.read_bytes(path, 4)
 
 
 class OperatorTests(unittest.TestCase):

@@ -23,6 +23,133 @@ BeforeAll {
     }
 }
 
+Describe 'Offline Santa candidate artifact verification' {
+    BeforeAll {
+        $script:checker = Join-Path $script:root 'scripts/Test-SantaRuleCandidate.ps1'
+        $script:artifact = Join-Path $TestDrive 'generated-candidate.json'
+        New-SantaRuleCandidate -InputPath (Write-Input $script:fixture) -OutputPath $script:artifact `
+            -Policy BLOCKLIST -EvaluationTime $script:evaluation -ReviewExpiresAt $script:expiry | Out-Null
+        $script:generated = Get-Content -LiteralPath $script:artifact -Raw
+    }
+
+    It 'verifies a generated fixture and leaves its bytes intact' {
+        $path = $script:artifact
+        $before = (Get-FileHash -LiteralPath $path).Hash
+        $draft = ConvertFrom-Json $script:generated
+        $result = & $script:checker -InputPath $path
+        ($result.PSObject.Properties.Name -join ',') | Should -BeExactly 'candidateId,outputDigest'
+        $result.candidateId | Should -BeExactly $draft.candidateId
+        $result.outputDigest | Should -BeExactly $draft.outputDigest
+        (Get-FileHash -LiteralPath $path).Hash | Should -BeExactly $before
+    }
+
+    It 'rejects an edited output digest and edited rule content' {
+        $badDigest = $script:generated -replace '("outputDigest":")[0-9a-f]{64}', ('$1' + ('f' * 64))
+        { & $script:checker -InputPath (Write-Input $badDigest) } | Should -Throw '*outputDigest*'
+        $badPolicy = $script:generated.Replace('BLOCKLIST', 'ALLOWLIST')
+        { & $script:checker -InputPath (Write-Input $badPolicy) } | Should -Throw '*candidateId*'
+    }
+
+    It 'checks candidateId even if outputDigest was updated to match the edited identity' {
+        $payload = ($script:generated -replace ',"outputDigest":"[0-9a-f]{64}"}$', '') -replace 'candidate-[0-9a-f]{64}', ('candidate-' + ('f' * 64))
+        $edited = $payload + ',"outputDigest":"' + (Get-Hash ($payload + '}')) + '"}'
+        { & $script:checker -InputPath (Write-Input $edited) } | Should -Throw '*candidateId*'
+    }
+
+    It 'rejects invalid schema, malformed JSON and escaped duplicate keys' {
+        $badState = $script:generated.Replace('"state":"draft"', '"state":"approved"')
+        { & $script:checker -InputPath (Write-Input $badState) } | Should -Throw '*candidate-1.1.schema.json*'
+        { & $script:checker -InputPath (Write-Input '{"schemaVersion":') } | Should -Throw
+        $duplicate = $script:generated.Replace('"eventCount":1', '"eventCount":1,"event\u0043ount":1')
+        { & $script:checker -InputPath (Write-Input $duplicate) } | Should -Throw '*Duplicate JSON property*'
+    }
+
+    It 'rejects equivalent JSON with noncanonical bytes or timestamp encoding' {
+        $reordered = $script:generated.Replace('"eventCount":1,"deviceCount":1', '"deviceCount":1,"eventCount":1')
+        $escaped = $script:generated.Replace('"BLOCKLIST"', '"\u0042LOCKLIST"')
+        foreach ($json in @($reordered, $escaped, ($script:generated + "`n"))) {
+            { & $script:checker -InputPath (Write-Input $json) } | Should -Throw '*canonical 1.1 encoding*'
+        }
+        $shortTime = $script:generated.Replace('.0000000Z', 'Z')
+        { & $script:checker -InputPath (Write-Input $shortTime) } | Should -Throw '*canonical UTC*'
+        $badHex = $script:generated -replace '("evidenceDigest":"[0-9a-f]{64})"', '${1}\n"'
+        { & $script:checker -InputPath (Write-Input $badHex) } | Should -Throw '*exactly 64 characters*'
+    }
+
+    It 'bounds local input and rejects non-UTF-8 and BOM-prefixed input' {
+        { & $script:checker -InputPath 'https://example.invalid/candidate.json' } | Should -Throw '*local filesystem*'
+        { & $script:checker -InputPath (Write-Input (' ' * (1MB + 1))) } | Should -Throw '*1 MiB*'
+        { & $script:checker -InputPath (Write-Input (('[' * 33) + '0' + (']' * 33))) } | Should -Throw
+        { & $script:checker -InputPath (Write-Input ([char]0xFEFF + $script:generated)) } | Should -Throw
+        $path = Write-Input ''
+        [IO.File]::WriteAllBytes($path, [byte[]]@(0xff, 0xfe))
+        { & $script:checker -InputPath $path } | Should -Throw
+    }
+
+    It 'rejects a Unix FIFO before opening it' -Skip:$IsWindows {
+        $mkfifo = Get-Command mkfifo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $mkfifo) {
+            Set-ItResult -Skipped -Because 'mkfifo is unavailable'
+            return
+        }
+
+        $fifo = Join-Path $TestDrive 'candidate.fifo'
+        try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $creationOutput = & $mkfifo.Source $fifo 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                Set-ItResult -Skipped -Because "mkfifo could not create a FIFO in TestDrive: $creationOutput"
+                return
+            }
+
+            # A FIFO with no writer can block the checker if it tries to open it.
+            $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh'))
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $script:checker, '-InputPath', $fifo)) {
+                $start.ArgumentList.Add($argument)
+            }
+            $child = [Diagnostics.Process]::Start($start)
+            try {
+                if (-not $child.WaitForExit(5000)) {
+                    throw 'Checker timed out waiting for FIFO rejection.'
+                }
+                $child.StandardError.ReadToEnd() | Should -Match 'Input must be a regular non-reparse file'
+                $child.ExitCode | Should -Be 1
+            } finally {
+                try {
+                    if (-not $child.HasExited) {
+                        $child.Kill()
+                        $child.WaitForExit(1000) | Should -BeTrue -Because 'the timed-out checker must exit after being killed'
+                    }
+                } finally { $child.Dispose() }
+            }
+        } finally { [IO.File]::Delete($fifo) }
+    }
+
+    It 'rejects a candidate reached through a Windows junction parent' -Skip:(-not $IsWindows) {
+        $target = Join-Path $TestDrive 'candidate-target'
+        $null = [IO.Directory]::CreateDirectory($target)
+        $name = [IO.Path]::GetFileName($script:artifact)
+        [IO.File]::Copy($script:artifact, (Join-Path $target $name))
+        $junction = Join-Path $TestDrive 'candidate-junction'
+        try {
+            $null = New-Item -ItemType Junction -Path $junction -Target $target -ErrorAction Stop
+        } catch {
+            Set-ItResult -Skipped -Because "a junction could not be created in TestDrive: $($_.Exception.Message)"
+            return
+        }
+        try {
+            $path = Join-Path $junction $name
+            [IO.File]::Exists($path) | Should -BeTrue
+            { & $script:checker -InputPath $path } | Should -Throw '*Reparse paths are not supported*'
+        } finally {
+            # Nonrecursive deletion removes the junction entry without walking its target.
+            [IO.Directory]::Delete($junction)
+        }
+    }
+}
+
 Describe 'Offline Santa candidate boundary' {
     It 'emits a reproducible schema-valid draft and independent digest chain' {
         $json = New-Draft
