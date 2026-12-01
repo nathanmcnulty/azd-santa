@@ -2,9 +2,11 @@
 import base64
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -17,9 +19,47 @@ import restore_database_command as database
 from restore_database_command import SCOPE as WORKER_SCOPE
 from restore_tooling_bundle import WORKER_TRANSPORT_SCOPE
 from restore_worker import check_worker_image, stage_application
+import restore_worker as worker
 import restore_worker_transport as transport
 from retained_image_handoff import sha
 from retained_image_run_command import DONE, RECEIPT
+
+
+class WorkerToolingInputTests(unittest.TestCase):
+    def preview_args(self, tooling):
+        return ['--local-preview', '--tooling', str(tooling), '--workspace', 'unused',
+                '--commit', 'a' * 40, '--tooling-sha256', 'b' * 64, '--image', 'unused']
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'requires Unix FIFOs')
+    def test_preview_rejects_writerless_tooling_fifo_before_reading_stdin(self):
+        with TemporaryDirectory() as folder:
+            fifo = Path(folder) / 'tooling'
+            os.mkfifo(fifo)
+            with subprocess.Popen([sys.executable, '-B', worker.__file__, *self.preview_args(fifo)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                try:
+                    # Leave stdin open with no data so any read would block.
+                    self.assertEqual(process.wait(timeout=2), 1)
+                    self.assertEqual(process.stdout.read(), b'')
+                    self.assertIn(b'Santa recovery worker rejected or interrupted', process.stderr.read())
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+
+    def test_preview_passes_regular_tooling_and_request_to_launch(self):
+        with TemporaryDirectory() as folder:
+            tooling = Path(folder) / 'tooling'
+            tooling.write_bytes(b'synthetic tooling')
+            with patch.object(sys, 'argv', [worker.__file__, *self.preview_args(tooling)]), \
+                 patch.object(sys, 'stdin') as stdin, patch.object(sys, 'stdout'), \
+                 patch.object(worker, 'launch', return_value={}) as launch:
+                stdin.buffer.read.return_value = b'synthetic request'
+                worker.main()
+            stdin.buffer.read.assert_called_once_with(database.MAX_PREVIEW + 1)
+            launch.assert_called_once_with(b'synthetic request', tooling=b'synthetic tooling',
+                                           workspace='unused', commit='a' * 40, tooling_sha256='b' * 64,
+                                           image='unused', config_sha256=None, docker_socket=None,
+                                           local_preview=True)
 
 
 class LocalPreviewTests(unittest.TestCase):
