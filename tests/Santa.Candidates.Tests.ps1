@@ -111,7 +111,9 @@ Describe 'Offline Santa candidate artifact verification' {
             }
             $child = [Diagnostics.Process]::Start($start)
             try {
-                $child.WaitForExit(5000) | Should -BeTrue -Because 'the checker must reject the FIFO within five seconds'
+                if (-not $child.WaitForExit(5000)) {
+                    throw 'Checker timed out waiting for FIFO rejection.'
+                }
                 $child.StandardError.ReadToEnd() | Should -Match 'Input must be a regular non-reparse file'
                 $child.ExitCode | Should -Be 1
             } finally {
