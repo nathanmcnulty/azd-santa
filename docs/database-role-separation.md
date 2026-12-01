@@ -1,10 +1,11 @@
 # Fresh core database authority candidate
 
-This fresh-only candidate for #61 has the selected private SQL, application and
-reboot qualification recorded below. Earlier shared-role stack receipts remain
-separate evidence. It adds no Azure service, Graph/Azure role or tenant grant;
-automatic azd installation, production operation and existing-volume upgrades
-remain separate gates.
+This fresh-only candidate for #61 has selected private SQL, application and
+reboot qualification recorded below. The selected fresh private azd installation
+and unchanged-source rerun are documented in [the installation evidence](private-vm-installation.md#fresh-six-volume-candidate-2026-11-14).
+Earlier shared-role receipts cover a different runtime. The candidate adds no
+Azure service, Graph or Azure role, or tenant grant. Production operation and
+existing-volume upgrades remain separate gates.
 
 Fresh **core** preparation separates two local PostgreSQL login principals:
 
