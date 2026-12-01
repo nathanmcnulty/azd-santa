@@ -94,9 +94,13 @@
       "feature": "optional-private-vm-storage-endpoint-update",
       "defaultEnabled": false,
       "scope": "Exact selected owned canonical subnet and VM instance only, conditional on fresh target/network/ETag checks",
-      "rationale": "Explicit Apply reserves one local attempt, invokes fresh preservation-aware selection, captures cached ARM token only in memory, repeats selection and issues one direct If-Match subnet PUT without proxy/redirect/retry. GET-only same-handle observation cannot replay or infer a lost response. No Bicep/VNet/NSG/VM write, role/provider grant, credential persistence or ingress change. Bounded shared CLI capture is integrated offline; actual cached-token acquisition, selected-network readback and outer invocation containment remain separate required gates.",
+      "rationale": "Explicit Apply reserves one local attempt, invokes fresh preservation-aware selection, captures cached ARM token only in memory, repeats selection and issues one direct If-Match subnet PUT without proxy/redirect/retry. GET-only same-handle observation cannot replay or infer a lost response. No Bicep/VNet/NSG/VM write, role/provider grant, credential persistence or ingress change. Bounded shared CLI capture is integrated offline; actual cached-token acquisition, selected-network readback and outer invocation containment remain separate required gates. The administrator entry applies to one explicitly chosen source or verifier per invocation with distinct operator-owned journals.",
       "evidenceState": "code",
       "evidence": [
+        {
+          "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
+          "sha256": "aef5ccdd0d0835b7eff7ee4b7294a07cde8ec92c8791f61f73fe8691a93b66e1"
+        },
         {
           "path": "experiments/vm/PrivateStorageEndpointUpdate.psm1",
           "sha256": "aa3fe97def8c437cd4657920299dfbae51a9e2b21b259c52ffc18431999f88f8"
@@ -180,9 +184,13 @@
       "feature": "offhost-backup-store-selection",
       "defaultEnabled": false,
       "scope": "Exact selected tenant/subscription, independent store RG/account/container and one or two explicitly selected solution VM instances and owned networks",
-      "rationale": "GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility.",
+      "rationale": "GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility. The retention preparation entry uses this existing selector only after fresh supported same-handle endpoint readback for both explicitly selected targets.",
       "evidenceState": "code",
       "evidence": [
+        {
+          "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
+          "sha256": "aef5ccdd0d0835b7eff7ee4b7294a07cde8ec92c8791f61f73fe8691a93b66e1"
+        },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",
           "sha256": "9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b"
