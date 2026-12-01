@@ -215,6 +215,37 @@ def run(root):
         with db.cursor() as cursor:
             cursor.execute('ALTER DEFAULT PRIVILEGES REVOKE SELECT ON TABLES FROM PUBLIC')
         assert compare(observe())['exact_match']
+
+        routine_identity = 'pg_catalog.census_same_name_fn(integer)'
+
+        def assert_routine_blocked():
+            blocked = observe()
+            assert blocked.manifest['unsupported'] == [
+                {'category': 'unreviewed_reference', 'identity': routine_identity}
+            ], blocked.manifest['unsupported']
+            assert not blocked.receipt['complete_supported_data'] and blocked.receipt['rows'] == 0
+            assert blocked.manifest['data'] == {} and blocked.manifest['migrations'] is None
+            reject(lambda: compare(blocked))
+
+        with db.cursor() as cursor:
+            cursor.execute("""CREATE FUNCTION pg_catalog.census_same_name_fn(integer) RETURNS integer
+              LANGUAGE sql IMMUTABLE AS 'SELECT $1'""")
+            cursor.execute('ALTER TABLE "probe%s%rows" ADD CONSTRAINT census_same_name_check '
+                           'CHECK (pg_catalog.census_same_name_fn(length(name)) > 0)')
+            cursor.execute('SELECT pg_catalog.census_same_name_fn(1)')
+            assert cursor.fetchone() == (1,)
+        assert_routine_blocked()
+        with db.cursor() as cursor:
+            cursor.execute("""CREATE OR REPLACE FUNCTION pg_catalog.census_same_name_fn(integer) RETURNS integer
+              LANGUAGE sql IMMUTABLE AS 'SELECT $1 + 1'""")
+            cursor.execute('SELECT pg_catalog.census_same_name_fn(1)')
+            assert cursor.fetchone() == (2,)
+        assert_routine_blocked()
+        with db.cursor() as cursor:
+            cursor.execute('ALTER TABLE "probe%s%rows" DROP CONSTRAINT census_same_name_check')
+            cursor.execute('DROP FUNCTION pg_catalog.census_same_name_fn(integer)')
+        assert compare(observe())['exact_match']
+
         with db.cursor() as cursor:
             cursor.execute('CREATE ACCESS METHOD census_heap TYPE TABLE HANDLER pg_catalog.heap_tableam_handler')
             cursor.execute('CREATE TABLE custom_storage (name text) USING census_heap')
