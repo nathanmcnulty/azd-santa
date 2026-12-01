@@ -74,6 +74,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Compile Santa Bicep entry points
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/santa-bicep.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+
+          # https://github.com/nathanmcnulty/azd-reference/blob/41db690e0cdb769aef5b8f4748ffa50c6c3db5bf/.github/workflows/validate.yml#L102-L103
+          compiler="$work/bicep"
+          curl --fail --location --silent --show-error --output "$compiler" 'https://github.com/Azure/bicep/releases/download/v0.42.1/bicep-linux-x64'
+          printf '%s  %s\n' aed90eb2c69a6ee2bd70dc0d4354408ac4d04fd9911d3ec8e0cd74ad173e7139 "$compiler" | sha256sum --check
+          chmod +x "$compiler"
+          "$compiler" --version
+
+          for entry in infra/main.bicep experiments/backup-store/main.bicep experiments/vm/infra/main.bicep; do
+            printf 'Compiling %s\n' "$entry"
+            "$compiler" build "$entry" --stdout > /dev/null
+          done
+
       - name: Select PowerShell 7.6.6
         shell: bash
         run: |
