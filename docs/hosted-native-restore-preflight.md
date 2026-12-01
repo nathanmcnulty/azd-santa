@@ -73,8 +73,13 @@ metadata route.
   without quarantine output.
 - The [Windows recipient fixture](https://github.com/nathanmcnulty/azd-santa/actions/runs/46280535150/job/141401455399)
   authenticated its own synthetic ciphertext using a recipient exported from
-  DPAPI-protected storage and rejected a wrong passphrase. Windows-export
-  recovery with the maintained Linux reader remains open.
+  DPAPI-protected storage and rejected a wrong passphrase.
+  [A separate cross-host qualification](https://github.com/nathanmcnulty/azd-santa/pull/277)
+  authenticated its own synthetic ciphertext through the maintained Linux
+  root CLI using a Windows DPAPI recipient export. That qualification used
+  a new fixture and verified the received bytes against Windows source pins.
+  Recovery of the hosted Windows run's ciphertext on Linux was outside that
+  run's scope.
 
 ## Remaining live evidence
 
