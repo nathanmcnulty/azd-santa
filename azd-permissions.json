@@ -257,7 +257,7 @@
         { "path": "experiments/server/retained_image_export_command.py", "sha256": "fa35247a4da93a0edbd21a48f1804e295be9b703ac3a5c2f51931f5c0855cb74" },
         { "path": "experiments/server/retention_image_inventory.py", "sha256": "1743939d67a7e0ccf02f2c63ea50e03b4e25dd25f13be6d08f2dc56e61a68b93" },
         { "path": "experiments/server/retained_image_inventory_command.py", "sha256": "4f54cd13580d9da5d12d0eaf10eb1f2b557773a2d85c28155fcee63565913a2a" },
-        { "path": "experiments/server/retained_image_operator.py", "sha256": "e2fecb1b530fbd1986e346100ead0f85191f60671935fd3cdac4bdaf39fea6aa" },
+        { "path": "experiments/server/retained_image_operator.py", "sha256": "173f5b806981ea2e05d2b1332b86d6b0ef831204a76a0fa94163441001bc5bdf" },
         { "path": "experiments/server/retained_image_runner.py", "sha256": "8033c367e86bc5452ad0c5d8815411cfa08483cbd5182d08ee62c32d3110a0d5" }
       ]
     },
@@ -336,7 +336,7 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/server/restore_worker_transport.py", "sha256": "e1e89a191eb2d1981f803195c597e6091e0be75cdc629e80dd83f692b17f271b" },
-        { "path": "experiments/server/restore_worker.py", "sha256": "4b1d77edfc652a27bf07155ec3982c7baf3d1c62c91e01fcf71d154693856eac" },
+        { "path": "experiments/server/restore_worker.py", "sha256": "c8abdde3a9f78a714a26a1627098799493fe325aa99569913a1ad5f3993f6145" },
         { "path": "experiments/server/restore_admin_transport.py", "sha256": "751197265e2c7f29cc26869811db214e2404ff74a7bff5252954ff0ea6b4fc54" }
       ]
     },
