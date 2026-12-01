@@ -114,6 +114,13 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: cryptography==50.0.0
 
+      - name: Verify Entra operator sign-in with signed synthetic tokens
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: Django==5.2.18 oauthlib==4.0.0 PyJWT==2.15.1 pyotp==2.9.0 requests==2.33.0
+          python -B -m unittest discover -s tests -p test_operator_entra.py -v
+
       - name: Authenticate a portable Santa backup on Linux
         if: runner.os == 'Linux'
         shell: bash

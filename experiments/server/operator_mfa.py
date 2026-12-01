@@ -1,4 +1,4 @@
-"""Original local-operator policy for the pinned private Zentral core build.
+"""Original operator policy for the pinned private Zentral core build.
 
 Human browser access requires a fresh, factor-bound proof. API automation retains
 dedicated service identities and upstream PBAC; device sync has its own authority.
@@ -18,7 +18,7 @@ from django.core import signing
 from django.core.cache import caches
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import transaction
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect, QueryDict
 from django.urls import Resolver404, resolve, reverse
 from django.utils.crypto import constant_time_compare, salted_hmac
 
@@ -32,6 +32,13 @@ DELETE = {'accounts:delete_totp', 'accounts:delete_webauthn_device'}
 ENROLL_SECONDS = 600
 CHALLENGE_SECONDS = 300
 PROOF_SECONDS = 8 * 3600
+OIDC_FLOW = 'azd_santa_entra_flow_v1'
+OIDC_PROOF = 'azd_santa_entra_proof_v1'
+OIDC_ROLE = 'Santa.Operator'
+OIDC_CALLBACK = '/accounts/entra/callback/'
+OIDC_FLOW_SECONDS = 300
+OIDC_SESSION_SECONDS = 3600
+
 STORE_MARKER = 'security-store-instance-v1'
 STORE_SETTINGS = {'appendonly': 'yes', 'appendfsync': 'always',
                   'aof-load-truncated': 'no', 'maxmemory-policy': 'noeviction',
@@ -64,6 +71,7 @@ def install_policy(namespace):
         namespace['SECURE_PROXY_SSL_HEADER'] = ('HTTP_X_FORWARDED_PROTO', 'https')
         namespace['USE_X_FORWARDED_HOST'] = False
         namespace['SESSION_COOKIE_SECURE'] = namespace['CSRF_COOKIE_SECURE'] = True
+    _entra_settings(origin, namespace)
     namespace['AZD_SANTA_SECURITY_STORE_ID'] = store_id
     cache = namespace.get('CACHES', {}).get('default', {})
     location = cache.get('LOCATION')
@@ -341,6 +349,205 @@ def _challenge(request):
     return None
 
 
+def _entra_settings(origin, namespace):
+    from hashlib import sha256
+
+    keys = ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET_SHA256')
+    values = [os.environ.get('AZD_SANTA_ENTRA_' + key, '') for key in keys]
+    if not any(values):
+        return
+    tenant, client, operator, digest = values
+    guid = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+    if (not origin or not all(re.fullmatch(guid, value) for value in values[:3])
+            or not re.fullmatch(r'[a-f0-9]{64}', digest) or namespace.get('SESSION_COOKIE_SAMESITE', 'Lax') != 'Lax'
+            or namespace.get('SESSION_ENGINE', 'django.contrib.sessions.backends.db')
+            != 'django.contrib.sessions.backends.db'):
+        raise ImproperlyConfigured('Entra sign-in requires a selected HTTPS origin, server sessions and complete tenant configuration')
+    try:
+        fd = os.open('/zentral-eval-conf/entra-secret', os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as stream:
+            raw = stream.read(513)
+    except OSError as error:
+        raise ImproperlyConfigured('Bound Entra client credential is unavailable') from error
+    if not re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw) or sha256(raw).hexdigest() != digest:
+        raise ImproperlyConfigured('Bound Entra client credential differs')
+    secret = raw.decode('ascii')
+    authority = 'https://login.microsoftonline.com/' + tenant
+    namespace['AZD_SANTA_ENTRA'] = dict(
+        tenant=tenant, client=client, operator=operator, secret=secret,
+        authority=authority, issuer=authority + '/v2.0', origin=origin,
+    )
+
+
+def _entra_start(request, config):
+    from oauthlib.oauth2 import WebApplicationClient
+
+    client = WebApplicationClient(config['client'])
+    verifier = client.create_code_verifier(64)
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    request.session[OIDC_FLOW] = {
+        'state': state, 'nonce': nonce, 'verifier': verifier, 'issued': time.time(),
+    }
+    return HttpResponseRedirect(client.prepare_request_uri(
+        config['authority'] + '/oauth2/v2.0/authorize',
+        redirect_uri=config['origin'] + OIDC_CALLBACK, scope=['openid', 'profile'],
+        state=state, nonce=nonce, response_mode='query', prompt='login',
+        code_challenge=client.create_code_challenge(verifier, 'S256'),
+        code_challenge_method='S256',
+    ))
+
+
+def _entra_exchange(config, code, flow):
+    from urllib.parse import urlsplit
+
+    import jwt
+    import requests
+    from oauthlib.oauth2 import WebApplicationClient
+
+    def request_json(method, url, **kwargs):
+        with requests.request(method, url, timeout=5, allow_redirects=False, **kwargs) as response:
+            if response.status_code != 200:
+                raise ValueError('Entra request failed')
+            return response.json()
+
+    metadata = request_json('GET', config['issuer'] + '/.well-known/openid-configuration')
+    endpoint = config['authority'] + '/oauth2/v2.0/token'
+    jwks = urlsplit(metadata['jwks_uri'])
+    if (metadata['issuer'] != config['issuer'] or metadata['token_endpoint'] != endpoint
+            or jwks.scheme != 'https' or jwks.netloc != 'login.microsoftonline.com'
+            or jwks.query or jwks.fragment
+            or jwks.path not in ('/common/discovery/v2.0/keys', '/' + config['tenant'] + '/discovery/v2.0/keys')):
+        raise ValueError('Unexpected Entra discovery metadata')
+
+    client = WebApplicationClient(config['client'])
+    body = client.prepare_request_body(
+        code=code, redirect_uri=config['origin'] + OIDC_CALLBACK,
+        client_secret=config['secret'], code_verifier=flow['verifier'],
+    )
+    token = request_json('POST', endpoint, data=body,
+                         headers={'Content-Type': 'application/x-www-form-urlencoded'})['id_token']
+    kid = jwt.get_unverified_header(token)['kid']
+    allowed_issuers = {config['issuer'], 'https://login.microsoftonline.com/{tenantid}/v2.0'}
+    matching = [key for key in request_json('GET', metadata['jwks_uri'])['keys']
+                if key.get('kid') == kid and key.get('issuer') in allowed_issuers
+                and key.get('kty') == 'RSA' and key.get('use') == 'sig'
+                and key.get('alg', 'RS256') == 'RS256']
+    if len(matching) != 1:
+        raise ValueError('Unknown Entra signing key')
+    key = jwt.PyJWK.from_dict(matching[0], algorithm='RS256')
+    return jwt.decode(token, key.key, algorithms=['RS256'], audience=config['client'],
+                      issuer=config['issuer'], options={'strict_aud': True, 'enforce_minimum_key_length': True,
+                      'require': ['iss', 'aud', 'exp', 'iat', 'nbf', 'sub', 'tid', 'oid', 'nonce', 'roles']})
+
+
+def _entra_identity(config):
+    return 'entra-' + config['tenant'] + '-' + config['operator']
+
+
+def _entra_claims(config, claims, nonce):
+    return (claims.get('tid') == config['tenant'] and claims.get('oid') == config['operator']
+            and claims.get('ver') == '2.0' and isinstance(claims.get('sub'), str) and bool(claims['sub'])
+            and isinstance(claims.get('nonce'), str) and constant_time_compare(claims['nonce'], nonce)
+            and isinstance(claims.get('roles'), list) and OIDC_ROLE in claims['roles'])
+
+
+def _entra_user(user, config):
+    return (user.is_authenticated and user.is_active and user.is_superuser and user.is_remote
+            and not user.is_service_account and not user.has_usable_password()
+            and user.username == _entra_identity(config)
+            and user.email == _entra_identity(config) + '@example.invalid')
+
+
+def _entra_callback(request, config):
+    import jwt
+    import requests
+    from django.contrib.auth import login
+    from oauthlib.oauth2 import OAuth2Error
+
+    denied = HttpResponse('Entra operator sign-in was denied.', status=403)
+    flow = request.session.pop(OIDC_FLOW, None)
+    query = request.GET
+    # Zentral sign-in events use the full request path. Strip the callback secrets
+    # before emitting an event or handing the request to other middleware.
+    request.META['QUERY_STRING'] = ''
+    request.GET = QueryDict()
+    states = query.getlist('state')
+    if (request.user.is_authenticated or not flow or len(states) != 1
+            or not constant_time_compare(states[0], flow['state'])
+            or not 0 <= time.time() - flow['issued'] < OIDC_FLOW_SECONDS):
+        return denied
+    codes = query.getlist('code')
+    if 'error' in query or len(codes) != 1 or not 0 < len(codes[0]) <= 8192:
+        return denied
+    try:
+        if not _cache_add('entra-code:' + _digest(flow['state']), True, OIDC_FLOW_SECONDS):
+            return denied
+    except Exception:
+        return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
+    try:
+        claims = _entra_exchange(config, codes[0], flow)
+        if not _entra_claims(config, claims, flow['nonce']):
+            return denied
+    except (requests.RequestException, jwt.PyJWTError, OAuth2Error, KeyError, TypeError, ValueError):
+        return denied
+
+    username = _entra_identity(config)
+    user, _ = get_user_model().objects.get_or_create(username=username, defaults={
+        'email': username + '@example.invalid', 'is_remote': True, 'is_superuser': True,
+    })
+    if not _entra_user(user, config):
+        return denied
+    expiry = min(int(claims['exp']), int(time.time()) + OIDC_SESSION_SECONDS)
+    remaining = expiry - int(time.time())
+    if remaining <= 0:
+        return denied
+    # The login signal writes last_login with update_fields. Zentral regenerates
+    # the remote user's unusable password in memory without persisting it here.
+    stamp = _stamp(user)
+    evidence_key = _entra_evidence_key(user, config)
+    request.session.flush()
+    try:
+        login(request, user, backend=LOCAL_BACKEND)
+        request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
+                                          origin=config['origin'])
+        request.session.set_expiry(remaining)
+        request.session.save()
+        _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
+                         evidence_key, remaining)
+    except Exception:
+        request.session.flush()
+        return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
+    return HttpResponseRedirect('/')
+
+
+def _entra_evidence_key(user, config):
+    return 'entra-operator:' + _digest([_stamp(user), config['issuer'], config['client'], config['origin']])
+
+
+def entra_enrollment_evidence(user, origin):
+    from django.conf import settings
+
+    config = getattr(settings, 'AZD_SANTA_ENTRA', None)
+    return (config and config['origin'] == origin and _entra_user(user, config)
+            and user.last_login is not None
+            and bool(_store_operation("return redis.call('EXISTS', KEYS[2])", _entra_evidence_key(user, config))))
+
+
+def _entra_origin(request, config):
+    return request.is_secure() and request.get_host() == config['origin'].removeprefix('https://')
+
+
+def _entra_session(request, config):
+    proof = request.session.get(OIDC_PROOF)
+    return (config and _entra_origin(request, config) and _entra_user(request.user, config)
+            and isinstance(proof, dict)
+            and request.session.get('_auth_user_backend') == LOCAL_BACKEND
+            and proof.get('client') == config['client'] and proof.get('origin') == config['origin']
+            and time.time() < proof.get('expires', 0)
+            and all(proof.get(key) == value for key, value in _stamp(request.user).items()))
+
+
 class RequireOperatorMFA:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -351,11 +558,26 @@ class RequireOperatorMFA:
             name = match.view_name
         except Resolver404:
             name = None
-        if name != 'logout' and (request.user.is_authenticated or (name == 'login' and request.method == 'POST') or name in VERIFY):
+        from django.conf import settings
+
+        config = getattr(settings, 'AZD_SANTA_ENTRA', None)
+        entra_start = (config and name == 'login' and request.method == 'GET'
+                       and not request.user.is_authenticated and request.GET.get('recovery') != '1'
+                       and _entra_origin(request, config))
+        entra_callback = config and request.path_info == OIDC_CALLBACK
+        if name != 'logout' and (request.user.is_authenticated or entra_start or entra_callback
+                                 or (name == 'login' and request.method == 'POST') or name in VERIFY):
             try:
                 check_security_store()
             except Exception:
                 return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
+        if entra_start or entra_callback:
+            if not _entra_origin(request, config) or request.method != 'GET':
+                return HttpResponse('Entra sign-in requires the selected HTTPS endpoint.', status=403)
+            response = _entra_callback(request, config) if entra_callback else _entra_start(request, config)
+            response['Referrer-Policy'] = 'no-referrer'
+            response['Cache-Control'] = 'no-store'
+            return response
         if name and name.startswith('realms_public:'):
             return HttpResponse('Use the local operator sign-in for this deployment.', status=403)
         if not request.user.is_authenticated:
@@ -372,9 +594,15 @@ class RequireOperatorMFA:
                 if not allowed:
                     return HttpResponse('Too many sign-in attempts. Try again later.', status=429)
             return self.get_response(request)
+        if _entra_session(request, config):
+            if name in DELETE | VERIFY | {SETUP, 'accounts:register_webauthn_device', 'password_change'}:
+                return HttpResponse('Manage your sign-in methods in Entra.', status=403)
+            return self._operator_response(request, match if name else None, name)
         if not _local(request.user, request):
+            if name == 'logout' and OIDC_PROOF in request.session:
+                return self.get_response(request)
             logout(request)
-            return HttpResponse('A local MFA-enabled operator account is required.', status=403)
+            return HttpResponse('A verified operator session is required.', status=403)
         if name == 'logout':
             return self.get_response(request)
         locked = name in DELETE | {SETUP, 'accounts:register_webauthn_device'} and request.method == 'POST'
@@ -392,12 +620,7 @@ class RequireOperatorMFA:
                     return HttpResponseRedirect(reverse(SETUP))
             if name in DELETE and request.method == 'POST' and len(factors) <= 1:
                 return HttpResponse('Add another verification method before removing this one.', status=403)
-            if name in {'accounts:create_user_api_token', 'accounts:update_user_api_token',
-                        'accounts:create_oidc_api_token_issuer', 'accounts:update_oidc_api_token_issuer'}:
-                target = get_user_model().objects.filter(pk=match.kwargs.get('user_pk')).first()
-                if target is not None and not target.is_service_account:
-                    return HttpResponse('Use an automation service account for API access.', status=403)
-            response = self.get_response(request)
+            response = self._operator_response(request, match if name else None, name)
             if name == SETUP or (name in DELETE | {'accounts:register_webauthn_device'} and request.method == 'POST'):
                 after = _factors(user)
                 if response.status_code in (200, 201, 302) and after != factors:
@@ -409,6 +632,14 @@ class RequireOperatorMFA:
                     # their old fingerprint and must authenticate again.
                     request.session[PROOF] = dict(request.session[PROOF], factors=_digest(after))
             return response
+
+    def _operator_response(self, request, match, name):
+        if name in {'accounts:create_user_api_token', 'accounts:update_user_api_token',
+                    'accounts:create_oidc_api_token_issuer', 'accounts:update_oidc_api_token_issuer'}:
+            target = get_user_model().objects.filter(pk=match.kwargs.get('user_pk')).first()
+            if target is not None and not target.is_service_account:
+                return HttpResponse('Use an automation service account for API access.', status=403)
+        return self.get_response(request)
 
     def process_template_response(self, request, response):
         if getattr(response, 'template_name', None) == 'registration/login.html':

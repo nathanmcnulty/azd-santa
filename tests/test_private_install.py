@@ -192,7 +192,7 @@ stage=installer.load_stage(bundle)
 assert pathlib.Path(stage.__file__).parent==bundle
 namespace={};exec('from runtime_service import WORKER_HASHES',namespace)
 assert set(namespace['WORKER_HASHES'])=={'azd_santa_worker_lifecycle.py','base/management/commands/runworkers.py'}
-assert all(pathlib.Path(sys.modules[name].__file__).parent==bundle for name in ('prepare_zentral_eval','prepare_database_roles','runtime_service','stage_runtime'))
+assert all(pathlib.Path(sys.modules[name].__file__).parent==bundle for name in ('prepare_zentral_eval','prepare_database_roles','runtime_service','entra_runtime','stage_runtime'))
 '''
         result = subprocess.run([sys.executable, '-I', '-c', program, str(ROOT / 'experiments/server')],
                                 capture_output=True, text=True, timeout=15)
@@ -207,6 +207,25 @@ assert all(pathlib.Path(sys.modules[name].__file__).parent==bundle for name in (
         script = (ROOT / 'experiments/vm/PrivateVmInstall.psm1').read_text()
         literal = re.search(r'\$files = @\((.*?)\)', script, re.S).group(1)
         self.assertEqual(set(re.findall(r"'([^']+)'", literal)), relay.FILES)
+
+    def test_activation_selects_entra_unit_for_bound_web_configuration(self):
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            manifest = bundle / 'manifest.json'
+            manifest.write_bytes(b'bound-runtime')
+            for name in ('operator_mfa.py', 'operator_recovery.py', 'sealed_setup.py', 'santa_admission.py'):
+                (bundle / name).write_bytes(name.encode())
+            runtime, entra = MagicMock(), MagicMock()
+            runtime.prepare.return_value = manifest
+            runtime.checked_path.side_effect = lambda path: path
+            runtime.Runtime.return_value.data = {'services': {'web': {'env_file': ['./runtime.env', './entra.env']}}}
+            with patch.object(installer, 'load', side_effect=lambda _, name: {'runtime_service': runtime, 'entra_runtime': entra}.get(name)):
+                installer.activate_runtime(bundle, bundle / 'compose.json', bundle)
+            runtime.Runtime.return_value.bind_admission_fresh.assert_called_once()
+            runtime.install_unit.assert_not_called()
+            entra.install.assert_called_once_with(runtime, bundle / 'entra_runtime.py', manifest,
+                                                 hashlib.sha256(manifest.read_bytes()).hexdigest())
 
     def test_activation_binds_fresh_generation_before_install_and_stops_on_binding_failure(self):
         from unittest.mock import MagicMock

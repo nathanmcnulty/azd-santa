@@ -15,7 +15,7 @@ import sys
 import time
 import uuid
 
-from prepare_zentral_eval import COMMIT, prepare
+from prepare_zentral_eval import COMMIT, ENTRA_CREDENTIAL_GROUP, prepare
 from prepare_database_roles import OUTPUT as ENTRYPOINT_SHA256
 
 DOCKER = ['docker', '--host', 'unix:///var/run/docker.sock']
@@ -49,6 +49,13 @@ def private_file(path):
     return path
 
 
+def checked_credential_path(path, *, private):
+    if private:
+        return private_file(path)
+    private_directory(path.parent)
+    return path  # The credential gate opens without following the final link.
+
+
 def require_host():
     if sys.platform != 'linux' or os.geteuid() != 0:
         raise ValueError('Fresh staging requires the selected privileged Linux host')
@@ -76,7 +83,7 @@ def initialize_snapshot_volume(project, configured, run):
         raise ValueError('Native repository ownership was not established')
 
 
-def stage(source, lock_path, destination, image_id, *, https_origin=None):
+def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_env=None):
     require_host()
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink():
@@ -97,7 +104,23 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
     if labels.get('org.opencontainers.image.revision') != COMMIT or labels.get('io.azd-santa.variant') != 'core-experiment':
         raise ValueError('Built image labels do not match the reviewed core experiment')
     lock = json.loads(Path(lock_path).read_text())
-    prepare(source, image_id, lock, destination, 'core-experiment', https_origin=https_origin)
+    entra = None
+    if entra_env is not None:
+        with private_file(Path(entra_env)).open('rb') as stream:
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            raise ValueError('Entra environment exceeds its size limit')
+        pairs = [line.split('=', 1) for line in raw.decode('ascii').splitlines()]
+        entra = dict(pairs)
+        if len(entra) != len(pairs):
+            raise ValueError('Duplicate Entra environment key')
+    options = {'entra': entra} if entra is not None else {}
+    prepare(source, image_id, lock, destination, 'core-experiment', https_origin=https_origin, **options)
+    if entra is not None:
+        credential = private_file(destination / 'conf/entra-secret')
+        # Only the web container receives this supplementary group.
+        os.chown(credential, 0, ENTRA_CREDENTIAL_GROUP)
+        credential.chmod(0o440)
     config_dir = destination / 'docker-config'
     config_dir.mkdir(mode=0o700)
     environment['DOCKER_CONFIG'] = str(config_dir)
@@ -107,6 +130,13 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
     if not re.fullmatch(r'santa-zentral-eval-[a-f0-9]{12}', project):
         raise ValueError('Generated project identity mismatch')
     compose = DOCKER + ['compose', '--project-name', project, '-f', str(compose_path)]
+    jobs = compose
+    if entra is not None:
+        from entra_runtime import helper_command, helper_compose, verify_credential
+        verify_credential(compose_path, configured['services'], checked_credential_path)
+        job_config = config_dir / 'entra-management-compose.json'
+        write_private(job_config, helper_compose(configured))
+        jobs = helper_command(DOCKER, compose_path, job_config, project)
     files = {}
     for filename in ('db.env', 'runtime.env', 'migration.env'):
         path = private_file(destination / filename)
@@ -118,6 +148,11 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
         raise ValueError('Fresh owner/runtime credential separation failed')
     module_hash = hashlib.sha256(Path(__file__).with_name('database_roles.py').read_bytes().replace(b'\r\n', b'\n')).hexdigest()
     sequence = 0
+    entra_secret = (entra or {}).get('AZD_SANTA_ENTRA_CLIENT_SECRET')
+
+    def diagnostic(value):
+        text = value.decode('utf-8', errors='replace') if isinstance(value, bytes) else str(value)
+        return text.replace(entra_secret, '<redacted>') if entra_secret else text
 
     def run(label, args, *, timeout=60, allowed_failure=False):
         nonlocal sequence
@@ -126,9 +161,9 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
         try:
             result = subprocess.run(args, capture_output=True, text=True, env=environment, timeout=timeout)
         except subprocess.TimeoutExpired as error:
-            write_private(output, dict(timeout=True, stdout=str(error.stdout), stderr=str(error.stderr)))
+            write_private(output, dict(timeout=True, stdout=diagnostic(error.stdout), stderr=diagnostic(error.stderr)))
             raise RuntimeError('Private staging step timed out: ' + label) from None
-        write_private(output, dict(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr))
+        write_private(output, dict(returncode=result.returncode, stdout=diagnostic(result.stdout), stderr=diagnostic(result.stderr)))
         if result.returncode and not allowed_failure:
             raise RuntimeError('Private staging step failed: ' + label)
         return result
@@ -171,7 +206,7 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
     wait('broker', compose + ['exec', '-T', 'rabbitmq', 'rabbitmq-diagnostics', '-q', 'check_running'])
     wait('redis', compose + ['exec', '-T', 'redis', 'redis-cli', 'PING'], expected='PONG')
     search = "import json,urllib.request; o=urllib.request.build_opener(urllib.request.ProxyHandler({})); r=json.load(o.open('http://elastic:9200/_cluster/health?wait_for_status=yellow&timeout=5s',timeout=8)); assert not r['timed_out'] and r['status'] in ('yellow','green')"
-    wait('search', compose + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', '-c', search])
+    wait('search', jobs + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', '-c', search])
     evidence = destination / 'database-initialization'
     evidence.mkdir(mode=0o700)
     binding = dict(scope='fresh-private-database-initialization', image=image_id, project=project,
@@ -181,16 +216,18 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
     write_private(evidence / 'binding.json', binding)
     name = 'santa-db-initialize-' + uuid.uuid4().hex
     try:
-        run('initialize', compose + ['run', '--rm', '--no-deps', '--pull', 'never', '--name', name,
+        run('initialize', jobs + ['run', '--rm', '--no-deps', '--pull', 'never', '--name', name,
             '--user', '0', '--env-from-file', str(destination / 'migration.env'),
             '--volume', str(destination / 'runtime.env') + ':/run/azd-runtime.env:ro',
             '--volume', str(evidence) + ':/run/azd-db-init:rw', '--entrypoint', 'python',
             'web', 'server/manage.py', 'operator_database', 'initialize',
             '--runtime-env-file', '/run/azd-runtime.env', '--receipt', '/run/azd-db-init/attempt.json'], timeout=600)
     except Exception:
-        inspected = run('initializer-inspection', DOCKER + ['inspect', name], allowed_failure=True)
+        fields = ('{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},'
+                  '"Config":{"Labels":{{json .Config.Labels}}}}')
+        inspected = run('initializer-inspection', DOCKER + ['inspect', '--format', fields, name], allowed_failure=True)
         if inspected.returncode == 0:
-            rows = json.loads(inspected.stdout)
+            rows = [json.loads(line) for line in inspected.stdout.splitlines()]
             if (len(rows) != 1 or rows[0]['Name'] != '/' + name or rows[0]['Image'] != image_id
                     or not re.fullmatch(r'[a-f0-9]{64}', rows[0]['Id'])
                     or rows[0]['Config']['Labels'].get('com.docker.compose.project') != project
@@ -207,13 +244,22 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None):
     if complete.get('scope') != 'fresh-database-initialization' or complete.get('state') != 'runtime-role-checked':
         raise RuntimeError('Initialization completion receipt missing or invalid; inspect privately')
     # All remaining jobs inherit only the normal runtime environment.
-    manage = compose + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', 'server/manage.py']
+    manage = jobs + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python', 'web', 'server/manage.py']
     run('runtime-authority', manage + ['operator_database', 'check'])
     run('django-check', manage + ['check'])
     run('store-import-check', manage + ['shell', '--no-imports', '-c', "import importlib; importlib.import_module('zentral.core.stores.provisioning')"])
+    if entra is not None:
+        run('fresh-security-store', manage + ['operator_security_store', 'fresh'])
+        run('create-app-containers', compose + ['create', '--no-build', '--no-recreate', '--pull', 'never',
+                                               'web', 'workers', 'celery'])
     result = dict(scope='private-synthetic-database-staging-only', image_id=image_id, upstream_commit=COMMIT,
                   compose_sha256=binding['compose_sha256'], database_initialization='runtime-role-checked',
                   listener_started=False, limitation='No security-store admission, live role harness, operator/browser or sync acceptance')
+    if entra is not None:
+        result.update(scope='fresh-private-entra-staging',
+                      security_store_initialization='fresh-complete',
+                      app_containers='created-stopped',
+                      limitation='No startup, live operator/browser, or sync acceptance')
     write_private(destination / 'stage-receipt.json', result)
     print(json.dumps(result))
     print('SANTA_REAL_DJANGO_CHECK_PASSED')
@@ -224,9 +270,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('source', 'lock', 'destination', 'image'):
         parser.add_argument('--' + name, required=True)
+    parser.add_argument('--https-origin')
+    parser.add_argument('--entra-env', type=Path)
     args = parser.parse_args()
     try:
-        stage(args.source, args.lock, args.destination, args.image)
+        stage(args.source, args.lock, args.destination, args.image,
+              https_origin=args.https_origin, entra_env=args.entra_env)
     except Exception:
         print('Private fresh staging failed; preserve files/data and inspect before any retry.', file=sys.stderr)
         raise SystemExit(1)

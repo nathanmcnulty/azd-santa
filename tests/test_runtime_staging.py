@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'experiments/server'))
 import lock_dependencies as dependencies
+import entra_runtime
 import stage_runtime as runtime
 import test_zentral_eval as generated
 
@@ -29,7 +31,7 @@ class Staging(unittest.TestCase):
         self.failure = None
         self.search_attempts = 0
 
-    def run_stage(self):
+    def run_stage(self, **options):
         def prepare(*args, **kwargs):
             with patch.dict(generated.generator.SOURCE_HASHES, self.generated.hashes, clear=True):
                 generated.generator.prepare(*args, **kwargs)
@@ -38,8 +40,10 @@ class Staging(unittest.TestCase):
                 patch.object(runtime, 'private_file', side_effect=lambda path: Path(path)), \
                 patch.object(runtime, 'initialize_snapshot_volume') as snapshot_volume, \
                 patch.object(runtime, 'prepare', side_effect=prepare), \
+                patch.object(runtime.os, 'chown', create=True) as chown, \
                 patch.object(runtime.subprocess, 'run', side_effect=self.docker):
-            return runtime.stage(self.generated.source, self.lock, self.destination, self.image)
+            self.chown = chown
+            return runtime.stage(self.generated.source, self.lock, self.destination, self.image, **options)
 
     def test_native_repository_ownership_only_touches_fresh_verified_empty_volume(self):
         from types import SimpleNamespace
@@ -69,6 +73,12 @@ class Staging(unittest.TestCase):
         self.assertEqual(args[:3], runtime.DOCKER)
         self.assertFalse(any(key.startswith(('COMPOSE_', 'DOCKER_')) for key in kwargs['env'] if key != 'DOCKER_CONFIG'))
         output, status = '', 0
+        if 'compose' in args and 'run' in args and args[-1] != '--help' and (self.destination / 'entra.env').exists():
+            job = json.loads(Path(args[args.index('-f') + 1]).read_text())['services']['web']
+            self.assertEqual(job['env_file'], ['./runtime.env'])
+            self.assertNotIn('group_add', job)
+            self.assertEqual(job['volumes'], ['./conf/base.json:/zentral-eval-conf/base.json:ro',
+                                              'media_data:/var/zentral'])
         if args[3:5] == ['image', 'inspect']:
             labels = {'org.opencontainers.image.revision': runtime.COMMIT, 'io.azd-santa.variant': 'core-experiment'}
             output = json.dumps([{'Id': self.image, 'Config': {'Labels': {} if self.failure == 'image-label' else labels}}])
@@ -86,7 +96,7 @@ class Staging(unittest.TestCase):
                 status = 1
         elif '--env-from-file' in args:
             if self.failure and self.failure.startswith('timeout'):
-                raise subprocess.TimeoutExpired(args, 600, stderr='private-owner-timeout')
+                raise subprocess.TimeoutExpired(args, 600, stderr=b'private-owner-timeout synthetic-entra-secret')
             if self.failure == 'initialize':
                 status = 1
             elif self.failure != 'missing-completion':
@@ -97,11 +107,13 @@ class Staging(unittest.TestCase):
             if self.failure and self.failure.startswith('timeout'):
                 name = args[-1]
                 project = json.loads((self.destination / 'compose.json').read_text())['name']
-                output = json.dumps([{'Id': 'c' * 64, 'Name': '/' + name,
+                self.assertEqual(args[4], '--format')
+                self.assertNotIn('.Config.Env', args[5])
+                output = json.dumps({'Id': 'c' * 64, 'Name': '/' + name,
                                       'Image': 'sha256:' + 'b' * 64 if self.failure == 'timeout-wrong-owner' else self.image,
                                       'Config': {'Labels': {'com.docker.compose.project': project,
                                                             'com.docker.compose.service': 'web',
-                                                            'com.docker.compose.oneoff': 'True'}}}])
+                                                            'com.docker.compose.oneoff': 'True'}}})
             else:
                 status = 1
         elif self.failure == 'django-check' and args[-2:] == ['server/manage.py', 'check']:
@@ -202,6 +214,55 @@ class Staging(unittest.TestCase):
         stops = [args for args in self.calls if args[3] == 'stop']
         self.assertEqual(stops, [runtime.DOCKER + ['stop', '--time', '5', 'c' * 64]])
         self.assertFalse((self.destination / 'stage-receipt.json').exists())
+
+    def entra_input(self):
+        path = self.generated.root / 'source-entra.env'
+        path.write_text(
+            'AZD_SANTA_ENTRA_TENANT_ID=11111111-1111-4111-8111-111111111111\n'
+            'AZD_SANTA_ENTRA_CLIENT_ID=22222222-2222-4222-8222-222222222222\n'
+            'AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=33333333-3333-4333-8333-333333333333\n'
+            'AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret\n')
+        return path
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
+    def test_entra_fresh_staging_creates_stopped_apps_after_credential_free_jobs(self):
+        info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        with patch.object(entra_runtime.os, 'fstat', return_value=info):
+            receipt = self.run_stage(https_origin=origin, entra_env=self.entra_input())
+        self.assertFalse(receipt['listener_started'])
+        self.assertEqual(receipt['scope'], 'fresh-private-entra-staging')
+        self.assertEqual(receipt['security_store_initialization'], 'fresh-complete')
+        self.assertEqual(receipt['app_containers'], 'created-stopped')
+        self.assertIn(['operator_security_store', 'fresh'], [args[-2:] for args in self.calls])
+        self.assertEqual(self.calls[-1][-8:], ['create', '--no-build', '--no-recreate', '--pull', 'never',
+                                              'web', 'workers', 'celery'])
+        self.assertEqual(Path(self.calls[-1][self.calls[-1].index('-f') + 1]), self.destination / 'compose.json')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
+    def test_entra_secret_is_local_to_web_config_and_absent_from_failure_evidence(self):
+        path = self.entra_input()
+        self.failure = 'timeout'
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        with patch.object(entra_runtime.os, 'fstat', return_value=info):
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                self.run_stage(https_origin=origin, entra_env=path)
+        services = json.loads((self.destination / 'compose.json').read_text())['services']
+        self.assertEqual([name for name, service in services.items()
+                          if './entra.env' in service.get('env_file', [])], ['web'])
+        self.assertEqual((self.destination / 'entra.env').stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('synthetic-entra-secret', (self.destination / 'entra.env').read_text())
+        credential = self.destination / 'conf/entra-secret'
+        self.assertEqual(credential.read_text(), 'synthetic-entra-secret')
+        self.assertEqual(credential.stat().st_mode & 0o777, 0o440)
+        self.chown.assert_called_once_with(credential, 0, 1999)
+        self.assertEqual({name: row['group_add'] for name, row in services.items() if 'group_add' in row},
+                         {'web': ['1999']})
+        for diagnostic in self.destination.glob('*.json'):
+            self.assertNotIn('synthetic-entra-secret', diagnostic.read_text())
+        timeout = next(self.destination.glob('*-initialize.json'))
+        self.assertIn('<redacted>', timeout.read_text())
 
     def test_zero_exit_without_completion_does_not_admit_runtime(self):
         self.failure = 'missing-completion'
