@@ -51,12 +51,16 @@ or worker command. There is no automatic migration, role repair, credential
 rotation, operator bootstrap or database initialization.
 
 The explicit management command `operator_database initialize` runs only with the
-owner credential against database `zentral` at host `db`. A future hash-bound
-deployment job must select the exact runtime/image, use `migration.env`, supply
-the selected runtime file as a root-owned read-only private mount, and provide
-an absent private receipt path. These are orchestration internals, not manual
-customer setup steps. The one-command azd flow must perform them before service
-admission; that orchestration and upgrade path are still unimplemented.
+owner credential against database `zentral` at host `db`. For a fresh private
+VM, the one-command `azd up` flow uses the [private installer](../experiments/server/private_install.py)
+to stage the exact image and run the owner job with `migration.env`, a root-owned
+read-only `runtime.env` mount and a fresh private receipt path. Only after staging
+passes does the installer admit the fresh security store, create the stopped app
+containers and bind runtime admission before enabling the supervisor. The
+[selected cold install and unchanged-source rerun](private-vm-installation.md#fresh-six-volume-candidate-2026-11-14)
+record successful initialization and readback without initialization replay,
+respectively. Upgrades, existing-volume credential migration and initializer
+fault qualification remain separate.
 
 `stage_runtime.py` now performs this explicit initialization for a fresh private
 developer stack. Its CLI requires `--source`, `--lock`, `--destination` and an
