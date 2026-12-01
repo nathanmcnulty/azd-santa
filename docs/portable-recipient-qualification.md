@@ -9,9 +9,15 @@ recipient fingerprint with the original capture receipt.
 
 ## Host-local format qualification
 
-**Pending:** A Linux PowerShell/.NET export using a non-ASCII passphrase
-still needs an end-to-end round trip through the Linux command and its
-interactive prompt. The existing
+On 2026-12-01, a disposable, network-free Debian 13 LXC on pve-r630
+qualified the .NET format with PowerShell 7.6.6, Python 3.13.5, and
+cryptography 50.0.2. A fresh root-only Linux command used the real no-echo
+prompt with a synthetic non-ASCII passphrase. It verified the expected
+ciphertext digest, byte count, and recipient fingerprint with no plaintext
+release. All four rejection cases below passed, the input bytes were
+unchanged, and container, volume, and staging cleanup was verified.
+
+The existing
 [Linux command fixture](../tests/test_restore_cipher.py) authenticates a
 synthetic backup with OpenSSL-generated encrypted DER and supplies an ASCII
 passphrase through a mocked prompt. The
@@ -72,13 +78,22 @@ ciphertext with Python on Windows. The recorded
 [Windows job run](https://github.com/nathanmcnulty/azd-santa/actions/runs/46280535150/job/141401455399)
 is evidence for that Windows fixture.
 
-**Pending:** Windows-to-Linux transfer evidence is still required. Seal once
-for a synthetic recipient, export that recipient on Windows under the
-original DPAPI profile, then authenticate the same ciphertext with the unchanged
-Linux command above. Pin both file digests and the public fingerprint on the
-source before transfer. Verify both file digests on the Linux destination and
-match the Linux receipt's fingerprint to the source pin. Record the exact
-producer, exporter and reader revisions and runtime versions.
+On 2026-12-01, the synthetic Windows-to-Linux transfer passed. The
+maintained sealer generated the synthetic ciphertext on Linux for a Windows
+RSA recipient. Windows PowerShell 7.7.0 held and pinned the ciphertext before
+exporting that recipient under the original CurrentUser DPAPI profile. Windows
+pinned the ciphertext, encrypted DER, and public fingerprint. The unchanged
+encrypted files crossed a private Tailnet connection and host-key-verified
+SSH. The root CLI on the Debian 13 guest matched the source pins, released no
+plaintext, and passed the same four rejection cases. The Windows fixture and
+terminal, Linux container, volume, and staging were removed.
+
+For repeat runs, seal once for the synthetic recipient. Pin both file digests
+and the public fingerprint at the Windows source before transfer. Verify both
+file digests on Linux and match the Linux receipt fingerprint to the source
+pin. Record the exact producer, exporter, and reader revisions and versions.
+The dedicated Linux destination requires root-owned input files with mode
+0600. Set and verify metadata after transfer without altering the file bytes.
 
 Use an approved existing same-host Linux environment, or obtain approval for
 the destination and private transfer channel before moving the encrypted
