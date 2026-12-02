@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -7,20 +8,24 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'experiments/server'))
 import backup_store_selection as selection
+from blob_retention import RetentionRejected
 from test_blob_retention import Arm, SUB, OWNER
 
 TENANT='55555555-5555-4555-8555-555555555555'
 
-def fixture():
+def fixture(*, verifier=True, **store_selection):
     intent=dict(tenant=TENANT,subscription=SUB,region='westus2',store_group='independent-backups',
         store_name='santatestbackup',owner=OWNER,
         source=dict(environment='source',instance='33333333-3333-4333-8333-333333333333'),
         verifier=dict(environment='restore',instance='44444444-4444-4444-8444-444444444444'))
+    intent.update(store_selection)
+    if not verifier:
+        intent['verifier'] = None
     store,targets,urls=selection.plan(intent)
     arm=Arm(store,targets)
     rg=store.blob.account_id.split('/providers/')[0]
     arm.responses[rg]=dict(id=rg,location=store.region,properties={'provisioningState':'Succeeded'},
-        tags={'azd-santa-backup-owner':OWNER,'azd-santa-backup-store':'independent-v1','purpose':'encrypted-native-backup'})
+        tags={'azd-santa-backup-owner':store.ownership_id,'azd-santa-backup-store':'independent-v1','purpose':'encrypted-native-backup'})
     arm.responses[store.blob.account_id]['properties']['provisioningState']='Succeeded'
     for t in targets:
         group=t.vm_id.split('/providers/')[0]
@@ -45,9 +50,66 @@ class StoreSelection(unittest.TestCase):
         self.assertTrue(receipt['requires_fresh_read_before_use'])
         self.assertEqual(len(receipt['observation_sha256']),64)
         _,_,urls=selection.plan(f['intent'])
-        self.assertEqual(len(urls),15)
+        self.assertEqual(len(urls),16)
         self.assertTrue(all(u.startswith('https://management.azure.com/subscriptions/'+SUB+'/') for u in urls))
         self.assertFalse(any('listServiceSas' in u or 'listKeys' in u for u in urls))
+
+    def test_exact_service_once_per_snapshot_and_bound_to_digest(self):
+        for two_targets in (False, True):
+            facts = fixture(verifier=two_targets)
+            store, targets, urls = selection.plan(facts['intent'])
+            service_url = ('https://management.azure.com' + store.blob.account_id
+                           + '/blobServices/default?api-version=2025-06-01')
+            self.assertEqual(urls.count(service_url), 1)
+            self.assertEqual(len(urls), 16 if two_targets else 10)
+            receipt = selection.validate(**facts)
+            self.assertEqual(len(receipt['targets']), len(targets))
+            self.assertEqual(receipt['observation_sha256'],
+                             hashlib.sha256(selection.encoded(facts['before'])).hexdigest())
+            for snapshot in ('before', 'after'):
+                facts[snapshot][service_url]['etag'] = 'stable new value'
+            self.assertNotEqual(selection.validate(**facts)['observation_sha256'], receipt['observation_sha256'])
+            facts['after'][service_url]['properties']['deleteRetentionPolicy']['days'] = 6
+            with self.assertRaises(Exception):
+                selection.validate(**facts)
+
+    def test_service_identity_accepts_ascii_provider_case_and_rejects_non_ascii(self):
+        facts = fixture()
+        url = next(url for url in facts['before'] if '/blobServices/default?' in url)
+        row = facts['before'][url]
+        row['id'] = row['id'].replace('/subscriptions/', '/Subscriptions/')
+        facts['after'] = copy.deepcopy(facts['before'])
+        self.assertEqual(selection.validate(**facts)['status'], 'selected')
+
+        row['id'] = row['id'].replace('/Subscriptions/', '/\u017fubscriptions/')
+        facts['after'] = copy.deepcopy(facts['before'])
+        with self.assertRaises(RetentionRejected):
+            selection.validate(**facts)
+
+    def test_exact_typed_retention_fields(self):
+        missing = object()
+        cases = [(('id',), [missing, 1, '/other/blobServices/default']),
+                 (('properties',), [missing, None, []]),
+                 (('properties', 'isVersioningEnabled'), [missing, False, 1, 'true', None])]
+        for policy in ('deleteRetentionPolicy', 'containerDeleteRetentionPolicy'):
+            path = ('properties', policy)
+            cases.extend([(path, [missing, None, []]), (path + ('enabled',), [missing, False, 1, 'true']),
+                          (path + ('days',), [missing, 6, 8, 7.0, '7', True, None])])
+        for path, values in cases:
+            for value in values:
+                with self.subTest(path=path, value=value):
+                    facts = fixture()
+                    url = next(url for url in facts['before'] if '/blobServices/default?' in url)
+                    node = facts['before'][url]
+                    for key in path[:-1]:
+                        node = node[key]
+                    if value is missing:
+                        node[path[-1].upper()] = node.pop(path[-1])
+                    else:
+                        node[path[-1]] = value
+                    facts['after'] = copy.deepcopy(facts['before'])
+                    with self.assertRaises(Exception):
+                        selection.validate(**facts)
 
     def test_unrelated_managed_or_azd_store_groups_reject(self):
         for mutation in ('owner','marker','purpose','managed','AZD-ENV-NAME','aZd-SeRvIcE-nAmE','alias'):
@@ -87,7 +149,7 @@ class StoreSelection(unittest.TestCase):
                 url=next(u for u in f['before'] if '/subnets/host?' in u)
                 del f['before'][url]
             elif mutation=='allow-all':
-                url=next(u for u in f['before'] if '/storageAccounts/' in u and '/containers/' not in u)
+                url=next(u for u in f['before'] if '/storageAccounts/' in u and '/blobServices/' not in u)
                 f['before'][url]['properties']['networkAcls']['defaultAction']='Allow'
             else:
                 fragment={'id':'/networkSecurityGroups/','instance':'/virtualMachines/','nicowner':'/networkInterfaces/',

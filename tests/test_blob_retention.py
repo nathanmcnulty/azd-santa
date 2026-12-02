@@ -38,6 +38,9 @@ class Arm:
             allowBlobPublicAccess=False,allowSharedKeyAccess=True,supportsHttpsTrafficOnly=True,minimumTlsVersion='TLS1_2',
             publicNetworkAccess='Enabled',accessTier='Hot',isHnsEnabled=False,networkAcls=dict(defaultAction='Deny',bypass='None',ipRules=[],
                 virtualNetworkRules=[{'id':s,'action':'Allow','state':'Succeeded'} for s in store.owned_subnets])))
+        service = store.blob.account_id + '/blobServices/default'
+        self.responses[service] = dict(id=service, properties=dict(isVersioningEnabled=True,
+            deleteRetentionPolicy=dict(enabled=True, days=7), containerDeleteRetentionPolicy=dict(enabled=True, days=7)))
         self.responses[store.blob.account_id+'/blobServices/default/containers/native-captures']=dict(
             id=store.blob.account_id+'/blobServices/default/containers/native-captures',properties={'publicAccess':'None'})
         for t in targets:
@@ -144,6 +147,31 @@ class Retention(unittest.TestCase):
         self.assertEqual(cap.permission,'c');self.assertIn('&api-version=2023-11-03',cap.path())
         self.assertNotIn('sig=',repr(cap));self.assertNotIn(cap._token,repr(cap))
         with self.assertRaises(retention.RetentionRejected):self.capability_for_source_read()
+
+    def test_direct_mint_rejects_bad_retention_before_post(self):
+        service = self.blob.account_id + '/blobServices/default'
+        url = 'https://management.azure.com' + service + '?api-version=2025-06-01'
+        for target, permission in ((self.source, 'c'), (self.verifier, 'r')):
+            for failure in ('missing', 'denied', 'timeout', 'wrong-id', 'wrong-days'):
+                with self.subTest(permission=permission, failure=failure):
+                    arm = Arm(self.store, (self.source, self.verifier))
+                    if failure == 'missing':
+                        del arm.responses[service]
+                    elif failure == 'wrong-id':
+                        arm.responses[service]['id'] += '/other'
+                    elif failure == 'wrong-days':
+                        arm.responses[service]['properties']['containerDeleteRetentionPolicy']['days'] = 6
+
+                    def request(method, path, body):
+                        if path == url and failure in ('denied', 'timeout'):
+                            arm.calls.append((method, path, body))
+                            raise PermissionError() if failure == 'denied' else TimeoutError()
+                        return arm(method, path, body)
+
+                    with self.assertRaises(retention.RetentionRejected):
+                        retention.mint_capability(request, self.record, self.blob, self.store, target, permission, apply=True)
+                    self.assertIn(('GET', url, None), arm.calls)
+                    self.assertTrue(all(method == 'GET' for method, _, _ in arm.calls))
 
     def capability_for_source_read(self):
         return retention.mint_capability(self.arm,self.record,self.blob,self.store,self.source,'r',apply=True)

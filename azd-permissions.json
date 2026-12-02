@@ -61,25 +61,27 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
         }
       ]
     },
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/providers/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/write; Microsoft.Resources/deployments/read; Microsoft.Resources/deployments/write; Microsoft.Resources/deployments/validate/action; Microsoft.Resources/deployments/whatIf/action; Microsoft.Resources/deployments/exportTemplate/action; Microsoft.Storage/checkNameAvailability/read; Microsoft.Storage/storageAccounts/write; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/write; Microsoft.Storage/storageAccounts/blobServices/containers/write; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/virtualNetworks/subnets/joinViaServiceEndpoint/action; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/providers/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/write; Microsoft.Resources/deployments/read; Microsoft.Resources/deployments/write; Microsoft.Resources/deployments/validate/action; Microsoft.Resources/deployments/whatIf/action; Microsoft.Resources/deployments/exportTemplate/action; Microsoft.Storage/checkNameAvailability/read; Microsoft.Storage/storageAccounts/write; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/write; Microsoft.Storage/storageAccounts/blobServices/containers/write; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/virtualNetworks/subnets/joinViaServiceEndpoint/action; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
       "principal": "Explicit selected cached independent backup-store deployment operator (existing rights only)",
       "phase": "deployment",
       "feature": "independent-backup-store-creation",
       "defaultEnabled": false,
       "scope": "Generated fresh independent resource group/storage/deployment in the selected subscription; exact selected source and optional verifier owned subnets only",
-      "rationale": "Default is a no-cloud plan. Explicit Apply verifies cached context, fresh generated names, provider/region and actual owned successful regional Storage endpoints, validates/what-ifs the existing template, repeats preflight and writes exclusive local intent before one fixed-ARM application PUT using an in-memory cached token. Observe never submits; on Succeeded it reads the exact selected subscription deployment through az deployment sub export, which requires Microsoft.Resources/deployments/exportTemplate/action. Export is read-only; an unavailable, denied or malformed export fails closed. No provider registration, network/policy remediation, role grant, SAS/key request, automatic replay or deletion is performed; control-plane races and actual Azure acceptance remain gaps.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. Default is a no-cloud plan. Explicit Apply verifies cached context, fresh generated names, provider/region and actual owned successful regional Storage endpoints, validates/what-ifs the existing template, repeats preflight and writes exclusive local intent before one fixed-ARM application PUT using an in-memory cached token. Observe never submits; on Succeeded it reads the exact selected subscription deployment through az deployment sub export, which requires Microsoft.Resources/deployments/exportTemplate/action. Export is read-only; an unavailable, denied or malformed export fails closed. No provider registration, network/policy remediation, role grant, SAS/key request, automatic replay or deletion is performed; control-plane races and actual Azure acceptance remain gaps.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/BackupStoreDeployment.psm1",
-          "sha256": "f473aa8d29d61561996a290cb50b9e85c8b1c22e9037093c503f039edb650557"
+          "sha256": "45ff50a8a6e06621003b73131a38148023b41ce37a7cd1bcff66215a9974ea4b"
         },
         {
           "path": "experiments/server/Invoke-SantaBackupStoreDeployment.ps1",
@@ -87,7 +89,7 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
         },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",
@@ -129,7 +131,7 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
         }
       ]
     },
@@ -196,15 +198,16 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
       "principal": "Explicit cached CLI operator selecting an existing independently owned backup store",
       "phase": "discovery",
       "feature": "offhost-backup-store-selection",
       "defaultEnabled": false,
       "scope": "Exact selected tenant/subscription, independent store RG/account/container and one or two explicitly selected solution VM instances and owned networks",
-      "rationale": "GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility. The retention preparation entry uses this existing selector only after fresh supported same-handle endpoint readback for both explicitly selected targets.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility. The retention preparation entry uses this existing selector only after fresh supported same-handle endpoint readback for both explicitly selected targets.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
           "sha256": "01c9c545b7483680d0153785f85ba541f86f2349ebd1a9dda0f3e653a24ee87f"
@@ -215,11 +218,11 @@
         },
         {
           "path": "experiments/server/backup_store_selection.py",
-          "sha256": "3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc"
+          "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0"
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
         }
       ]
     },
@@ -242,40 +245,43 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
+      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit selected cached ARM operator; source and independent verifier receive only private exact-blob capabilities",
       "phase": "runtime",
       "feature": "offhost-ciphertext-retention",
       "defaultEnabled": false,
       "scope": "Exact independently owned Storage account/container/blob and verified solution VM instance/NIC/subnet/NSG bindings; one source target and a different selected owned verifier",
-      "rationale": "The private cached-CLI callback reuses the existing selector for fresh independent RG/VM/network readbacks and one exact listServiceSas request and handles short-lived HTTPS create-only/read-only capabilities without account-key retrieval or role assignment. listServiceSas is powerful account-level authority; code blob restriction does not narrow that RBAC action. The source command uses Action Run Command to deliver the sealed capability to a once-only relay with manager/cgroup terminal checks. Actual Azure delivery and guest terminal behavior remain qualification gates. Blob byte verification does not authenticate the envelope, retain images/portable keys, establish current authority or restore applications.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. The private cached-CLI callback reuses the existing selector for fresh independent RG/VM/network readbacks and one exact listServiceSas request and handles short-lived HTTPS create-only/read-only capabilities without account-key retrieval or role assignment. listServiceSas is powerful account-level authority; code blob restriction does not narrow that RBAC action. The source command uses Action Run Command to deliver the sealed capability to a once-only relay with manager/cgroup terminal checks. Actual Azure delivery and guest terminal behavior remain qualification gates. Blob byte verification does not authenticate the envelope, retain images/portable keys, establish current authority or restore applications.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/blob_retention.py", "sha256": "b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b" },
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/native_retention_verifier.py", "sha256": "2cc5e670faa3054d0460c7bf897d72f9f2270ecf674d3bddb23a10c405262124" },
         { "path": "experiments/server/native_retention_verify_command.py", "sha256": "ae97713dfaa2d30b2ccf133ff5a8564594748999094e7514d64491e33415935c" },
         { "path": "experiments/server/native_retention_upload_command.py", "sha256": "2ed46ca2ea98d5ac8e1c5dee85c75394c49edcc4e4bf11740f6267bc7e8696d0" },
         { "path": "experiments/server/native_retention_upload_guest.py", "sha256": "9d86f5ef11ac414a6a1dfb599a676f9f0fcefdafb40bb0349600d095af0c4e01" },
         { "path": "experiments/server/native_capture_record_command.py", "sha256": "365377b462d09c4e8eda67cb1b58bb7f9a491a9c38754a57305a2dda48ce338a" },
-        { "path": "experiments/server/blob_capability_relay.py", "sha256": "3d0a399109cd060e991b14f5c3ece706b4f09ca08ab4e1061abee2290d9b4070" },
+        { "path": "experiments/server/blob_capability_relay.py", "sha256": "f6cdaf1b7aec46737ee2fa7b35a98fa98a7b7ee96a29614c8600d03b0e4f5da1" },
         { "path": "experiments/server/private_arm_adapter.py", "sha256": "69a8abfdbe60e0826a7e000a092794ec4bb32425522fc06d41ce1f64da22e82f" }
       ]
     },
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
+      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit cached ARM operator for the selected retained image operation",
       "phase": "runtime",
       "feature": "offhost-image-artifact-retention",
       "defaultEnabled": false,
       "scope": "Selected owned account, source and verifier networks, and one role for an exact pinned image part manifest",
-      "rationale": "The issuer reuses cached ARM context and fresh owned store and VM checks, then requests one exact-object create or read SAS per part. The journal prevents replay on the retained root. Storage authorization is account-scoped and remains subject to the existing role and policy. Action Run Command supports encrypted delivery to a digest-pinned runner on the exact selected VM. An explicit Action Run Command installs the digest-bound guest runner before acquiring an offer or capabilities. Live Azure archive delivery and image transfer remain qualification gates.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. The issuer reuses cached ARM context and fresh owned store and VM checks, then requests one exact-object create or read SAS per part. The journal prevents replay on the retained root. Storage authorization is account-scoped and remains subject to the existing role and policy. Action Run Command supports encrypted delivery to a digest-pinned runner on the exact selected VM. An explicit Action Run Command installs the digest-bound guest runner before acquiring an offer or capabilities. Live Azure archive delivery and image transfer remain qualification gates.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/private_arm_adapter.py", "sha256": "69a8abfdbe60e0826a7e000a092794ec4bb32425522fc06d41ce1f64da22e82f" },
         { "path": "experiments/server/retained_image_sas.py", "sha256": "6d81ecce55272c91450462dc3ec280a53f0a495f7e5f5041ec1508320b00fbd3" },
-        { "path": "experiments/server/retained_image_run_command.py", "sha256": "18927077a537a7108feec02be1b408780a1d577b32f4a5850e9d795acf818091" },
+        { "path": "experiments/server/retained_image_run_command.py", "sha256": "1cf785b0fc9786c2041a4ca9903d81ea21400105af7c911c3de6beb3f95ca694" },
         { "path": "experiments/server/retained_image_delivery.py", "sha256": "55807fd74ed3f4a67a00a103964e4b7a1b21516ca9b315b3eccc72059bcb0cab" },
         { "path": "experiments/server/retained_image_export.py", "sha256": "5010bc751b9e3be826b7630c221129fa6345951224459143944e6f9c138183d0" },
         { "path": "experiments/server/retained_image_export_job.py", "sha256": "745aa9f963c1526924babcc2adf9b0829048ec54763a1bec2746b5729fff52b6" },
@@ -290,15 +296,17 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read",
+      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read",
       "principal": "Explicit selected cached Azure operator",
       "phase": "runtime",
       "feature": "restore-input-sas-issuance",
       "defaultEnabled": false,
       "scope": "Selected private backup store, distinct owned sender and receiver VMs, and one exact recovery packet",
-      "rationale": "An explicit issuance uses existing account-scoped authority after fresh ARM readback and a durable reservation. Each request targets one blob and one role. It keeps SAS values in memory and does not grant roles, change network access or submit a guest command.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. An explicit issuance uses existing account-scoped authority after fresh ARM readback and a durable reservation. Each request targets one blob and one role. It keeps SAS values in memory and does not grant roles, change network access or submit a guest command.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/restore_input_sas.py", "sha256": "738e0faef67514e169ba199ef2b833eaf8dc5c54bf169c658427975e33268606" }
       ]
     },
@@ -380,7 +388,7 @@
       "evidence": [
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
         },
         {
           "path": "experiments/server/New-SantaHttpsCandidate.ps1",

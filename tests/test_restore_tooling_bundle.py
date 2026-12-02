@@ -40,6 +40,30 @@ class BundleTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 bundle.stage(self.raw, dest, commit=self.commit, bundle_sha256=self.digest)
 
+    def test_staged_v27_selector_enforces_current_retention_gate(self):
+        from test_backup_store_selection import fixture
+
+        raw = bundle.build(ROOT, self.commit, version=27)
+        with tempfile.TemporaryDirectory() as folder:
+            destination = Path(folder) / 'tooling'
+            bundle.stage(raw, destination, commit=self.commit, bundle_sha256=bundle.sha(raw))
+            facts = fixture()
+            selector = destination / bundle.SERVER / 'backup_store_selection.py'
+
+            def invoke():
+                return subprocess.run([sys.executable, '-I', str(selector)], input=json.dumps(facts),
+                                      text=True, capture_output=True, timeout=15)
+
+            selected = invoke()
+            self.assertEqual(selected.returncode, 0, selected.stdout)
+            self.assertEqual(json.loads(selected.stdout)['status'], 'selected')
+            url = next(url for url in facts['before'] if '/blobServices/default?' in url)
+            for snapshot in ('before', 'after'):
+                facts[snapshot][url]['properties']['containerDeleteRetentionPolicy']['days'] = 8
+            rejected = invoke()
+            self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(json.loads(rejected.stdout)['status'], 'failed-or-unknown')
+
     def test_rejects_mutable_commit_and_untrusted_pins(self):
         with self.assertRaises(bundle.ToolingRejected):
             bundle.build(ROOT, 'HEAD')
