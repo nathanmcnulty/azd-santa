@@ -8,6 +8,24 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/deployments/read; Microsoft.Resources/deployments/write; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/write",
+      "principal": "Signed-in Azure deployment operator using existing authority",
+      "phase": "deployment",
+      "feature": "root-azd-provision",
+      "defaultEnabled": true,
+      "scope": "Subscription-scoped ARM deployment in the selected subscription and creation or update of the environment resource group rg-azd-santa-${environmentName}, tagged azd-env-name and azd-solution",
+      "rationale": "The default azd provision ARM template deploys only the tagged resource group and outputs its name. The template creates no Azure compute, calls no Microsoft Graph API, and assigns no roles. This informational inventory records template-derived operations and authorizes no grants. Live validation of the AZD provision and hook path remains open in https://github.com/nathanmcnulty/azd-santa/issues/29. The exact effective RBAC and sufficient end-to-end action set remain unverified.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "infra/main.bicep",
+          "sha256": "8c30e81bc022e04bfeea8c9dbcc22ce673fe6849287d1305db2e096d47a079e3"
+        }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
       "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit selected cached Azure CLI user (existing rights only)",
       "phase": "deployment",
