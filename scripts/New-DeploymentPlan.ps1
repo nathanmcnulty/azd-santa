@@ -1,7 +1,7 @@
 #Requires -Version 7.6
 [CmdletBinding()]
 param(
-    [string] $Organization = $(if ($env:SANTA_ORGANIZATION) { $env:SANTA_ORGANIZATION } else { 'Contoso' }),
+    [string] $Organization,
     [string] $PilotGroupId = $(if ($env:SANTA_PILOT_GROUP_ID) { $env:SANTA_PILOT_GROUP_ID } else { '00000000-0000-0000-0000-000000000000' }),
     [string] $PackagePath,
     [string] $PackageVerificationReceiptPath,
@@ -9,6 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
+if (-not $PSBoundParameters.ContainsKey('Organization')) { $Organization = Get-SantaDefaultOrganization }
 $lock = Get-SantaLock
 if (-not $PackagePath) { $PackagePath = Join-Path (Split-Path -Parent $PSScriptRoot) ('package/vendor/' + $lock.package.assetName) }
 if (-not $PackageVerificationReceiptPath) { $PackageVerificationReceiptPath = Join-Path (Split-Path -Parent $PSScriptRoot) ('package/verification/santa-' + $lock.release.tag + '.json') }
