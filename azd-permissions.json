@@ -81,7 +81,7 @@
         { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/BackupStoreDeployment.psm1",
-          "sha256": "7d9af75c1a17f2dc05fce311a0eab841e540ab74ef81276a72ea0ebed8001448"
+          "sha256": "45ff50a8a6e06621003b73131a38148023b41ce37a7cd1bcff66215a9974ea4b"
         },
         {
           "path": "experiments/server/Invoke-SantaBackupStoreDeployment.ps1",
