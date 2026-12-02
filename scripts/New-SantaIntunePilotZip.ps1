@@ -60,11 +60,13 @@ $files = @(
     "third_party/santa-$tag/ThirdPartyLicenses.txt"
 )
 $guideSource = 'docs/deployment.md'
+$blobs = @{}
 foreach ($path in ($files + $guideSource)) {
     $entry = & git @gitOptions ls-tree $commit -- $path
-    if ($entry -cnotmatch ('^100(?:644|755) blob [0-9a-f]+\t' + [regex]::Escape($path) + '$')) {
+    if ($entry -cnotmatch ('^100(?:644|755) blob ([0-9a-f]+)\t' + [regex]::Escape($path) + '$')) {
         throw "Expected a tracked regular file at '$path' in $commit."
     }
+    $blobs[$path] = $Matches[1]
 }
 
 $deployment = (& git @gitOptions show "${commit}:${guideSource}") -join "`n"
@@ -89,21 +91,32 @@ $destination = Join-Path $out $Name
 if (Test-Path -LiteralPath $destination) { throw "Output already exists: $destination" }
 
 $scratch = Join-Path $out ("pilot-build-" + [guid]::NewGuid().ToString('N'))
-[void][IO.Directory]::CreateDirectory($scratch)
+if ($IsWindows) {
+    [void][IO.Directory]::CreateDirectory($scratch)
+} else {
+    [void][IO.Directory]::CreateDirectory($scratch, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+}
 try {
     $zip = Join-Path $scratch 'pilot.zip'
-    & git @gitOptions archive --format=zip "--output=$zip" $commit -- @files
-
-    $archive = [IO.Compression.ZipFile]::Open($zip, 'Update')
+    $blob = Join-Path $scratch 'blob'
+    $timestamp = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+    $archive = [IO.Compression.ZipFile]::Open($zip, 'Create')
     try {
-        $archivedFiles = @($archive.Entries | Where-Object Name | ForEach-Object FullName)
-        if (Compare-Object $files $archivedFiles -CaseSensitive) {
-            throw 'ZIP contents differ from the file allowlist.'
+        foreach ($path in $files) {
+            # PowerShell 7.6 preserves native stdout bytes when redirecting directly to a file.
+            & git @gitOptions cat-file blob $blobs[$path] > $blob
+            $entry = $archive.CreateEntry($path)
+            $entry.LastWriteTime = $timestamp
+            $source = [IO.File]::OpenRead($blob)
+            try {
+                $stream = $entry.Open()
+                try { $source.CopyTo($stream) } finally { $stream.Dispose() }
+            } finally { $source.Dispose() }
         }
         $entry = $archive.CreateEntry('START-HERE.md')
-        $entry.LastWriteTime = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+        $entry.LastWriteTime = $timestamp
         $writer = [IO.StreamWriter]::new($entry.Open())
-        try { $writer.Write($guide + "`n") } finally { $writer.Dispose() }
+        try { $writer.Write(($guide -replace '\r\n', "`n") + "`n") } finally { $writer.Dispose() }
     } finally { $archive.Dispose() }
 
     # Use the checkout's validator and schema with only the ZIP's lock, receipt and PKG.

@@ -303,7 +303,7 @@ From the repository root in PowerShell 7.6+ with local Git (supporting
 `--no-lazy-fetch`), build from a reviewed local commit:
 
 ```powershell
-./scripts/New-SantaIntunePilotZip.ps1
+./scripts/New-SantaIntunePilotZip.ps1 | Format-List Path,SHA256,Commit
 ```
 
 The command uses committed files at `HEAD`. To select another reviewed commit
@@ -315,3 +315,14 @@ is preserved. Use `-Name <name>.zip` if you need a second copy.
 Keep the printed source commit and SHA-256 with your handoff record. Share the
 SHA-256 separately from the ZIP so the operator can verify it with
 `Get-FileHash -Algorithm SHA256` before extracting and opening `START-HERE.md`.
+
+On Linux or macOS, run these commands from the same checkout to compare ZIP
+digests across time zones with the same toolchain:
+
+```sh
+TZ=UTC pwsh -NoProfile -Command './scripts/New-SantaIntunePilotZip.ps1 -Name pilot-utc.zip | Format-List Path,SHA256,Commit'
+TZ=Pacific/Auckland pwsh -NoProfile -Command './scripts/New-SantaIntunePilotZip.ps1 -Name pilot-auckland.zip | Format-List Path,SHA256,Commit'
+```
+
+The printed SHA-256 values should match. Compression output can vary across
+toolchain versions.
