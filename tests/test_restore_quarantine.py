@@ -246,11 +246,36 @@ class Quarantine(unittest.TestCase):
                 tempfile.TemporaryDirectory(dir=Path.home()) as recovery:
             private = Path(origin) / 'recipient.der'
             private.touch(mode=0o600)
-            private.write_bytes(self.key.private_bytes(serialization.Encoding.DER,
-                serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            original = self.key.private_bytes(serialization.Encoding.DER,
+                serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            private.write_bytes(original)
             exported = Path(origin) / 'recipient.encrypted.der'
+            write = os.write
+
+            def fail_staging_write(fd, data):
+                write(fd, data[:16])
+                self.assertFalse(os.path.lexists(exported))
+                raise OSError('synthetic staging write failure')
+
+            with patch.object(recipient_key.os, 'write', side_effect=fail_staging_write):
+                with self.assertRaisesRegex(OSError, 'synthetic staging write failure'):
+                    recipient_key.pack(private, exported, digest(self.public), password)
+            self.assertEqual(set(Path(origin).iterdir()), {private})
+            self.assertEqual(private.read_bytes(), original)
+
+            exported.touch(mode=0o600)
+            existing = b'existing synthetic recipient export'
+            exported.write_bytes(existing)
+            with self.assertRaises(FileExistsError):
+                recipient_key.pack(private, exported, digest(self.public), password)
+            self.assertEqual(exported.read_bytes(), existing)
+            self.assertEqual(set(Path(origin).iterdir()), {private, exported})
+            exported.unlink()
+
             report = recipient_key.pack(private, exported, digest(self.public), password)
             encrypted = exported.read_bytes()
+            self.assertEqual(private.read_bytes(), original)
+            self.assertEqual(set(Path(origin).iterdir()), {private, exported})
             self.assertEqual(report['encrypted_key_sha256'], digest(encrypted))
             self.assertEqual(exported.stat().st_mode & 0o777, 0o600)
             portable = Path(recovery) / exported.name
