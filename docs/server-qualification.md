@@ -326,3 +326,67 @@ Fresh core preparation now selects that smaller app set. This is private
 runtime acceptance, not customer `azd` deployment: automatic upgrade/reboot,
 backup/current-authority reconciliation, per-service secret separation (#61),
 trusted TLS/admission, native Mac and Container Apps remain open.
+
+### Collect a phase footprint on the selected initialized guest
+
+For the private #45 evaluation, place the reviewed
+`experiments/server/collect_vm_footprint.py` beside the guest's installed
+`runtime_service.py` and its existing validation helpers. Use the same
+root-owned, non-writable-by-others qualification tree as the controller. From
+that directory, as root, set `MANIFEST` to the absolute path of the selected
+private runtime manifest, `APPROVED_SHA256` to its previously approved digest,
+and `RECEIPTS` to an existing absolute root-owned mode-0700 directory with
+root-owned, non-writable-by-others ancestry. Run:
+
+```sh
+python3 -I ./collect_vm_footprint.py --manifest "$MANIFEST" --sha256 "$APPROVED_SHA256" \
+  --phase idle --interval-seconds 10 --intervals 6 --output-dir "$RECEIPTS"
+```
+
+Each invocation writes one `receipt.json` in a new mode-0700 directory. Only
+the completed filename is evidence. The collector needs Python and the local
+Docker CLI, with access to the fixed Unix socket. It uses local reads only.
+It checks the approved manifest and Compose digest, boot ID, project and
+config labels, immutable image IDs, expected mounts, and the same seven
+container IDs at every sample. This is a footprint identity check. Continue
+to use the controller's own admission and initialization evidence for the
+selected containers. Record the verified VM identity independently and
+associate it with the receipt's boot ID. The guest collector does not query
+Azure or attest a VM resource ID, VM size, or SKU.
+
+Use one window per phase. Choose `idle` for a quiet initialized stack,
+`startup` before an independently authorized startup of the existing
+containers, and `synthetic-load` for a separately run synthetic workload.
+The phase is an operator label. Record actual startup and readiness times
+or workload identity, timing, offered work, completed work and errors
+separately, then correlate them with the receipt UTC start and elapsed
+times. For startup or synthetic load, wait for `Baseline sampled. Window in
+progress.` before starting the external action. Select a window long enough
+to cover the observed readiness or workload completion.
+Keep the existing one-device Monitor boundary. Select 1–30 intervals at
+10–60 seconds each. The collector schedules host readings on a monotonic
+clock including both endpoints. A host CPU interval uses aggregate kernel
+CPU ticks and excludes idle and I/O wait from busy time. OOM deltas use the
+host kernel's `oom_kill` counter. Missing or invalid deltas remain unknown.
+
+Disk counters measure entire mounted filesystems holding the selected
+Compose directory, Docker data directory, and project-local volumes. The
+receipt also includes the root filesystem and groups locations sharing a
+device, so a root/runtime shared filesystem is counted once and its usage
+includes unrelated host data. These counters measure space, with free and
+unprivileged-available bytes shown separately. They do not measure disk I/O
+or attribute bytes to the runtime.
+
+Container restart count and current OOM flag are Docker point-in-time
+readbacks. Stats are separate one-shot Docker readings for already selected
+running IDs at the start of each interval, with the query time range
+recorded. Memory is Docker's rounded CLI usage reading and CPU is Docker's
+reported percentage, which can exceed 100% across cores. The last endpoint
+has state readback only. Unavailable stats, including during startup,
+remain null and reduce observed coverage. Point samples can miss a brief
+peak or a state transition. A receipt provides coverage for its own window.
+
+The retained ~1.4 GiB idle and ~1.6 GiB post-probe container snapshots, prior
+OOM/restart readback, and ~1.35 GiB lowest sampled available RAM during the
+separate recovery drill remain separate observations. They leave sustained
+phase CPU and disk behavior, scaling headroom, and capacity unknown.
