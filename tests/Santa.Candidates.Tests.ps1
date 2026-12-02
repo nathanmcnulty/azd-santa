@@ -35,6 +35,7 @@ Describe 'Offline Santa candidate artifact verification' {
     It 'verifies a generated fixture and leaves its bytes intact' {
         $path = $script:artifact
         $before = (Get-FileHash -LiteralPath $path).Hash
+        $before | Should -Be '9b56df7d7c11753de55b029130387acf477223a0b06f1266cc909d0fb0a49e24'
         $draft = ConvertFrom-Json $script:generated
         $result = & $script:checker -InputPath $path
         ($result.PSObject.Properties.Name -join ',') | Should -BeExactly 'candidateId,outputDigest'
@@ -86,7 +87,10 @@ Describe 'Offline Santa candidate artifact verification' {
         { & $script:checker -InputPath $path } | Should -Throw
     }
 
-    It 'rejects a Unix FIFO before opening it' -Skip:$IsWindows {
+    It '<operation> rejects a Unix FIFO before opening it' -Skip:$IsWindows -ForEach @(
+        @{ operation = 'Verifier'; entryPoint = 'Test-SantaRuleCandidate.ps1' }
+        @{ operation = 'Generator'; entryPoint = 'New-SantaRuleCandidate.ps1' }
+    ) {
         $mkfifo = Get-Command mkfifo -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $mkfifo) {
             Set-ItResult -Skipped -Because 'mkfifo is unavailable'
@@ -102,17 +106,23 @@ Describe 'Offline Santa candidate artifact verification' {
                 return
             }
 
-            # A FIFO with no writer can block the checker if it tries to open it.
+            # A FIFO with no writer can block the child if it tries to open it.
             $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh'))
             $start.UseShellExecute = $false
             $start.RedirectStandardError = $true
-            foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $script:checker, '-InputPath', $fifo)) {
+            $output = Join-Path $TestDrive 'fifo-draft.json'
+            $arguments = @('-NoProfile', '-NonInteractive', '-File', (Join-Path $script:root "scripts/$entryPoint"), '-InputPath', $fifo)
+            if ($operation -eq 'Generator') {
+                $arguments += @('-OutputPath', $output, '-Policy', 'BLOCKLIST',
+                    '-EvaluationTime', '2026-09-22T00:00:00Z', '-ReviewExpiresAt', '2026-09-29T00:00:00Z')
+            }
+            foreach ($argument in $arguments) {
                 $start.ArgumentList.Add($argument)
             }
             $child = [Diagnostics.Process]::Start($start)
             try {
                 if (-not $child.WaitForExit(5000)) {
-                    throw 'Checker timed out waiting for FIFO rejection.'
+                    throw "$operation timed out waiting for FIFO rejection."
                 }
                 $child.StandardError.ReadToEnd() | Should -Match 'Input must be a regular non-reparse file'
                 $child.ExitCode | Should -Be 1
@@ -120,9 +130,12 @@ Describe 'Offline Santa candidate artifact verification' {
                 try {
                     if (-not $child.HasExited) {
                         $child.Kill()
-                        $child.WaitForExit(1000) | Should -BeTrue -Because 'the timed-out checker must exit after being killed'
+                        $child.WaitForExit(1000) | Should -BeTrue -Because 'the timed-out child must exit after being killed'
                     }
                 } finally { $child.Dispose() }
+            }
+            if ($operation -eq 'Generator') {
+                Test-Path -LiteralPath $output | Should -BeFalse
             }
         } finally { [IO.File]::Delete($fifo) }
     }
