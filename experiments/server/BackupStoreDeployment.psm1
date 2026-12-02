@@ -58,7 +58,7 @@ function Test-StoreSourceHashesMatch($Actual,$Expected) {
         }
         if($matches.Count -ne 1) { return $false }
         $actualValue=$Actual[$matches[0]]
-        if($actualValue -isnot [string] -or $actualValue -cne $Expected[$expectedKey]) { return $false }
+        if($actualValue -isnot [string] -or -not [StringComparer]::Ordinal.Equals($actualValue,$Expected[$expectedKey])) { return $false }
     }
     return $true
 }

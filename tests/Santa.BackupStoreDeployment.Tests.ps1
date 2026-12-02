@@ -220,6 +220,18 @@ Describe 'Fresh independent backup-store creation orchestration' {
             $typeAlias.parameters.location=$typeDeclaration
             { Assert-StoreTemplateMatches $script:submittedTemplate $typeAlias } | Should -Throw
         }
+        It 'rejects a malformed <revision> manifest digest before Observe reads Azure' -ForEach @(
+            @{revision='65de1ab'},@{revision='532d39b'}
+        ) {
+            $plan=Read-TestHistoricalPlan $revision
+            # PowerShell's case-sensitive comparison ignores a soft hyphen.
+            $plan.sourceHashes['BackupStoreDeployment.psm1']=$plan.sourceHashes['BackupStoreDeployment.psm1'].Insert(1,[string][char]0x00AD)
+            New-TestHistoricalState $script:directory $plan
+            { Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory } |
+                Should -Throw '*No submission was attempted*'
+            Should -Invoke Invoke-StoreAzure -Times 0 -Exactly
+            Should -Invoke Get-SantaBackupStoreSelection -Times 0 -Exactly -ParameterFilter { $ReadArm }
+        }
         It 'accepts the exact <revision> source manifest only for Observe and keeps the persisted plan hash strict' -ForEach @(
             @{revision='65de1ab'},@{revision='532d39b'}
         ) {
