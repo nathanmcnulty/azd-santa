@@ -27,15 +27,11 @@ Santa’s native sync protocol is the correct central path for event upload, set
 
 For Git-backed operation, normalized Santa events produce deterministic candidate rule manifests. GitHub or Azure DevOps pull requests carry the proposed rule changes. Human approval gates publication to the selected sync server. Telemetry or AI output must never become an allow rule directly.
 
-The optional [private VM installation](experiments/vm/README.md) automates host
-provisioning and backend setup through azd. Its selected private server tests
-are separate from native Mac and production acceptance. Start with the
-[backend status and remaining gates](docs/backend-status.md); the default
-Intune path still needs no backend or Azure compute.
-
-The next stage is [real-server qualification](docs/server-qualification.md),
-including a private core-only Zentral build experiment. This is development
-tooling, not yet the simple supported backend deployment offered to admins.
+The optional [one-Mac VM pilot runbook](docs/vm-pilot.md) covers the pinned
+Zentral installation, held TLS, administrator MFA, Intune sync and recovery
+decision points. The [backend status](docs/backend-status.md) records the
+observed results and remaining gates. The default Intune path uses no Azure
+compute.
 
 ## Recommended architecture
 
