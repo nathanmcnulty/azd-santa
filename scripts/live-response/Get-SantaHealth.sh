@@ -66,6 +66,10 @@ if [[ $doctor_exit -ne 0 ]]; then
   [[ "$sync_timed_out" == false ]] || fail 'Santa sync preflight timed out.'
   /usr/bin/grep -Fq '[+] Sync is disabled' <<< "$doctor_output" || fail 'santactl doctor reported an unexpected failure.'
 fi
+if /usr/bin/grep -Fq '[+] Sync is disabled' <<< "$doctor_output" &&
+   /usr/bin/grep -Fq '[-]' <<< "$doctor_output"; then
+  fail 'santactl doctor reported an unexpected failure.'
+fi
 
 printf '\nresult=passed\n'
 printf 'evidenceBoundary=Local Santa health only; this does not prove Intune delivery, sync receipt, or controlled rule behavior.\n'

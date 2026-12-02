@@ -23,6 +23,10 @@ fixture_santactl() {
       awk 'BEGIN {for (i=0; i<20000; i++) print "fixture output padding"}'
       case "$fixture_sync" in
         disabled) printf '%s\n' '[+] Sync is disabled'; return 1 ;;
+        disabled_with_error)
+          printf '%s\n' '[+] Sync is disabled' '=> Checking another prerequisite...[-] Unexpected doctor failure'
+          return 1
+          ;;
         timeout) printf '%s\n' '[-] Failed to retrieve preflight data: Request timed out'; return 1 ;;
         unknown) printf '%s\n' '[-] Unexpected doctor failure'; return 1 ;;
       esac
@@ -49,6 +53,11 @@ grep -Fxq 'result=passed' "$folder/stdout"
 
 run_health disabled active 0
 grep -Fxq 'result=passed' "$folder/stdout"
+
+run_health disabled_with_error active 1
+grep -Fxq 'endpointSecurity=active' "$folder/stdout"
+grep -Fxq 'reason=santactl doctor reported an unexpected failure.' "$folder/stderr"
+! grep -Fxq 'result=passed' "$folder/stdout"
 
 run_health timeout active 1
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"
