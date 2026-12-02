@@ -100,18 +100,19 @@ and the direct collector's default report in this checkout.
 
 ### 4. Verify on the Mac
 
-After Intune reports the app installed on the exact pilot device, run from the
-local checkout on that Mac:
+After Intune reports the app installed on the exact pilot Mac, copy only
+`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management checkout to
+that Mac. On the Mac, run this from the directory containing the copy:
 
 ```zsh
-./scripts/Test-SantaEndpoint.sh 2026.8
+/bin/zsh ./Test-SantaEndpoint.sh 2026.8 "$HOME/.santa-pilot-evidence"
 ```
 
 The script checks Santa's version, Monitor mode, doctor output, and system
-extension. It may ask for administrator approval. Keep the local result receipt
-and hashed output under `.azure/azd-santa/endpoint-evidence/` with the Intune
-receipts. A published assignment and a passing local health check establish
-different pieces of evidence.
+extension. It may ask for administrator approval. Keep the private timestamped
+directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
+`SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
+Santa health. Use Intune's exact-device installation status for delivery proof.
 
 ## Offline preparation and optional azd lifecycle
 
@@ -173,8 +174,7 @@ organization-specific settings.
 
 ### Remote verification with Defender Live Response
 
-Do not use the checkout-oriented script when the repository is not present on
-the Mac. `azd up` can publish the self-contained
+For remote verification, `azd up` can publish the self-contained
 `scripts/live-response/Get-SantaHealth.sh` to both Intune and the Defender Live
 Response library, and can execute it through Live Response against one exact
 MDE machine. Configure the explicit bindings before deployment:

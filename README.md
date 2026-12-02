@@ -126,11 +126,9 @@ Get-Module Pester | Select-Object Name, Version, Path
 Invoke-Pester ./tests -CI
 ```
 
-After deployment, `./scripts/Test-SantaEndpoint.sh 2026.8` runs the health gates
-when the repository is present on the Mac and retains a private timestamped
-evidence bundle under `.azure/azd-santa/endpoint-evidence/`. For a remote Mac,
-use the self-contained Defender Live Response script documented in the
-[deployment guide](docs/deployment.md#remote-verification-with-defender-live-response).
+After deployment, use the [local Mac verification step](docs/deployment.md#4-verify-on-the-mac)
+to collect private health evidence. For remote verification, see the optional
+[Defender Live Response path](docs/deployment.md#remote-verification-with-defender-live-response).
 
 For repeatable AZD deployment, the same self-contained script can be published
 and assigned through Intune and published/executed through Defender Live
