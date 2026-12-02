@@ -3,13 +3,14 @@ import base64
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('install_transport', ROOT / 'experiments/server/private_install_transport.py')
@@ -180,6 +181,86 @@ class Relay(unittest.TestCase):
 
 
 class Installer(unittest.TestCase):
+    def test_command_timeout_and_persisted_kernel_policy_stop_or_continue_in_order(self):
+        kernel_value = 'vm.max_map_count=1048576\n'
+        conflict = 'vm.max_map_count=65530\n'
+        target = dict(SubscriptionId='subscription', VmId='/vm', VmInstanceId='instance', EnvironmentName='synthetic')
+        metadata = dict(subscriptionId='subscription', resourceId='/vm', vmId='instance', tagsList=[
+            dict(name='azd-solution', value='azd-santa'), dict(name='purpose', value='synthetic-vm-lab'),
+            dict(name='azd-env-name', value='synthetic')])
+        for persisted, timed_out in ((conflict, False), (kernel_value, False), (None, False), (None, True)):
+            with self.subTest(persisted=persisted, timed_out=timed_out), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                config = root / 'sysctl.conf'
+                if persisted is not None:
+                    config.write_text(persisted)
+                plugin = root / 'compose'
+                plugin.write_bytes(b'synthetic compose')
+                opener = MagicMock()
+                opener.open.return_value.__enter__.return_value = io.BytesIO(json.dumps(metadata).encode())
+                commands = [
+                    (['/bin/bash', str(root / 'bootstrap-host.sh')], '', 1000),
+                    (['dpkg-query', '-W', '-f=${Version}', 'docker-compose-v2'], installer.COMPOSE_VERSION, 120),
+                    (['dpkg-query', '-W', '-f=${Version}', 'docker.io'], installer.DOCKER_VERSION, 120),
+                    (['docker', 'info', '--format', '{{json .ClientInfo.Plugins}}'],
+                     json.dumps([dict(Name='compose', Path=str(plugin))]), 120),
+                    (['docker', 'compose', 'run', '--help'], '', 120),
+                    (['sysctl', '-w', kernel_value.strip()], '', 120),
+                ]
+                calls = []
+
+                def external(args, *, timeout, **kwargs):
+                    expected, stdout, limit = commands[len(calls)]
+                    calls.append(args)
+                    self.assertEqual((args, timeout), (expected, limit))
+                    if args[0] == 'sysctl':
+                        self.assertEqual(config.read_text() if config.exists() else None, persisted)
+                        if timed_out:
+                            raise subprocess.TimeoutExpired(['private-argv'], timeout, b'private-stdout', b'private-stderr')
+                    return subprocess.CompletedProcess(args, 0, stdout, '')
+
+                def stop_at_source(bundle, name):
+                    self.assertEqual((bundle, name), (root, 'prepare_source'))
+                    self.assertEqual(config.read_text(), kernel_value)
+                    raise ValueError('End of offline fixture')
+
+                clock = MagicMock()
+                clock.monotonic.side_effect = [0, 1, 2, 3, 4, 5, 125.25]
+                with patch.object(installer.os, 'geteuid', return_value=0, create=True), patch.object(installer.os, 'umask'), \
+                     patch.object(installer.platform, 'machine', return_value='x86_64'), patch.object(installer, 'ROOT', root), \
+                     patch.object(installer, 'Path', return_value=root / 'absent-runtime.service'), \
+                     patch.object(installer, 'verified', return_value=(dict(target=target), root)), \
+                     patch.object(installer, 'validate_target'), patch.object(installer, 'SYSCTL_CONFIG', config), \
+                     patch.object(installer, 'COMPOSE_PLUGIN', plugin), patch.object(installer, 'OVERRIDING_PLUGINS', ()), \
+                     patch.object(installer, 'COMPOSE_SHA', hashlib.sha256(plugin.read_bytes()).hexdigest()), \
+                     patch.object(installer.urllib.request, 'build_opener', return_value=opener), \
+                     patch.object(installer, 'time', clock), patch.object(installer.subprocess, 'run', side_effect=external), \
+                     patch.object(installer, 'load', side_effect=stop_at_source) as load:
+                    with self.assertRaises(installer.InstallFailure) as failure:
+                        installer.install('/synthetic/context', 'a' * 64)
+
+                stopped = persisted == conflict or timed_out
+                self.assertEqual(failure.exception.exit_status, 43 if stopped else 44)
+                self.assertEqual(calls, [args for args, _, _ in (commands[:-1] if persisted == conflict else commands)])
+                self.assertEqual(config.read_text() if config.exists() else None,
+                                 persisted if stopped else kernel_value)
+                self.assertFalse((root / 'complete.json').exists())
+                receipt = root / 'install-evidence' / '006-kernel.json'
+                summary = json.loads((root / 'failed.json').read_text())
+                if timed_out:
+                    details = dict(step=6, label='kernel', timed_out=True, timeout_seconds=120, elapsed_seconds=120.25)
+                    self.assertEqual(json.loads(receipt.read_text()), details)
+                    self.assertEqual({key: summary[key] for key in details}, details)
+                    self.assertNotIn('private-', receipt.read_text())
+                    self.assertNotIn('private-argv', (root / 'failed.json').read_text())
+                elif persisted == conflict:
+                    self.assertFalse(receipt.exists())
+                    self.assertEqual(summary['step'], 5)
+                if stopped:
+                    load.assert_not_called()
+                else:
+                    load.assert_called_once_with(root, 'prepare_source')
+
     def test_real_stage_dependencies_load_under_isolated_python(self):
         import sys
         program = '''
