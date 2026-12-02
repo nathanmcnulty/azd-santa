@@ -176,9 +176,9 @@ class HeldObservation(unittest.TestCase):
 
 
 class HeldPackage(unittest.TestCase):
-    def make_release(self, directory, *, binary_type=tarfile.REGTYPE):
+    def make_release(self, directory, *, binary_type=tarfile.REGTYPE, binary=b'fixture binary'):
         release = directory / 'release.tar.gz'
-        assets = {'caddy': (b'fixture binary', binary_type),
+        assets = {'caddy': (binary, binary_type),
                   'LICENSE': (b'fixture license', tarfile.REGTYPE),
                   'README.md': (b'fixture readme', tarfile.REGTYPE)}
         with tarfile.open(release, 'w:gz') as archive:
@@ -189,7 +189,8 @@ class HeldPackage(unittest.TestCase):
                 archive.addfile(entry, io.BytesIO(data))
         lock = directory / 'caddy.lock.json'
         lock.write_text(json.dumps({'linuxAmd64': {'archiveUrl': 'https://fixture.invalid/caddy.tar.gz',
-            'archiveSha256': hashlib.sha256(release.read_bytes()).hexdigest()}}), encoding='utf-8')
+            'archiveSha256': hashlib.sha256(release.read_bytes()).hexdigest(),
+            'binarySha256': hashlib.sha256(b'fixture binary').hexdigest()}}), encoding='utf-8')
         return release, lock
 
     def test_package_only_contains_held_service_and_pinned_files(self):
@@ -233,15 +234,26 @@ class HeldPackage(unittest.TestCase):
                     held.prepare(facts(), release, destination)
             self.assertFalse(destination.exists())
 
+    def test_rejects_matching_archive_with_unpinned_binary_before_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            release, lock = self.make_release(directory, binary=b'unpinned binary')
+            destination = directory / 'edge.tar'
+            with patch.object(edge.candidate, 'LOCK', lock):
+                with self.assertRaisesRegex(ValueError, 'Extracted Caddy binary'):
+                    held.prepare(facts(), release, destination)
+            self.assertFalse(destination.exists())
+
     def test_readiness_expected_bytes_match_the_held_package(self):
         with tempfile.TemporaryDirectory() as folder:
             release, lock = self.make_release(Path(folder))
             files = held.package_files(facts(), release.read_bytes(), lock.read_bytes())
-        request = readiness.render_request(facts())
-        self.assertEqual(request['files'][request['binary']], readiness.LINUX_CADDY_SHA256)
+            with patch.object(edge.candidate, 'LOCK', lock):
+                request = readiness.render_request(facts())
+        self.assertEqual(request['files'][request['binary']], hashlib.sha256(b'fixture binary').hexdigest())
         for path, (data, _) in files.items():
             expected = request['files'].get(str(path))
-            if expected and str(path) != request['binary']:
+            if expected:
                 if path.suffix == '.py':
                     data = data.replace(b'\r\n', b'\n')
                 self.assertEqual(expected, hashlib.sha256(data).hexdigest())
