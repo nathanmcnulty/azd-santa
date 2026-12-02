@@ -5,8 +5,8 @@ Describe 'Fresh independent backup-store creation orchestration' {
         BeforeAll {
             . (Join-Path $PSScriptRoot 'fixtures/backup-store/TransportStub.ps1')
             $script:sendStoreDeployment=${function:Send-StoreDeployment}
-            # Generated offline by New-SantaBackupStoreDeploymentPlan from git archive 532d39b.
-            $script:parentPlanPath=Join-Path $PSScriptRoot 'fixtures/backup-store/plan-532d39b.json'
+            # Each plan was generated offline by New-SantaBackupStoreDeploymentPlan from its own git archive.
+            $script:historicalPlanDirectory=Join-Path $PSScriptRoot 'fixtures/backup-store'
             $script:selectionArgs=@{TenantId='55555555-5555-4555-8555-555555555555';SubscriptionId='11111111-1111-4111-8111-111111111111'
                 Location='westus2';SourceEnvironment='source';SourceVmInstanceId='33333333-3333-4333-8333-333333333333'}
             function New-StoreTemplateFixture {
@@ -41,6 +41,34 @@ Describe 'Fresh independent backup-store creation orchestration' {
                     foreach($name in @($copy[$sectionName].Keys)) { $copy[$sectionName][$name].type=$copy[$sectionName][$name].type.ToUpperInvariant() }
                 }
                 $copy
+            }
+            function Read-TestHistoricalPlan([string]$Revision) {
+                Read-StoreRecord (Join-Path $script:historicalPlanDirectory "plan-$Revision.json")
+            }
+            function New-TestHistoricalState([string]$Directory,$Plan,[switch]$WrongPlanHash) {
+                $null=New-Item -ItemType Directory -Path $Directory
+                Write-StoreRecord (Join-Path $Directory 'plan.json') $Plan
+                $templatePath=Join-Path $Directory 'template.json'
+                Write-StoreRecord $templatePath $script:submittedTemplate
+                $parameters=[ordered]@{parameters=[ordered]@{
+                    location=[ordered]@{value=$Plan.selection.Location}
+                    backupResourceGroupName=[ordered]@{value=$Plan.selection.BackupResourceGroupName}
+                    backupStoreName=[ordered]@{value=$Plan.selection.BackupStoreName}
+                    ownershipId=[ordered]@{value=$Plan.selection.OwnershipId}
+                    ownedSubnetResourceIds=[ordered]@{value=@('/selected/subnet')}
+                }}
+                $parametersPath=Join-Path $Directory 'parameters.json'
+                Write-StoreRecord $parametersPath $parameters
+                $planHash=Store-Hash (Store-Json $Plan)
+                if($WrongPlanHash) { $planHash='0'*64 }
+                $intent=[ordered]@{
+                    scope='independent-backup-store-submission-intent-v1'
+                    planSha256=$planHash
+                    deploymentName=$Plan.deploymentName
+                    templateSha256=(Get-FileHash $templatePath -Algorithm SHA256).Hash.ToLowerInvariant()
+                    parametersSha256=(Get-FileHash $parametersPath -Algorithm SHA256).Hash.ToLowerInvariant()
+                }
+                Write-StoreRecord (Join-Path $Directory 'intent.json') $intent
             }
             function Test-DeploymentResponse($Arguments) {
                 $plan=Read-StoreRecord (Join-Path $script:directory 'plan.json')
@@ -193,42 +221,12 @@ Describe 'Fresh independent backup-store creation orchestration' {
             { Assert-StoreTemplateMatches $script:submittedTemplate $typeAlias } | Should -Throw
         }
         It 'accepts the exact <revision> source manifest only for Observe and keeps the persisted plan hash strict' -ForEach @(
-            @{revision='earlier reviewed'},@{revision='532d39b'}
+            @{revision='65de1ab'},@{revision='532d39b'}
         ) {
-            function New-TestHistoricalState([string]$Directory,[bool]$WrongPlanHash) {
-                $null=New-Item -ItemType Directory -Path $Directory
-                if($revision -ceq '532d39b') {
-                    $plan=Read-StoreRecord $script:parentPlanPath
-                } else {
-                    $plan=New-SantaBackupStoreDeploymentPlan @script:selectionArgs
-                    $plan.sourceHashes=Get-StoreReviewedPriorSourceHashes
-                }
-                { Assert-StorePlan $plan } | Should -Throw
-                Write-StoreRecord (Join-Path $Directory 'plan.json') $plan
-                $templatePath=Join-Path $Directory 'template.json'
-                Write-StoreRecord $templatePath $script:submittedTemplate
-                $parameters=[ordered]@{parameters=[ordered]@{
-                    location=[ordered]@{value=$plan.selection.Location}
-                    backupResourceGroupName=[ordered]@{value=$plan.selection.BackupResourceGroupName}
-                    backupStoreName=[ordered]@{value=$plan.selection.BackupStoreName}
-                    ownershipId=[ordered]@{value=$plan.selection.OwnershipId}
-                    ownedSubnetResourceIds=[ordered]@{value=@('/selected/subnet')}
-                }}
-                $parametersPath=Join-Path $Directory 'parameters.json'
-                Write-StoreRecord $parametersPath $parameters
-                $planHash=Store-Hash (Store-Json $plan)
-                if($WrongPlanHash) { $planHash='0'*64 }
-                $intent=[ordered]@{
-                    scope='independent-backup-store-submission-intent-v1'
-                    planSha256=$planHash
-                    deploymentName=$plan.deploymentName
-                    templateSha256=(Get-FileHash $templatePath -Algorithm SHA256).Hash.ToLowerInvariant()
-                    parametersSha256=(Get-FileHash $parametersPath -Algorithm SHA256).Hash.ToLowerInvariant()
-                }
-                Write-StoreRecord (Join-Path $Directory 'intent.json') $intent
-            }
+            $plan=Read-TestHistoricalPlan $revision
+            { Assert-StorePlan $plan } | Should -Throw
             $badDirectory=$script:directory
-            New-TestHistoricalState $badDirectory $true
+            New-TestHistoricalState $badDirectory $plan -WrongPlanHash
             $script:directory=$badDirectory
             $failure=$null
             try { $null=Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory }
@@ -238,22 +236,35 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Should -Invoke Invoke-StoreAzure -Times 0 -Exactly
 
             $goodDirectory=Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-            New-TestHistoricalState $goodDirectory $false
+            New-TestHistoricalState $goodDirectory $plan
             $script:directory=$goodDirectory
             $result=Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory
             $result.state | Should -BeExactly 'Succeeded'
             $result.Contains('template') | Should -BeFalse
             Should -Invoke Send-StoreDeployment -Times 0 -Exactly
         }
-        It 'rejects arbitrary historical source changes and keeps Apply on the current source manifest' {
-            $plan=New-SantaBackupStoreDeploymentPlan @script:selectionArgs
-            $plan.sourceHashes=Get-StoreReviewedPriorSourceHashes
-            { Assert-StorePlan $plan } | Should -Throw
-            $parentPlan=Read-StoreRecord $script:parentPlanPath
-            $plan.sourceHashes['HttpsEndpoint.psm1']=$parentPlan.sourceHashes['HttpsEndpoint.psm1']
+        It 'rejects <source> from <otherRevision> in a <revision> plan before any Observe read' -ForEach @(
+            @{source='blob_retention.py';revision='65de1ab';otherRevision='532d39b'}
+            @{source='BackupStoreDeployment.psm1';revision='65de1ab';otherRevision='532d39b'}
+            @{source='HttpsEndpoint.psm1';revision='65de1ab';otherRevision='532d39b'}
+            @{source='blob_retention.py';revision='532d39b';otherRevision='65de1ab'}
+            @{source='BackupStoreDeployment.psm1';revision='532d39b';otherRevision='65de1ab'}
+            @{source='HttpsEndpoint.psm1';revision='532d39b';otherRevision='65de1ab'}
+        ) {
+            $plan=Read-TestHistoricalPlan $revision
+            $otherPlan=Read-TestHistoricalPlan $otherRevision
+            $plan.sourceHashes[$source] | Should -Not -BeExactly $otherPlan.sourceHashes[$source]
+            $plan.sourceHashes[$source]=$otherPlan.sourceHashes[$source]
+            New-TestHistoricalState $script:directory $plan
+
+            { Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory } | Should -Throw '*No submission was attempted*'
+            Should -Invoke Invoke-StoreAzure -Times 0 -Exactly
+            Should -Invoke Send-StoreDeployment -Times 0 -Exactly
+        }
+        It 'rejects arbitrary historical source changes' {
+            $plan=Read-TestHistoricalPlan '532d39b'
+            $plan.sourceHashes['../backup-store/store.bicep']='0'*64
             { Assert-StorePlan $plan -AllowReviewedPriorSources } | Should -Throw
-            $parentPlan.sourceHashes['../backup-store/store.bicep']='0'*64
-            { Assert-StorePlan $parentPlan -AllowReviewedPriorSources } | Should -Throw
         }
         It 'fails closed on unavailable, denied or REST-envelope template exports' -ForEach @(
             @{fault='denied'},@{fault='missing'},@{fault='rest-envelope'}

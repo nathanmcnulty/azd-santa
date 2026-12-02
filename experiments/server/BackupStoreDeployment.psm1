@@ -63,14 +63,14 @@ function Test-StoreSourceHashesMatch($Actual,$Expected) {
     return $true
 }
 function Get-StoreReviewedPriorSourceHashes {
-    # Exact complete source manifest from reviewed Santa main 65de1abcd36d7d47beace4fddc3cf19eeb169e96.
-    # Only explicit Observe may accept it for an existing intent; Apply always requires current sources.
+    # Exact complete source manifest from Git revision 65de1abcd36d7d47beace4fddc3cf19eeb169e96.
+    # Only explicit Observe may accept historical sources for an existing intent.
     [ordered]@{
         'BackupStoreDeployment.psm1'='e4478bc1eca31ad5fcfecb685901657f2b7dcbce40992fc328f5c819b9d7a7e0'
         'Invoke-SantaBackupStoreDeployment.ps1'='bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80'
         'BackupStoreSelection.psm1'='9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b'
         'backup_store_selection.py'='3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc'
-        'blob_retention.py'='b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b'
+        'blob_retention.py'='f5aa619725104fa3a4bbe174a7ea4ceb236d9eab68675b8730d90984cb3e1818'
         'HttpsEndpoint.psm1'='b548c7161c9db5efa35199ca6c12fc430b9393c272b1b0d762fd433c2be65b9d'
         'SealedSetup.psm1'='47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877'
         '../vm/PrivateStorageEndpoint.psm1'='34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242'
@@ -79,11 +79,19 @@ function Get-StoreReviewedPriorSourceHashes {
     }
 }
 function Get-StoreReviewedParentSourceHashes {
-    # 532d39ba1f224acf66046714f062661d059a8466 changed exactly these two manifest entries.
-    $hashes=Get-StoreReviewedPriorSourceHashes
-    $hashes['BackupStoreDeployment.psm1']='8625a5fca753789059ad7a0869999fc0ba1a20bd60a4a9f95b686aa19ac8aed8'
-    $hashes['HttpsEndpoint.psm1']='d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63'
-    $hashes
+    # Exact complete source manifest from Git revision 532d39ba1f224acf66046714f062661d059a8466.
+    [ordered]@{
+        'BackupStoreDeployment.psm1'='8625a5fca753789059ad7a0869999fc0ba1a20bd60a4a9f95b686aa19ac8aed8'
+        'Invoke-SantaBackupStoreDeployment.ps1'='bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80'
+        'BackupStoreSelection.psm1'='9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b'
+        'backup_store_selection.py'='3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc'
+        'blob_retention.py'='b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b'
+        'HttpsEndpoint.psm1'='d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63'
+        'SealedSetup.psm1'='47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877'
+        '../vm/PrivateStorageEndpoint.psm1'='34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242'
+        '../backup-store/main.bicep'='a4e0e2b6e930b0f79d93ab0f77047dd962aa7bdfc99885732634857279d8e11e'
+        '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
+    }
 }
 function Normalize-StoreTemplateDeclarationTypes($Template) {
     foreach($sectionName in @('parameters','outputs')) {
