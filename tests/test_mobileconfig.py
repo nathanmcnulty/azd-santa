@@ -33,7 +33,7 @@ class BootstrapRulesTests(unittest.TestCase):
         }
         self.payloads = [self.config]
 
-    def validate(self):
+    def validate(self, filename="40-configuration.mobileconfig"):
         profile = {
             "PayloadType": "Configuration",
             "PayloadIdentifier": "com.example.santa",
@@ -41,7 +41,7 @@ class BootstrapRulesTests(unittest.TestCase):
             "PayloadContent": self.payloads,
         }
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "40-configuration.mobileconfig"
+            path = Path(directory) / filename
             path.write_bytes(plistlib.dumps(profile))
             return subprocess.run(
                 [sys.executable, str(VALIDATOR), directory],
@@ -66,6 +66,11 @@ class BootstrapRulesTests(unittest.TestCase):
     def test_wrong_payload_type(self):
         self.config["PayloadType"] = "com.example.unrelated"
         self.assert_rejected("expected exactly one nested com.northpolesec.santa payload")
+
+    def test_santa_payload_in_wrong_profile(self):
+        result = self.validate("45-other.mobileconfig")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("located in 40-configuration.mobileconfig", result.stderr)
 
     def test_duplicate_santa_payload_type(self):
         duplicate = dict(
