@@ -225,6 +225,7 @@ def _rewrap(apps, stores, actions, state_versions, expected_contexts, old_materi
         else:
             target = targets[name]
             replacement = target + '$' + new[target].encrypt(raw, ctx); changed += 1
+        require(len(replacement) <= MAX_VALUE)
         after_name, after_payload = replacement.split('$')
         recovered = new[after_name].decrypt(after_payload, ctx)
         require(recovered == raw)
