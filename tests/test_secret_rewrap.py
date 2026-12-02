@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zlib
 
 from cryptography.fernet import Fernet, MultiFernet
@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'experiments/server'))
 import secret_rewrap as rewrap
+import restore_secret_transaction as transaction
 
 FIXTURE = json.loads((ROOT / 'tests/fixtures/server/secret-rewrap-upstream.json').read_bytes())
 LOCK = json.loads((ROOT / 'experiments/server/secret-rewrap-source.lock.json').read_bytes())
@@ -65,6 +66,60 @@ class Rewrap(unittest.TestCase):
 
     def ctx(self, row, field):
         return dict(model='stores.store', pk=row['id'], field=field)
+
+    def test_exact_limit_replacement_can_be_rewrapped_again(self):
+        raw = b'synthetic-value'
+        original_token = token(self.old, raw)
+        row = store(kwargs={'password': original_token})
+        contexts = [self.ctx(row, 'password')]
+        limit = len(original_token) + 1  # 'rotated' is one character longer than 'fernet'.
+        rotated = {'rotated': self.kw['new_material']['new']}
+        with patch.object(rewrap, 'MAX_VALUE', limit):
+            result = self.run_projection([row], contexts=contexts, new_material=rotated,
+                                         targets={'fernet': 'rotated'},
+                                         old_material={'fernet': self.kw['old_material']['fernet']})
+            replacement = result.stores[0]['backend_kwargs']['password']
+            self.assertEqual(len(replacement), limit)
+            self.assertEqual(self.new.decrypt(replacement.split('$')[1]), raw)
+            self.assertNotIn(replacement, repr(result))
+            again = self.run_projection(result.stores, contexts=contexts, old_material=rotated,
+                                        targets={'rotated': 'new'})
+        self.assertEqual(again.receipt['rewrapped'], 1)
+        self.assertEqual(self.new.decrypt(again.stores[0]['backend_kwargs']['password'].split('$')[1]), raw)
+        self.assertEqual(row['backend_kwargs']['password'], original_token)
+
+    def test_one_over_limit_rejects_before_transaction_updates(self):
+        original_token = token(self.old, b'synthetic-value')
+        row = store(kwargs={'password': original_token})
+        rows = {'stores.store': [row], 'probes.action': [], 'terraform.stateversion': []}
+        original = copy.deepcopy(rows)
+        target = transaction.recovery.Target('fixture', 'role', '/fixture', 1, 'system', 'start', 'boot')
+        writer, observer = MagicMock(), MagicMock()
+        options = dict(target=target, expected=None, dispositions={},
+                       expected_contexts=[self.ctx(row, 'password')], fingerprint_key=b'x' * 32,
+                       old_material={'fernet': self.kw['old_material']['fernet']},
+                       new_material={'rotated': self.kw['new_material']['new']},
+                       targets={'fernet': 'rotated'})
+        # Mock database prerequisites while exercising the real projection and apply entry point.
+        with (
+            patch.multiple(transaction.recovery, connection_ready=MagicMock(), only_clients=MagicMock(),
+                           binding=MagicMock(side_effect=[(target, 1), (target, 2)] * 2),
+                           checked_tables=MagicMock(return_value={model: len(items) for model, items in rows.items()})),
+            patch.multiple(transaction.census, collect=MagicMock(),
+                           compare=MagicMock(return_value={'fingerprint': 'fixture'})),
+            patch.object(transaction, 'project', return_value=rows),
+            patch.object(transaction, 'apply_fields') as apply_fields,
+        ):
+            with patch.object(rewrap, 'MAX_VALUE', len(original_token) + 1):
+                preview = transaction.run(writer, observer, None, **options)
+            with patch.object(rewrap, 'MAX_VALUE', len(original_token)):
+                with self.assertRaisesRegex(transaction.TransactionRejected,
+                                            '^Restore secret transaction rejected; retain the original inputs$'):
+                    transaction.run(writer, observer, None, **options, apply=True,
+                                    plan_digest=preview['plan_digest'])
+            self.assertEqual(apply_fields.call_count, 0)
+            writer.cursor.return_value.execute.assert_called_with('ROLLBACK')
+        self.assertEqual(rows, original)
 
     def test_nested_http_headers_exact_upstream_walk_and_complete_preservation(self):
         row = store(kwargs={'headers': [{'name': 'X-First', 'value': token(self.old, b'first-secret')},
