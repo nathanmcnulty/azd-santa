@@ -122,6 +122,7 @@ def stage_programs(folder, files, *, create):
         relay.State.directory(os.fstat(fd))
         for name, data in files.items():
             stage_program(fd, name, data, False)
+        blob.need(set(os.listdir(fd)) == set(files))
         if create:
             os.fsync(parent)
 
