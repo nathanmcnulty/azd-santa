@@ -23,6 +23,49 @@ def fixture():
                          dict(uuid='00000000-0000-4000-8000-000000000002', serial='synthetic-1', enrollment_id=2, secret='t' * 64)])
 
 
+class ObservationCoverage(unittest.TestCase):
+    def setUp(self):
+        self.observations = []
+        for index, action in enumerate(('revoke', 'expire')):
+            for case in (f'new-{action}', f'new-retired-{action}',
+                         f'new-serial-binding-{index}', f'new-uuid-binding-{index}'):
+                self.add_denial(case)
+            self.observations.append(dict(case=f'replacement-enrollment-{index}'))
+        self.observations.append(dict(case='unacknowledged-page-retry'))
+        for case in ('revoked-during-page', 'rotated-old', 'rotated-old-legacy',
+                     'replacement-cross-device', 'other-cross-device', 'old-header-over-new-url'):
+            self.add_denial(case)
+        for case in ('malformed-header-no-url-fallback', 'wrong-scheme-no-url-fallback'):
+            self.add_denial(case, status=401)
+        self.observations.extend(dict(case=case) for case in (
+            'replacement-reconciles-stale-cursor', 'legacy-replacement-full-sync',
+            'unaffected-device-full-sync', 'replacement-positive-event',
+        ))
+        self.add_denial('existing-expired')
+        self.observations.append(dict(case='replacement-unaffected-by-expiry'))
+
+    def add_denial(self, case, status=403):
+        for stage in ('preflight', 'ruledownload', 'eventupload', 'postflight'):
+            self.observations.append(dict(case=case, stage=stage, status=status, database_unchanged=True))
+
+    def test_complete_coverage_is_order_independent(self):
+        self.assertEqual(len(self.observations), 76)
+        rotation.require_complete_observations(reversed(self.observations))
+
+    def test_duplicate_replacement_fails_at_the_same_observation_count(self):
+        for missing, duplicate in (
+            (dict(case='new-revoke', stage='postflight'), dict(case='new-revoke', stage='preflight')),
+            (dict(case='replacement-enrollment-1'), dict(case='replacement-enrollment-0')),
+        ):
+            with self.subTest(missing=missing, duplicate=duplicate):
+                observations = self.observations.copy()
+                missing_index = next(i for i, row in enumerate(observations) if missing.items() <= row.items())
+                observations[missing_index] = next(row for row in observations if duplicate.items() <= row.items()).copy()
+                self.assertEqual(len(observations), 76)
+                with self.assertRaisesRegex(ValueError, 'Synthetic credential rotation gate failed'):
+                    rotation.require_complete_observations(observations)
+
+
 class Harness(unittest.TestCase):
     def test_embedded_rule_mutation_excludes_only_owned_null_ruleset_and_validates_before_save(self):
         import ast
