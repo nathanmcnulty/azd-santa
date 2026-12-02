@@ -1,7 +1,8 @@
 """Original Unlicense. Pack and unlock a portable encrypted Santa recovery key on Linux."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
+import ctypes
 import getpass
 import hashlib
 import os
@@ -19,6 +20,16 @@ import restore_cipher as cipher
 import restore_quarantine as quarantine
 
 KEY_LIMIT = 8192
+RENAME_NOREPLACE = 1
+
+
+def publish(parent, pending, name):
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(pending), parent, os.fsencode(name), RENAME_NOREPLACE) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
 
 
 def private_input(path, stack, maximum):
@@ -97,12 +108,13 @@ def pack(source_path, destination, recipient_sha256, password):
             quarantine.need(staged == encrypted
                             and fingerprint(serialization.load_der_private_key(staged, password=password)) == recipient_sha256)
             os.fsync(staged_fd)
-            os.link(pending, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+            publish(parent, pending, name)
         finally:
             try:
                 os.close(staged_fd)
             finally:
-                os.unlink(pending, dir_fd=parent)
+                with suppress(FileNotFoundError):
+                    os.unlink(pending, dir_fd=parent)
         os.fsync(parent)
     return {'scope': 'azd-santa-portable-recipient-key-v1', 'recipient_sha256': recipient_sha256,
             'encrypted_key_sha256': hashlib.sha256(encrypted).hexdigest()}
