@@ -20,7 +20,7 @@ function ConvertFrom-PrivateVmStatusJson([string]$Text) {
     $options.MaxDepth = 48
     $options.AllowDuplicateProperties = $false
     [Text.Json.JsonDocument]::Parse($Text, $options).Dispose()
-    $value = ConvertFrom-Json -InputObject $Text -AsHashtable -NoEnumerate -Depth 48 -ErrorAction Stop
+    $value = ConvertFrom-Json -InputObject $Text -AsHashtable -NoEnumerate -DateKind String -Depth 48 -ErrorAction Stop
     return ,$value
 }
 
@@ -78,6 +78,15 @@ function Assert-PrivateProvisionedVmOutputs {
     }
 }
 
+function Assert-PrivateStatusVmOutputs([hashtable]$Values, [hashtable]$Target) {
+    foreach ($pair in @(@('AZURE_SUBSCRIPTION_ID', 'SubscriptionId'), @('AZURE_RESOURCE_GROUP', 'ResourceGroup'),
+            @('SANTA_VM_NAME', 'VmName'), @('SANTA_VM_RESOURCE_ID', 'VmId'), @('SANTA_VM_INSTANCE_ID', 'VmInstanceId'))) {
+        if (-not (Test-SantaStatusAzureId $Values[$pair[0]] $Target[$pair[1]])) {
+            throw 'Authoritative status outputs missing or mismatched.'
+        }
+    }
+}
+
 function Read-PrivateVmStatusFile([string]$Path, [int]$Limit) {
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -92,38 +101,63 @@ function Read-PrivateVmStatusFile([string]$Path, [int]$Limit) {
     } finally { $stream.Dispose() }
 }
 
+function Assert-PrivateStatusBinding($Binding, [hashtable]$Target) {
+    Assert-SantaStatusKeys $Binding (@($Target.Keys) + @('ImageId', 'ComposePath', 'ComposeSha256', 'Origin')) -Exact
+    foreach ($key in @('TenantId', 'SubscriptionId', 'ResourceGroup', 'VmName', 'VmId', 'VmInstanceId')) {
+        if (-not (Test-SantaStatusAzureId $Binding[$key] $Target[$key])) { throw 'Saved VM identity mismatch.' }
+    }
+    if ($Binding['EnvironmentName'] -isnot [string] -or
+        -not [string]::Equals($Binding['EnvironmentName'], $Target.EnvironmentName, [StringComparison]::Ordinal)) {
+        throw 'Saved environment mismatch.'
+    }
+    foreach ($pair in @(
+        @('ImageId', '\Asha256:[a-f0-9]{64}\z'),
+        @('ComposePath', '\A/var/lib/azd-santa-qualification/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.json\z'),
+        @('ComposeSha256', '\A[a-f0-9]{64}\z'),
+        @('Origin', '\Ahttps://[\x21-\x7e]+\z')
+    )) {
+        if ($Binding[$pair[0]] -isnot [string] -or $Binding[$pair[0]] -cnotmatch $pair[1]) {
+            throw 'Invalid saved runtime field.'
+        }
+    }
+    $originText = $Binding['Origin']
+    if ($Binding['ComposePath'].Length -gt 512 -or $originText.Length -gt 256 -or $originText -match '[\\?#@]' -or
+        $originText -cnotmatch '\Ahttps://[^/]+/?\z') { throw 'Invalid saved runtime path or origin.' }
+    $origin = $null
+    if (-not [uri]::TryCreate($originText, [UriKind]::Absolute, [ref]$origin) -or -not $origin.Host) {
+        throw 'Invalid saved origin.'
+    }
+}
+
 function Test-PrivateVmSavedEvidence([hashtable]$Values, [hashtable]$Target) {
-    $bindingDocument = $null; $document = $null
     try {
         $directory = Get-PrivateEnvironmentDirectory $Target.EnvironmentName
+        Assert-SantaStatusKeys $Values @('SANTA_OPERATOR_BINDING_PATH')
         $path = $Values['SANTA_OPERATOR_BINDING_PATH']
-        if ($path -isnot [string] -or [IO.Path]::GetFullPath($path) -cne $path -or
-            [IO.Path]::GetDirectoryName($path) -cne $directory -or
+        if ($path -isnot [string] -or -not [IO.Path]::IsPathFullyQualified($path) -or
+            -not [string]::Equals([IO.Path]::GetFullPath($path), $path, [StringComparison]::Ordinal) -or
+            -not [string]::Equals([IO.Path]::GetDirectoryName($path), $directory, [StringComparison]::Ordinal) -or
             [IO.Path]::GetFileName($path) -cnotmatch '\Aoperator-binding-([a-f0-9]{32})\.json\z') { return $false }
         $receiptPath = Join-Path $directory "installation-$($Matches[1]).json"
         # Check the same parent path restrictions as the binding writer.
         Assert-SantaPrivateDestination (Join-Path $directory ('status-path-check-' + [guid]::NewGuid().ToString('N')))
-        $bindingDocument = [Text.Json.JsonDocument]::Parse((Read-PrivateVmStatusFile $path 4096))
-        $binding = @{}
-        foreach ($property in $bindingDocument.RootElement.EnumerateObject()) {
-            $binding.Add($property.Name, $property.Value.GetString())
-        }
-        Assert-SantaSetupBinding $binding
-        if (-not $binding.ComposePath.StartsWith('/var/lib/azd-santa-qualification/', [StringComparison]::Ordinal)) { return $false }
-        foreach ($key in $Target.Keys) {
-            if ($binding[$key] -cne $Target[$key]) { return $false }
-        }
-        $document = [Text.Json.JsonDocument]::Parse((Read-PrivateVmStatusFile $receiptPath 16384))
-        $receipt = Read-SantaInstallationReceipt $document.RootElement $Values['SANTA_VM_DEPLOYMENT_ID']
-        foreach ($key in $binding.Keys) {
-            if ($binding[$key] -cne $receipt[$key]) { return $false }
+        $binding = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $path 4096)
+        Assert-PrivateStatusBinding $binding $Target
+        $receipt = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $receiptPath 16384)
+        Assert-SantaStatusKeys $receipt @('schemaVersion', 'scope', 'state', 'deploymentId', 'outputs') -Exact
+        if ($receipt['schemaVersion'] -isnot [long] -or $receipt['schemaVersion'] -ne 1 -or
+            $receipt['scope'] -isnot [string] -or
+            -not [string]::Equals($receipt['scope'], 'azd-santa-backend-installation', [StringComparison]::Ordinal) -or
+            $receipt['state'] -isnot [string] -or
+            -not [string]::Equals($receipt['state'], 'installed', [StringComparison]::Ordinal) -or
+            -not (Test-SantaStatusAzureId $receipt['deploymentId'] $Values['SANTA_VM_DEPLOYMENT_ID'])) { return $false }
+        $outputs = $receipt['outputs']
+        Assert-PrivateStatusBinding $outputs $Target
+        foreach ($key in @('ImageId', 'ComposePath', 'ComposeSha256', 'Origin')) {
+            if (-not [string]::Equals($binding[$key], $outputs[$key], [StringComparison]::Ordinal)) { return $false }
         }
         return $true
     } catch { return $false }
-    finally {
-        if ($bindingDocument) { $bindingDocument.Dispose() }
-        if ($document) { $document.Dispose() }
-    }
 }
 
 function Get-PrivateVmStatus {
@@ -142,72 +176,87 @@ function Get-PrivateVmStatus {
     try {
         if ($EnvironmentName -cnotmatch '\A[a-z0-9][a-z0-9-]{1,31}\z') { return $result }
         $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $EnvironmentName, '--output', 'json') -Json -SingleDocument
-        $idPattern = '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
-        if ($values -isnot [hashtable]) { return $result }
+        Assert-SantaStatusKeys $values @('AZURE_ENV_NAME', 'AZURE_SUBSCRIPTION_ID') -Optional @('AZURE_TENANT_ID')
         $subscription = $values['AZURE_SUBSCRIPTION_ID']
         $tenant = $values['AZURE_TENANT_ID']
         if ($values['AZURE_ENV_NAME'] -isnot [string] -or
-            $values['AZURE_ENV_NAME'] -cne $EnvironmentName -or $subscription -isnot [string] -or
-            $subscription -notmatch $idPattern -or
-            ($values.ContainsKey('AZURE_TENANT_ID') -and ($tenant -isnot [string] -or $tenant -notmatch $idPattern))) {
-            return $result
-        }
+            -not [string]::Equals($values['AZURE_ENV_NAME'], $EnvironmentName, [StringComparison]::Ordinal) -or
+            -not (Test-SantaStatusGuid $subscription) -or
+            ($values.ContainsKey('AZURE_TENANT_ID') -and -not (Test-SantaStatusGuid $tenant))) { return $result }
 
         $result.Check = 'azd-deployment-outputs'
+        $outputKeys = @('AZURE_RESOURCE_GROUP', 'SANTA_VM_NAME', 'SANTA_VM_RESOURCE_ID', 'SANTA_VM_INSTANCE_ID', 'SANTA_VM_DEPLOYMENT_ID')
+        Assert-SantaStatusKeys $values $outputKeys
         $group = "rg-azd-santa-vm-$EnvironmentName"
         $deploymentId = $values['SANTA_VM_DEPLOYMENT_ID']
         $deploymentPrefix = "/subscriptions/$($subscription.ToLowerInvariant())"
-        if ($deploymentId -isnot [string] -or $deploymentId -cnotmatch
-            "\A$deploymentPrefix/(?:(resourceGroups/$group)/)?providers/Microsoft\.Resources/deployments/([A-Za-z0-9_.()-]{1,64})\z" -or
-            $Matches[2] -in @('.', '..') -or $Matches[2].StartsWith('-')) { return $result }
-        $deploymentName = $Matches[2]
-        $scope = if ($Matches[1]) { @('group', 'show', '--resource-group', $group) } else { @('sub', 'show') }
+        if ($deploymentId -isnot [string] -or $deploymentId -cnotmatch '\A[\x21-\x7e]+\z') { return $result }
+        $deploymentPattern = "\A$deploymentPrefix/(?:(resourceGroups/$group)/)?providers/Microsoft\.Resources/deployments/([A-Za-z0-9_.()-]{1,64})\z"
+        $options = [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+        $match = [regex]::Match($deploymentId, $deploymentPattern, $options)
+        if (-not $match.Success) { return $result }
+        $deploymentName = $match.Groups[2].Value
+        if ($deploymentName -cmatch '\A(?:\.{1,2}|-.*)\z') { return $result }
+        $scope = if ($match.Groups[1].Success) { @('group', 'show', '--resource-group', $group) } else { @('sub', 'show') }
         $expected = @{
             SubscriptionId = $subscription; ResourceGroup = $group; VmName = 'vm-santa-lab'
             VmId = "$deploymentPrefix/resourceGroups/$group/providers/Microsoft.Compute/virtualMachines/vm-santa-lab"
             VmInstanceId = $values['SANTA_VM_INSTANCE_ID']
         }
-        if ($expected.VmInstanceId -isnot [string] -or $expected.VmInstanceId -notmatch $idPattern) { return $result }
-        Assert-PrivateProvisionedVmOutputs $values $expected
+        if (-not (Test-SantaStatusGuid $expected.VmInstanceId)) { return $result }
+        Assert-PrivateStatusVmOutputs $values $expected
 
         $result.Check = 'azure-target'
         $readTarget = { param($Arguments) Invoke-PrivateAzure -Arguments $Arguments -SingleDocument }
         $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $subscription -EnvironmentName $EnvironmentName `
             -ReadAzure $readTarget -StrictIdentity -ExpectedTenantId $tenant
-        Assert-PrivateProvisionedVmOutputs $values $target
+        Assert-PrivateStatusVmOutputs $values $target
 
         $result.Check = 'azure-deployment'
         $deployment = Invoke-PrivateAzure (@('deployment') + $scope + @('--subscription', $target.SubscriptionId, '--name', $deploymentName)) -SingleDocument
-        if ($deployment -isnot [hashtable] -or $deployment['id'] -isnot [string] -or $deployment['id'] -ine $deploymentId -or
-            $deployment['properties'] -isnot [hashtable]) { return $result }
+        Assert-SantaStatusKeys $deployment @('id', 'properties')
+        if (-not (Test-SantaStatusAzureId $deployment['id'] $deploymentId)) { return $result }
         $properties = $deployment['properties']
-        if ($properties['provisioningState'] -isnot [string] -or $properties['provisioningState'] -cne 'Succeeded' -or
-            $properties['outputs'] -isnot [hashtable]) { return $result }
-        foreach ($key in @('AZURE_RESOURCE_GROUP', 'SANTA_VM_NAME', 'SANTA_VM_RESOURCE_ID', 'SANTA_VM_INSTANCE_ID', 'SANTA_VM_DEPLOYMENT_ID')) {
-            $output = $properties['outputs'][$key]
-            if ($output -isnot [hashtable]) { return $result }
-            $value = $output['value']
-            if ($value -isnot [string] -or $value -ine $values[$key]) { return $result }
+        Assert-SantaStatusKeys $properties @('provisioningState', 'outputs')
+        if ($properties['provisioningState'] -isnot [string] -or
+            -not [string]::Equals($properties['provisioningState'], 'Succeeded', [StringComparison]::Ordinal)) { return $result }
+        $outputs = $properties['outputs']
+        Assert-SantaStatusKeys $outputs $outputKeys
+        foreach ($key in $outputKeys) {
+            $output = $outputs[$key]
+            Assert-SantaStatusKeys $output @('value')
+            if (-not (Test-SantaStatusAzureId $output['value'] $values[$key])) { return $result }
         }
+
         $result.Check = 'azure-instance-view'
         $view = Invoke-PrivateAzure @('vm', 'get-instance-view', '--subscription', $target.SubscriptionId,
             '--resource-group', $target.ResourceGroup, '--name', $target.VmName) -SingleDocument
-        if ($view -isnot [hashtable] -or $view['id'] -isnot [string] -or $view['id'] -ine $target.VmId -or
-            $view['vmId'] -isnot [string] -or $view['vmId'] -ine $target.VmInstanceId) { return $result }
+        Assert-SantaStatusKeys $view @('id', 'vmId', 'instanceView')
+        if (-not (Test-SantaStatusAzureId $view['id'] $target.VmId) -or
+            -not (Test-SantaStatusAzureId $view['vmId'] $target.VmInstanceId)) { return $result }
         if (Test-PrivateVmSavedEvidence $values $target) { $result.SavedEvidence = 'matching-local-receipt-and-binding' }
-        if ($view['instanceView'] -isnot [hashtable]) { return $result }
-        $statuses = $view['instanceView']['statuses']
-        if ($statuses -isnot [array] -or @($statuses | Where-Object {
-            $_ -isnot [hashtable] -or $_['code'] -isnot [string] -or $_['code'] -notmatch '\A[^\s]+\z'
-        }).Count) { return $result }
-        $power = @($statuses | Where-Object { $_['code'] -like 'PowerState*' })
-        if ($power.Count -ne 1) { return $result }
-        switch -CaseSensitive ($power[0]['code']) {
-            'PowerState/deallocated' { $result.PowerState = 'deallocated'; $result.Allocation = 'deallocated' }
-            'PowerState/stopped' { $result.PowerState = 'stopped'; $result.Allocation = 'allocated' }
-            'PowerState/running' { $result.PowerState = 'running'; $result.Allocation = 'allocated' }
-            default { return $result }
+
+        $instanceView = $view['instanceView']
+        Assert-SantaStatusKeys $instanceView @('statuses')
+        $statuses = $instanceView['statuses']
+        if ($statuses -isnot [array]) { return $result }
+        $power = $null
+        foreach ($status in $statuses) {
+            Assert-SantaStatusKeys $status @('code')
+            $code = $status['code']
+            if ($code -isnot [string] -or $code -cnotmatch '\A[\x21-\x7e]+\z') { return $result }
+            if ($code.StartsWith('PowerState', [StringComparison]::OrdinalIgnoreCase)) {
+                if ($null -ne $power) { return $result }
+                $power = $code
+            }
         }
+        if ([string]::Equals($power, 'PowerState/deallocated', [StringComparison]::Ordinal)) {
+            $result.PowerState = 'deallocated'; $result.Allocation = 'deallocated'
+        } elseif ([string]::Equals($power, 'PowerState/stopped', [StringComparison]::Ordinal)) {
+            $result.PowerState = 'stopped'; $result.Allocation = 'allocated'
+        } elseif ([string]::Equals($power, 'PowerState/running', [StringComparison]::Ordinal)) {
+            $result.PowerState = 'running'; $result.Allocation = 'allocated'
+        } else { return $result }
         $result.Check = 'verified'
         $result.NextStep = 'Use this snapshot to check whether compute is deallocated. Preserve the selected deployment and local evidence for installation follow-up.'
     } catch {

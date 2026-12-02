@@ -99,9 +99,46 @@ function Read-SantaAzureSelection {
     catch { throw (New-SantaAzureSelectionFailure $Arguments[0]) }
 }
 
-function Assert-SantaSelectionStrings($Response, [string[]]$Fields, [string]$Check) {
-    foreach ($field in $Fields) {
-        if ($Response -isnot [hashtable] -or $Response[$field] -isnot [string]) {
+function Assert-SantaStatusKeys {
+    param($Value, [string[]]$Required, [string[]]$Optional = @(), [switch]$Exact)
+    if ($Value -isnot [hashtable]) { throw 'Expected a status object.' }
+    $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $consumed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $expected = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($key in ($Required + $Optional)) {
+        $null = $consumed.Add($key)
+        $null = $expected.Add($key)
+    }
+    foreach ($key in $Value.Keys) {
+        if ($key -isnot [string]) { throw 'Invalid status property.' }
+        $null = $keys.Add($key)
+        # Reject alternate spellings of consumed keys without interpreting unrelated fields.
+        $ascii = $key -creplace '[^\x21-\x7e]', ''
+        if ($consumed.Contains($ascii) -and -not $expected.Contains($key)) {
+            throw 'Ambiguous status property.'
+        }
+    }
+    foreach ($key in $Required) {
+        if (-not $keys.Contains($key)) { throw 'Required status property missing.' }
+    }
+    if ($Exact -and $keys.Count -ne $Required.Count) { throw 'Unexpected status property.' }
+}
+
+function Test-SantaStatusAzureId($Value, [string]$Expected) {
+    $Value -is [string] -and $Value -cmatch '\A[\x21-\x7e]+\z' -and
+        [string]::Equals($Value, $Expected, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-SantaStatusGuid($Value) {
+    $Value -is [string] -and $Value -cmatch '\A[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\z'
+}
+
+function Assert-SantaStatusOwnership($Response, [string]$EnvironmentName, [string]$Check) {
+    $tags = $Response['tags']
+    Assert-SantaStatusKeys $tags @('azd-solution', 'purpose', 'azd-env-name')
+    foreach ($pair in @(@('azd-solution', 'azd-santa'), @('purpose', 'synthetic-vm-lab'), @('azd-env-name', $EnvironmentName))) {
+        if ($tags[$pair[0]] -isnot [string] -or
+            -not [string]::Equals($tags[$pair[0]], $pair[1], [StringComparison]::Ordinal)) {
             throw (New-SantaAzureSelectionFailure $Check)
         }
     }
@@ -117,29 +154,45 @@ function Get-SantaPrivateVmDeploymentTarget {
         ResourceGroup = "rg-azd-santa-vm-$EnvironmentName"; VmName = 'vm-santa-lab' }
     $b.VmId = "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)/providers/Microsoft.Compute/virtualMachines/$($b.VmName)"
     $account = Read-SantaAzureSelection $read @('account', 'show', '--subscription', $b.SubscriptionId)
-    if ($StrictIdentity) { Assert-SantaSelectionStrings $account @('id', 'tenantId', 'state') 'account' }
-    if ($ExpectedTenantId -and $account.tenantId -ine $ExpectedTenantId) {
+    $guidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    if ($StrictIdentity) {
+        Assert-SantaStatusKeys $account @('id', 'tenantId', 'state')
+        if (-not (Test-SantaStatusAzureId $account['id'] $b.SubscriptionId) -or
+            -not (Test-SantaStatusGuid $account['tenantId']) -or
+            ($ExpectedTenantId -and -not (Test-SantaStatusAzureId $account['tenantId'] $ExpectedTenantId)) -or
+            $account['state'] -isnot [string] -or
+            -not [string]::Equals($account['state'], 'Enabled', [StringComparison]::Ordinal)) {
+            throw (New-SantaAzureSelectionFailure 'account')
+        }
+    } elseif (($ExpectedTenantId -and $account.tenantId -ine $ExpectedTenantId) -or
+        $account.id -ine $b.SubscriptionId -or $account.tenantId -cnotmatch $guidPattern -or $account.state -cne 'Enabled') {
         throw (New-SantaAzureSelectionFailure 'account')
     }
-    $guidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    if ($account.id -ine $b.SubscriptionId -or $account.tenantId -cnotmatch $guidPattern -or $account.state -cne 'Enabled') { throw (New-SantaAzureSelectionFailure 'account') }
     $group = Read-SantaAzureSelection $read @('group', 'show', '--subscription', $b.SubscriptionId, '--name', $b.ResourceGroup)
+    $groupId = "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)"
     if ($StrictIdentity) {
-        Assert-SantaSelectionStrings $group @('id') 'group'
-        Assert-SantaSelectionStrings $group['tags'] @('azd-solution', 'purpose', 'azd-env-name') 'group'
-    }
-    if ($group.id -ine "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)" -or
+        Assert-SantaStatusKeys $group @('id', 'tags')
+        if (-not (Test-SantaStatusAzureId $group['id'] $groupId)) { throw (New-SantaAzureSelectionFailure 'group') }
+        Assert-SantaStatusOwnership $group $EnvironmentName 'group'
+    } elseif ($group.id -ine $groupId -or
         $group.tags.'azd-solution' -cne 'azd-santa' -or $group.tags.purpose -cne 'synthetic-vm-lab' -or
         $group.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'group') }
     $vm = Read-SantaAzureSelection $read @('vm', 'show', '--subscription', $b.SubscriptionId, '--resource-group', $b.ResourceGroup, '--name', $b.VmName)
     if ($StrictIdentity) {
-        Assert-SantaSelectionStrings $vm @('id', 'vmId', 'provisioningState') 'vm'
-        Assert-SantaSelectionStrings $vm['tags'] @('azd-solution', 'purpose', 'azd-env-name') 'vm'
+        Assert-SantaStatusKeys $vm @('id', 'vmId', 'provisioningState', 'tags')
+        if (-not (Test-SantaStatusAzureId $vm['id'] $b.VmId) -or
+            -not (Test-SantaStatusGuid $vm['vmId']) -or $vm['provisioningState'] -isnot [string] -or
+            -not [string]::Equals($vm['provisioningState'], 'Succeeded', [StringComparison]::Ordinal)) {
+            throw (New-SantaAzureSelectionFailure 'vm')
+        }
+        Assert-SantaStatusOwnership $vm $EnvironmentName 'vm'
+        $b.TenantId = $account['tenantId']; $b.VmInstanceId = $vm['vmId']
+    } else {
+        if ($vm.id -ine $b.VmId -or $vm.vmId -cnotmatch $guidPattern -or $vm.provisioningState -cne 'Succeeded' -or
+            $vm.tags.'azd-solution' -cne 'azd-santa' -or $vm.tags.purpose -cne 'synthetic-vm-lab' -or
+            $vm.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'vm') }
+        $b.TenantId = $account.tenantId; $b.VmInstanceId = $vm.vmId
     }
-    if ($vm.id -ine $b.VmId -or $vm.vmId -cnotmatch $guidPattern -or $vm.provisioningState -cne 'Succeeded' -or
-        $vm.tags.'azd-solution' -cne 'azd-santa' -or $vm.tags.purpose -cne 'synthetic-vm-lab' -or
-        $vm.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'vm') }
-    $b.TenantId = $account.tenantId; $b.VmInstanceId = $vm.vmId
     $b
 }
 
@@ -494,4 +547,4 @@ function Send-SantaSetupRunCommand {
     finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
 }
 
-Export-ModuleMember -Function Read-SantaInstallationReceipt, Assert-SantaSetupBinding, New-SantaSetupTransportRequest, Send-SantaSetupRunCommand, New-SantaOperatorDeploymentBinding, Complete-SantaBackendInstallation, Get-SantaPrivateVmDeploymentTarget
+Export-ModuleMember -Function Assert-SantaStatusKeys, Test-SantaStatusAzureId, Test-SantaStatusGuid, Read-SantaInstallationReceipt, Assert-SantaSetupBinding, New-SantaSetupTransportRequest, Send-SantaSetupRunCommand, New-SantaOperatorDeploymentBinding, Complete-SantaBackendInstallation, Get-SantaPrivateVmDeploymentTarget

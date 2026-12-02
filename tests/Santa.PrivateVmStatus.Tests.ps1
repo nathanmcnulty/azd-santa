@@ -38,13 +38,13 @@ Describe 'Optional nested VM status' {
             Mock Invoke-PrivateAzd {
                 if (($Arguments -join ' ') -cne 'env get-values --environment synthetic --output json' -or
                     -not $Json -or -not $SingleDocument) { throw 'Unexpected azd operation.' }
-                $script:values
+                ConvertFrom-PrivateVmStatusJson ($script:values | ConvertTo-Json -Depth 12 -Compress -EscapeHandling EscapeNonAscii)
             }
             Mock Invoke-PrivateAzure {
                 $command = $Arguments -join ' '
                 $script:reads.Add($command)
                 if (-not $SingleDocument) { throw 'Expected a single response document.' }
-                switch -CaseSensitive ($command) {
+                $response = switch -CaseSensitive ($command) {
                     "account show --subscription $script:subscription" { $script:account }
                     "group show --subscription $script:subscription --name $script:group" { $script:groupResponse }
                     "vm show --subscription $script:subscription --resource-group $script:group --name vm-santa-lab" { $script:vm }
@@ -53,6 +53,7 @@ Describe 'Optional nested VM status' {
                     "vm get-instance-view --subscription $script:subscription --resource-group $script:group --name vm-santa-lab" { $script:view }
                     default { throw 'Unexpected Azure operation.' }
                 }
+                ConvertFrom-PrivateVmStatusJson ($response | ConvertTo-Json -Depth 12 -Compress -EscapeHandling EscapeNonAscii)
             }
             Mock Send-PrivateInstallCommand { throw 'Unexpected guest execution.' }
         }
@@ -77,22 +78,92 @@ Describe 'Optional nested VM status' {
 
         It 'binds a group-scoped deployment only within the selected group' {
             $id = "$arm/resourceGroups/$group/providers/Microsoft.Resources/deployments/synthetic"
-            $values.SANTA_VM_DEPLOYMENT_ID = $id
+            $values.SANTA_VM_DEPLOYMENT_ID = $id.Replace('/resourceGroups/', '/RESOURCEGROUPS/')
             $deployment.id = $id
             $deployment.properties.outputs.SANTA_VM_DEPLOYMENT_ID.value = $id
             $values.Remove('AZURE_TENANT_ID')
             (Get-PrivateVmStatus synthetic).Allocation | Should -BeExactly 'deallocated'
+            $reads.Count | Should -Be 5
             $reads[3] | Should -BeExactly "deployment group show --resource-group $group --subscription $subscription --name synthetic"
         }
 
+        It 'accepts mixed-case Azure identifiers through exactly five selected reads' {
+            $values.AZURE_RESOURCE_GROUP = $group.ToUpperInvariant()
+            $values.SANTA_VM_NAME = 'VM-SANTA-LAB'
+            $values.SANTA_VM_RESOURCE_ID = $vmId.ToUpperInvariant()
+            $values.SANTA_VM_DEPLOYMENT_ID = $deploymentId.Replace('/subscriptions/', '/SUBSCRIPTIONS/')
+            $groupResponse.id = $groupResponse.id.ToUpperInvariant()
+            $vm.id = $vmId.ToLowerInvariant()
+            $view.id = $vmId.ToUpperInvariant()
+            (Get-PrivateVmStatus synthetic).Allocation | Should -BeExactly 'deallocated'
+            $reads.Count | Should -Be 5
+        }
+
+        It 'rejects corrupt <Field> at its read boundary' -TestCases @(
+            @{ Field = 'environment'; ReadCount = 0 }
+            @{ Field = 'tenant-output'; ReadCount = 0 }
+            @{ Field = 'provisioned-group'; ReadCount = 0 }
+            @{ Field = 'account-state'; ReadCount = 1 }
+            @{ Field = 'account-tenant'; ReadCount = 1 }
+            @{ Field = 'group-tag'; ReadCount = 2 }
+            @{ Field = 'vm-instance'; ReadCount = 3 }
+            @{ Field = 'deployment-state'; ReadCount = 4 }
+            @{ Field = 'deployment-output-group'; ReadCount = 4 }
+            @{ Field = 'instance-view-arm-id'; ReadCount = 5 }
+            @{ Field = 'instance-view-vm-id'; ReadCount = 5 }
+            @{ Field = 'power-state'; ReadCount = 5 }
+        ) {
+            $location = switch ($Field) {
+                'environment' { @{ Object = $values; Key = 'AZURE_ENV_NAME' } }
+                'tenant-output' { @{ Object = $values; Key = 'AZURE_TENANT_ID' } }
+                'provisioned-group' { @{ Object = $values; Key = 'AZURE_RESOURCE_GROUP' } }
+                'account-state' { @{ Object = $account; Key = 'state' } }
+                'account-tenant' { @{ Object = $account; Key = 'tenantId' } }
+                'group-tag' { @{ Object = $groupResponse.tags; Key = 'azd-env-name' } }
+                'vm-instance' { @{ Object = $vm; Key = 'vmId' } }
+                'deployment-state' { @{ Object = $deployment.properties; Key = 'provisioningState' } }
+                'deployment-output-group' { @{ Object = $deployment.properties.outputs.AZURE_RESOURCE_GROUP; Key = 'value' } }
+                'instance-view-arm-id' { @{ Object = $view; Key = 'id' } }
+                'instance-view-vm-id' { @{ Object = $view; Key = 'vmId' } }
+                'power-state' { @{ Object = $view.instanceView.statuses[0]; Key = 'code' } }
+            }
+            $original = $location.Object[$location.Key]
+            foreach ($character in @([char]0, [char]0xAD, [char]10)) {
+                $location.Object[$location.Key] = if ($Field -eq 'power-state' -and $character -ne [char]10) {
+                    $original.Insert(5, $character)
+                } else { $original + $character }
+                $reads.Clear()
+                $result = Get-PrivateVmStatus synthetic
+                $result.PowerState | Should -BeExactly 'unknown'
+                $result.Allocation | Should -BeExactly 'unknown'
+                $reads.Count | Should -Be $ReadCount
+                $result | ConvertTo-Json | Should -Not -Match 'never-print-this|/subscriptions|synthetic'
+            }
+        }
+
+        It 'rejects an ambiguous consumed property alongside the exact spelling' {
+            $script:view = ConvertFrom-PrivateVmStatusJson ($view | ConvertTo-Json -Depth 8 -Compress)
+            foreach ($alternate in @('VMID', "vmId$([char]0)", "vm$([char]0xAD)Id", "vmId`n")) {
+                $view.Add($alternate, $instance)
+                $reads.Clear()
+                (Get-PrivateVmStatus synthetic).Allocation | Should -BeExactly 'unknown'
+                $reads.Count | Should -Be 5
+                $view.Remove($alternate)
+            }
+        }
+
         It 'reports <Power> as <Allocation>' -TestCases @(
+            @{ Power = 'deallocated'; Allocation = 'deallocated' }
             @{ Power = 'stopped'; Allocation = 'allocated' }
             @{ Power = 'running'; Allocation = 'allocated' }
             @{ Power = 'deallocating'; Allocation = 'unknown' }
             @{ Power = 'Deallocated'; Allocation = 'unknown' }
         ) {
             $view.instanceView.statuses[0].code = "PowerState/$Power"
-            (Get-PrivateVmStatus synthetic).Allocation | Should -BeExactly $Allocation
+            $result = Get-PrivateVmStatus synthetic
+            $result.Allocation | Should -BeExactly $Allocation
+            $result.PowerState | Should -BeExactly $(if ($Allocation -eq 'unknown') { 'unknown' } else { $Power })
+            $reads.Count | Should -Be 5
         }
 
         It 'rejects <Case> before instance view' -TestCases @(
@@ -130,13 +201,14 @@ Describe 'Optional nested VM status' {
 
         It 'does not trust <Case> instance view data' -TestCases @(
             @{ Case = 'wrong-arm-id' }, @{ Case = 'wrong-immutable-id' }, @{ Case = 'missing-immutable-id' },
-            @{ Case = 'duplicate-power' }, @{ Case = 'bare-power-token' }, @{ Case = 'malformed-power' }, @{ Case = 'missing-power' },
+            @{ Case = 'duplicate-power' }, @{ Case = 'bare-power-token' }, @{ Case = 'case-corrupted-sibling' }, @{ Case = 'malformed-power' }, @{ Case = 'missing-power' },
             @{ Case = 'non-array-statuses' }
         ) {
             switch ($Case) {
                 'wrong-arm-id' { $view.id = 'never-print-this' }
                 'wrong-immutable-id' { $view.vmId = $tenant }
                 'missing-immutable-id' { $view.Remove('vmId') }
+                'case-corrupted-sibling' { $view.instanceView.statuses += @{ code = 'powerstate/running' } }
                 'bare-power-token' { $view.instanceView.statuses += @{ code = 'PowerState' } }
                 'duplicate-power' { $view.instanceView.statuses += @{ code = 'PowerState/running' } }
                 'malformed-power' { $view.instanceView.statuses += @{ code = @('PowerState/deallocated') } }
@@ -171,6 +243,40 @@ Describe 'Optional nested VM status' {
             $result.SavedEvidence | Should -BeExactly 'matching-local-receipt-and-binding'
             $result | ConvertTo-Json | Should -Not -Match 'private.invalid|compose.json|operator-binding'
             (Get-FileHash -LiteralPath $path, $receiptPath).Hash | Should -Be $hashes.Hash
+            $binding.VmId = $vmId.ToUpperInvariant()
+            $receipt.outputs = $binding.Clone()
+            $receipt.outputs.VmId = $vmId.ToLowerInvariant()
+            $binding | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $path
+            $receipt | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $receiptPath
+            (Get-PrivateVmStatus synthetic).SavedEvidence | Should -BeExactly 'matching-local-receipt-and-binding'
+
+            foreach ($character in @([char]0, [char]0xAD, [char]10)) {
+                foreach ($key in @('EnvironmentName', 'VmId', 'ImageId', 'ComposePath', 'ComposeSha256', 'Origin')) {
+                    $badBinding = $binding.Clone()
+                    $badBinding[$key] += $character
+                    $receipt.outputs = $badBinding
+                    $badBinding | ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii | Set-Content -NoNewline -LiteralPath $path
+                    $receipt | ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii | Set-Content -NoNewline -LiteralPath $receiptPath
+                    $status = Get-PrivateVmStatus synthetic
+                    $status.SavedEvidence | Should -BeExactly 'unconfirmed' -Because "$key must be valid in each document"
+                    $status.Allocation | Should -BeExactly 'deallocated'
+                    $status | ConvertTo-Json | Should -Not -Match 'private.invalid|compose.json|operator-binding'
+                }
+                $receipt.outputs = $binding
+                $binding | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $path
+                foreach ($key in @('scope', 'state', 'deploymentId')) {
+                    $badReceipt = $receipt.Clone()
+                    $badReceipt[$key] += $character
+                    $badReceipt | ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii | Set-Content -NoNewline -LiteralPath $receiptPath
+                    (Get-PrivateVmStatus synthetic).SavedEvidence | Should -BeExactly 'unconfirmed'
+                }
+                $receipt | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $receiptPath
+                $values.SANTA_OPERATOR_BINDING_PATH = $path + $character
+                $status = Get-PrivateVmStatus synthetic
+                $status.SavedEvidence | Should -BeExactly 'unconfirmed'
+                $status.Allocation | Should -BeExactly 'deallocated'
+                $values.SANTA_OPERATOR_BINDING_PATH = $path
+            }
             $receipt.deploymentId += '-stale'
             $receipt | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $receiptPath
             (Get-PrivateVmStatus synthetic).SavedEvidence | Should -BeExactly 'unconfirmed'
