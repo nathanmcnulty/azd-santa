@@ -14,18 +14,38 @@ $files = @('private_install.py', 'private_install_transport.py', 'bootstrap-host
     'zentral-source.lock.json', 'dependency-images.lock.json', 'prepare_held_https.py',
     'https_edge.py', 'prepare_https_proxy.py', 'caddy.lock.json')
 
+function ConvertFrom-PrivateVmStatusJson([string]$Text) {
+    # Validate the raw response before PowerShell can collapse duplicate keys.
+    $options = [Text.Json.JsonDocumentOptions]::new()
+    $options.MaxDepth = 48
+    $options.AllowDuplicateProperties = $false
+    [Text.Json.JsonDocument]::Parse($Text, $options).Dispose()
+    $value = ConvertFrom-Json -InputObject $Text -AsHashtable -NoEnumerate -Depth 48 -ErrorAction Stop
+    return ,$value
+}
+
 function Invoke-PrivateAzd {
     param([string[]]$Arguments, [switch]$Json, [switch]$SingleDocument)
     $value = & azd --cwd $PSScriptRoot @Arguments 2>$null
     if ($LASTEXITCODE) { throw 'Selected azd environment operation failed.' }
-    if ($Json) { try { ($value -join "`n") | ConvertFrom-Json -AsHashtable -NoEnumerate:$SingleDocument } catch { throw 'Selected azd response was not complete JSON.' } }
+    if ($Json) {
+        try {
+            $text = $value -join "`n"
+            if ($SingleDocument) { return ,(ConvertFrom-PrivateVmStatusJson $text) }
+            $text | ConvertFrom-Json -AsHashtable
+        } catch { throw 'Selected azd response was not complete JSON.' }
+    }
 }
 
 function Invoke-PrivateAzure {
     param([string[]]$Arguments, [switch]$SingleDocument)
     $value = & az @Arguments --only-show-errors -o json 2>$null
     if ($LASTEXITCODE) { throw 'Selected Azure operation did not return a confirmed result.' }
-    try { ($value -join "`n") | ConvertFrom-Json -AsHashtable -NoEnumerate:$SingleDocument } catch { throw 'Selected Azure response was not complete JSON; inspect same operation.' }
+    try {
+        $text = $value -join "`n"
+        if ($SingleDocument) { return ,(ConvertFrom-PrivateVmStatusJson $text) }
+        $text | ConvertFrom-Json -AsHashtable
+    } catch { throw 'Selected Azure response was not complete JSON; inspect same operation.' }
 }
 
 function New-ProvisioningPublicKey {
@@ -180,7 +200,7 @@ function Get-PrivateVmStatus {
         if ($statuses -isnot [array] -or @($statuses | Where-Object {
             $_ -isnot [hashtable] -or $_['code'] -isnot [string] -or $_['code'] -notmatch '\A[^\s]+\z'
         }).Count) { return $result }
-        $power = @($statuses | Where-Object { $_['code'] -like 'PowerState/*' })
+        $power = @($statuses | Where-Object { $_['code'] -like 'PowerState*' })
         if ($power.Count -ne 1) { return $result }
         switch -CaseSensitive ($power[0]['code']) {
             'PowerState/deallocated' { $result.PowerState = 'deallocated'; $result.Allocation = 'deallocated' }

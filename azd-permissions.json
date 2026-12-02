@@ -416,7 +416,7 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "105591ecf7cd7c46b8e7d20ad19bc882d838d710ca94d44cb89b8537c62819e8" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "2256a9e223fae3dce164ab400990de1ebdb03def62dd54578da92b2278c79e2c" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
         { "path": "experiments/server/held_https_readiness.py", "sha256": "566c608869634be643d8e8597e729e4aa45f947b68913d8d3ace39b2729bdd93" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
@@ -443,6 +443,23 @@
         { "path": "experiments/vm/Invoke-SantaHeldCertificateTrial.ps1", "sha256": "d8f6c0f834d60be9b18ae0aa8202f5f1eb844dae71ed76eb41517dd3ee570c50" },
         { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "3680b442d03d0bd148ca3b8039a9c446f358c2824988e9d37f85027d4ba00ec2" },
         { "path": "experiments/server/certificate_ingress.py", "sha256": "44d505927d7c0789fe2e405de0712d6c4f954ca77f1fe96b85709c1ae31921d7" }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Resources/deployments/read; Microsoft.Compute/virtualMachines/instanceView/read",
+      "principal": "Selected optional VM lab status operator (existing rights only)",
+      "phase": "deployment",
+      "feature": "optional-private-vm-status",
+      "defaultEnabled": false,
+      "scope": "Explicit nested azd environment, selected subscription, tagged group and VM, and bound ARM deployment only",
+      "rationale": "The standalone status command reads the selected azd values and Azure CLI account selection, then reads the exact resource group, VM, deployment and one VM instance view. It reports management state and validated local evidence. This inventory describes read operations from source and does not grant access or verify effective RBAC.",
+      "evidenceState": "code",
+      "evidence": [
+        {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "2256a9e223fae3dce164ab400990de1ebdb03def62dd54578da92b2278c79e2c"},
+        {"path": "experiments/server/SetupTransport.psm1", "sha256": "688dccb29ea6a3d3d50a0c2286cf0981019aebf1e1dbd12fc6e3fd94e6aa59fb"}
       ]
     },
     {

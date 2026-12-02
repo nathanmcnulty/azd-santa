@@ -130,13 +130,14 @@ Describe 'Optional nested VM status' {
 
         It 'does not trust <Case> instance view data' -TestCases @(
             @{ Case = 'wrong-arm-id' }, @{ Case = 'wrong-immutable-id' }, @{ Case = 'missing-immutable-id' },
-            @{ Case = 'duplicate-power' }, @{ Case = 'malformed-power' }, @{ Case = 'missing-power' },
+            @{ Case = 'duplicate-power' }, @{ Case = 'bare-power-token' }, @{ Case = 'malformed-power' }, @{ Case = 'missing-power' },
             @{ Case = 'non-array-statuses' }
         ) {
             switch ($Case) {
                 'wrong-arm-id' { $view.id = 'never-print-this' }
                 'wrong-immutable-id' { $view.vmId = $tenant }
                 'missing-immutable-id' { $view.Remove('vmId') }
+                'bare-power-token' { $view.instanceView.statuses += @{ code = 'PowerState' } }
                 'duplicate-power' { $view.instanceView.statuses += @{ code = 'PowerState/running' } }
                 'malformed-power' { $view.instanceView.statuses += @{ code = @('PowerState/deallocated') } }
                 'missing-power' { $view.instanceView.statuses[0].code = 'never-print-this' }
@@ -173,6 +174,25 @@ Describe 'Optional nested VM status' {
             $receipt.deploymentId += '-stale'
             $receipt | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $receiptPath
             (Get-PrivateVmStatus synthetic).SavedEvidence | Should -BeExactly 'unconfirmed'
+        }
+    }
+}
+
+Describe 'Raw Azure CLI response at the status reader boundary' {
+    InModuleScope PrivateVmInstall {
+        It 'rejects duplicate <Property> before PowerShell parses the response' -TestCases @(
+            @{ Property = 'code'; Raw = '{"vmId":"selected","instanceView":{"statuses":[{"code":"PowerState/running","code":"PowerState/deallocated"}]}}' }
+            @{ Property = 'vmId'; Raw = '{"vmId":"never-print-this","vmId":"selected","instanceView":{"statuses":[{"code":"PowerState/deallocated"}]}}' }
+        ) {
+            # Replace only the CLI. Exercise the reader and its raw JSON boundary.
+            function az { $rawCliResponse }
+            $LASTEXITCODE = 0
+            $rawCliResponse = '{"vmId":"selected","instanceView":{"statuses":[{"code":"PowerState/deallocated"}]}}'
+            $arguments = @('vm', 'get-instance-view')
+            (Invoke-PrivateAzure -Arguments $arguments -SingleDocument).vmId | Should -BeExactly 'selected'
+            $rawCliResponse = $Raw
+            { Invoke-PrivateAzure -Arguments $arguments -SingleDocument } |
+                Should -Throw -ExpectedMessage 'Selected Azure response was not complete JSON; inspect same operation.'
         }
     }
 }
