@@ -159,6 +159,69 @@ Describe 'Fixture sync adapter' {
     }
 }
 
+Describe 'Organization selection for profile packaging' {
+    BeforeAll {
+        $fixtureRoot = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'organization-fixture')
+        $fixtureScripts = New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'scripts')
+        foreach ($name in @('New-DeploymentPlan.ps1', 'New-SantaProfiles.ps1', 'Invoke-SantaIntuneProfiles.ps1', 'Santa.Template.psm1', 'Santa.ProviderPlan.psm1')) {
+            Copy-Item -LiteralPath (Join-Path $script:root "scripts/$name") -Destination $fixtureScripts
+        }
+        Copy-Item -LiteralPath (Join-Path $script:root 'profiles') -Destination $fixtureRoot -Recurse
+        $fixturePackage = New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'package')
+        Copy-Item -LiteralPath (Join-Path $script:root 'package/santa.lock.json') -Destination $fixturePackage
+        $publisherParameters = @{
+            TenantId = '11111111-1111-4111-8111-111111111111'
+            PilotGroupId = '22222222-2222-4222-8222-222222222222'
+            ExpectedGroupDisplayName = 'Santa pilot'
+            ExpectedDeviceName = 'Pilot-Mac'
+            ExpectedAccount = 'pilot@example.invalid'
+        }
+    }
+
+    It 'renders all five plan payloads and both profile sets for <scenario>' -ForEach @(
+        @{ scenario = 'the documented setting alone'; azd = 'AZD & Company'; legacy = $null; explicit = $null; expected = 'AZD & Company' }
+        @{ scenario = 'both environment settings'; azd = 'AZD & Company'; legacy = 'Legacy Corp'; explicit = $null; expected = 'AZD & Company' }
+        @{ scenario = 'an explicit override'; azd = 'AZD & Company'; legacy = 'Legacy Corp'; explicit = 'Explicit Corp'; expected = 'Explicit Corp' }
+        @{ scenario = 'the legacy fallback'; azd = $null; legacy = 'Legacy Corp'; explicit = $null; expected = 'Legacy Corp' }
+        @{ scenario = 'the default'; azd = $null; legacy = $null; explicit = $null; expected = 'Contoso' }
+    ) {
+        $previousAzd = $env:AZD_SANTA_ORGANIZATION
+        $previousLegacy = $env:SANTA_ORGANIZATION
+        try {
+            $env:AZD_SANTA_ORGANIZATION = $azd
+            $env:SANTA_ORGANIZATION = $legacy
+            $organizationParameters = @{}
+            if ($null -ne $explicit) { $organizationParameters.Organization = $explicit }
+            $planPath = Join-Path $fixtureRoot 'out/organization-plan.json'
+            $renderedPath = Join-Path $fixtureRoot 'out/standalone-profiles'
+            $expectedPath = Join-Path $fixtureRoot 'out/expected-profiles'
+            $expectedProfiles = @(New-SantaProfileSet -Organization $expected -OutputPath $expectedPath)
+            & (Join-Path $fixtureScripts 'New-DeploymentPlan.ps1') @organizationParameters -OutputPath $planPath | Out-Null
+            & (Join-Path $fixtureScripts 'New-SantaProfiles.ps1') @organizationParameters -OutputPath $renderedPath
+            $publisher = & (Join-Path $fixtureScripts 'Invoke-SantaIntuneProfiles.ps1') @publisherParameters @organizationParameters | ConvertFrom-Json
+            $publisher.mode | Should -BeExactly 'what-if'
+            $plan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+            $plan.organization | Should -BeExactly $expected
+            $profiles = @($plan.operations | Where-Object action -eq 'create-or-update-custom-profile')
+            $profiles.Count | Should -Be 5
+            $expectedNames = $expectedProfiles | ForEach-Object { Split-Path -Leaf $_ }
+            $profiles.graph.body.payloadFileName | Should -Be $expectedNames
+            foreach ($operation in $profiles) {
+                $body = $operation.graph.body
+                $name = $body.payloadFileName
+                $expectedBytes = [Convert]::ToHexString([IO.File]::ReadAllBytes((Join-Path $expectedPath $name)))
+                [Convert]::ToHexString([Convert]::FromBase64String($body.payload)) | Should -BeExactly $expectedBytes -Because $name
+                [Convert]::ToHexString([IO.File]::ReadAllBytes((Join-Path $renderedPath $name))) | Should -BeExactly $expectedBytes -Because $name
+                [Convert]::ToHexString([IO.File]::ReadAllBytes((Join-Path $fixtureRoot "out/intune-profiles/$name"))) | Should -BeExactly $expectedBytes -Because $name
+            }
+        }
+        finally {
+            $env:AZD_SANTA_ORGANIZATION = $previousAzd
+            $env:SANTA_ORGANIZATION = $previousLegacy
+        }
+    }
+}
+
 Describe 'Mutation boundary' {
     It 'uses only a tagged AZD orchestration resource group in Bicep' {
         $bicep = Get-Content -Raw (Join-Path $script:root 'infra/main.bicep')
