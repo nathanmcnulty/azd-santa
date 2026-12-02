@@ -370,8 +370,11 @@ CPU ticks and excludes idle and I/O wait from busy time. OOM deltas use the
 host kernel's `oom_kill` counter. Missing or invalid deltas remain unknown.
 
 Disk counters measure entire mounted filesystems holding the selected
-Compose directory, Docker data directory, and project-local volumes. The
-receipt also includes the root filesystem and groups locations sharing a
+Compose directory, its bind-mounted configuration, the Docker data directory,
+and project-local volumes. Each sample and the final check verify directory
+inodes and their covering Linux mounts, as well as the Docker container and
+volume mount bindings. The receipt also includes the root filesystem and
+groups locations sharing a
 device, so a root/runtime shared filesystem is counted once and its usage
 includes unrelated host data. These counters measure space, with free and
 unprivileged-available bytes shown separately. They do not measure disk I/O

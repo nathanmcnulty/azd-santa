@@ -1,5 +1,6 @@
 """Read-only, single-phase evidence for the selected initialized Linux guest."""
 import argparse
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import json
 import os
@@ -24,8 +25,11 @@ CONTAINER_FORMAT = '\t'.join(
           ('project', 'service', 'oneoff', 'project.config_files', 'project.working_dir')),
         '.State.Status', '.RestartCount', '.State.OOMKilled'))
 # Mount options and container environments are intentionally absent.
-MOUNT_FORMAT = ('{{range .Mounts}}{{json .Type}}\t{{json .Name}}\t{{json .Source}}\t'
-                '{{json .Destination}}\t{{json .RW}}{{println}}{{end}}')
+MOUNT_FORMAT = ('{{range .Mounts}}\t{{json .Type}}\t{{json .Name}}\t{{json .Source}}\t'
+                '{{json .Destination}}\t{{json .RW}}{{end}}')
+VOLUME_FORMAT = ('{{json .Name}}\t{{json .Driver}}\t{{json .Mountpoint}}\t'
+                 '{{json (index .Labels "com.docker.compose.project")}}\t'
+                 '{{if .Options}}true{{else}}false{{end}}')
 STATS_FORMAT = '{{.ID}}\t{{.MemUsage}}\t{{.CPUPerc}}'
 
 
@@ -90,13 +94,25 @@ def cpu_activity(previous, current):
     return round(100 * (total - delta[3] - delta[4]) / total, 2)
 
 
-def disk_scope(path):
-    require(path.is_absolute() and path == path.resolve(strict=True) and path.is_dir())
-    return path.stat().st_dev
+@contextmanager
+def storage_directory(path):
+    require(path.is_absolute() and path == path.resolve(strict=True))
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
 
 
-def filesystem(path):
-    fs = os.statvfs(path)
+def directory_identity(fd):
+    info = os.fstat(fd)
+    mount = field(read_proc(f'self/fdinfo/{fd}'), 'mnt_id:')
+    require(mount is not None and mount > 0)
+    return info.st_dev, info.st_ino, mount
+
+
+def filesystem(fd):
+    fs = os.fstatvfs(fd)
     require(0 <= fs.f_bavail <= fs.f_bfree <= fs.f_blocks and fs.f_frsize > 0)
     return {'total_bytes': fs.f_blocks * fs.f_frsize,
             'used_bytes': (fs.f_blocks - fs.f_bfree) * fs.f_frsize,
@@ -121,17 +137,38 @@ class Guest:
             ref: self.docker('image', 'inspect', '--format', '{{.Id}}', ref).strip()
             for ref in {service['image'] for service in self.data['services'].values()}}
         require(all(re.fullmatch('sha256:' + ID, image) for image in self.images.values()))
-        self.storage = {'root': Path('/'), 'compose': self.compose.parent, 'docker': self.docker_root}
-        for name in self.data['volumes']:
-            full = self.project + '_' + name
-            volume = self.docker_root / 'volumes' / full / '_data'
-            fmt = ('{{json .Name}}\t{{json .Driver}}\t{{json .Mountpoint}}\t'
-                   '{{json (index .Labels "com.docker.compose.project")}}\t{{len .Options}}')
-            require(rows(self.docker('volume', 'inspect', '--format', fmt, full)) ==
-                    [(full, 'local', str(volume), self.project, 0)])
-            self.storage[name] = volume
-        self.devices = {name: disk_scope(path) for name, path in self.storage.items()}
+        self.volumes = {name: self.docker_root / 'volumes' / (self.project + '_' + name) / '_data'
+                        for name in self.data['volumes']}
+        self.storage = {'root': Path('/'), 'compose': self.compose.parent,
+                        'conf': self.compose.parent / 'conf', 'docker': self.docker_root, **self.volumes}
         self.identities = None
+
+    def verify_volumes(self):
+        expected = [(self.project + '_' + name, 'local', str(path), self.project, False)
+                    for name, path in self.volumes.items()]
+        actual = rows(self.docker('volume', 'inspect', '--format', VOLUME_FORMAT,
+                                  *(row[0] for row in expected)))
+        require(len(actual) == len(expected) and set(actual) == set(expected)
+                and all(row[-1] is False for row in actual))
+
+    def verify_mounts(self, name, fields):
+        expected = []
+        for spec in self.runtime['VOLUMES'][name]:
+            source, target, *flags = spec.split(':')
+            if source == './conf':
+                expected.append(('bind', '', str(self.storage['conf']), target, False))
+            else:
+                expected.append(('volume', self.project + '_' + source, str(self.volumes[source]),
+                                 target, not flags))
+        require(len(fields) == 5 * len(expected))
+        actual = []
+        for index in range(0, len(fields), 5):
+            kind, source_name, path, target, writable = fields[index:index + 5]
+            require(type(writable) is bool)
+            if kind == 'bind' and source_name is None:
+                source_name = ''
+            actual.append((kind, source_name, path, target, writable))
+        require(set(actual) == set(expected))
 
     def docker(self, *args, timeout=2):
         return self.command(self.runtime['DOCKER'] + list(args), timeout)
@@ -148,12 +185,13 @@ class Guest:
                           '--filter', 'label=' + LABEL + 'oneoff=False').split()
         require(len(set(ids)) == len(ids) == len(SERVICES) and all(re.fullmatch(ID, cid) for cid in ids))
         states = {}
-        for cid, image, restart_policy, project, service, oneoff, config, workdir, status, restarts, oom in rows(
-                self.docker('container', 'inspect', '--format', CONTAINER_FORMAT, *ids)):
+        for cid, image, restart_policy, project, service, oneoff, config, workdir, status, restarts, oom, *mount_fields in rows(
+                self.docker('container', 'inspect', '--format', CONTAINER_FORMAT + MOUNT_FORMAT, *ids)):
             require(service in SERVICES and service not in states and cid in ids and
                     project == self.project and oneoff == 'False' and config == str(self.compose) and
                     workdir == str(self.compose.parent) and restart_policy == 'no' and
                     image == self.images[self.data['services'][service]['image']])
+            self.verify_mounts(service, mount_fields)
             states[service] = {'id': cid, 'image_id': image,
                                'state': status if status in ('created', 'running', 'paused', 'restarting',
                                                              'removing', 'exited', 'dead') else None,
@@ -162,17 +200,6 @@ class Guest:
         require(set(states) == set(SERVICES) and {state['id'] for state in states.values()} == set(ids))
         identities = {name: (state['id'], state['image_id']) for name, state in states.items()}
         if self.identities is None:
-            for name, (cid, _) in identities.items():
-                expected = []
-                for spec in self.runtime['VOLUMES'][name]:
-                    source, target, *flags = spec.split(':')
-                    if source == './conf':
-                        expected.append(('bind', '', str(self.compose.parent / 'conf'), target, False))
-                    else:
-                        expected.append(('volume', self.project + '_' + source, str(self.storage[source]),
-                                         target, not flags))
-                mounts = rows(self.docker('container', 'inspect', '--format', MOUNT_FORMAT, cid))
-                require(set(mounts) == set(expected) and len(mounts) == len(expected))
             self.identities = identities
         require(identities == self.identities)
         return states
@@ -202,14 +229,34 @@ class Guest:
                 if re.fullmatch(r'[0-9]{1,8}(?:\.[0-9]{1,6})?%', cpu):
                     selected[cid]['cpu_percent'] = float(cpu[:-1])
 
-    def verify(self):
+    def verify(self, storage):
         manifest, _ = self.runtime['load_manifest'](self.path, self.digest)
         require(manifest == self.manifest and self.boot_id() == self.boot)
-        require({name: disk_scope(path) for name, path in self.storage.items()} == self.devices)
+        self.inspect()
+        self.verify_volumes()
+        self.storage_sample(storage, counters=False)
+
+    def storage_sample(self, storage, *, counters=True):
+        disks = {}
+        for name, path in self.storage.items():
+            with storage_directory(path) as fd:
+                identity = directory_identity(fd)
+                require(identity == storage[name])
+                device = identity[0]
+                if counters and device not in disks:
+                    disks[device] = filesystem(fd)
+        return disks
 
     def collect(self, phase, interval, intervals, *, ready=lambda: None):
-        self.inspect()
-        self.verify()
+        # Keep the original directories and mounts referenced for the entire
+        # window so their inode and mount IDs cannot be recycled after removal.
+        with ExitStack() as pinned:
+            storage = {name: directory_identity(pinned.enter_context(storage_directory(path)))
+                       for name, path in self.storage.items()}
+            return self.collect_window(phase, interval, intervals, ready, storage)
+
+    def collect_window(self, phase, interval, intervals, ready, storage):
+        self.verify(storage)
         started = datetime.now(timezone.utc).isoformat()
         origin = time.monotonic()
         previous_cpu, previous_oom = (), None
@@ -227,13 +274,9 @@ class Guest:
             host['oom_kill_delta'] = (oom - previous_oom if oom is not None and
                                      previous_oom is not None and oom >= previous_oom else None)
             previous_cpu, previous_oom = cpu, oom
-            disks = {}
-            for name, path in self.storage.items():
-                device = disk_scope(path)
-                require(device == self.devices[name])
-                if device not in disks:
-                    disks[device] = filesystem(path)
+            disks = self.storage_sample(storage)
             containers = self.inspect()
+            self.verify_volumes()
             stats_start = time.monotonic() if index < intervals else None
             if index < intervals:
                 self.stats(containers)
@@ -247,7 +290,7 @@ class Guest:
                             'containers': containers})
             if index == 0:
                 ready()
-        self.verify()
+        self.verify(storage)
         available = [s['host']['ram_available_bytes'] for s in samples if s['host']['ram_available_bytes'] is not None]
         oom_deltas = [s['host']['oom_kill_delta'] for s in samples[1:] if s['host']['oom_kill_delta'] is not None]
         return {'schema': 'azd-santa-vm-footprint-v1', 'operator_phase': phase,
@@ -255,7 +298,7 @@ class Guest:
                 'boot_id': self.boot, 'manifest_sha256': self.digest,
                 'compose_sha256': self.manifest['files'][str(self.compose)],
                 'compose_project': self.project, 'source_commit': self.manifest['source_commit'],
-                'storage_devices': self.devices, 'samples': samples,
+                'storage_devices': {name: identity[0] for name, identity in storage.items()}, 'samples': samples,
                 'summary': {'min_observed_available_bytes': min(available, default=None),
                             'available_ram_samples': len(available),
                             'cpu_intervals_observed': sum(s['host']['cpu_busy_percent'] is not None for s in samples),

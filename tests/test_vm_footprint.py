@@ -1,5 +1,7 @@
 """Offline proc, Docker CLI and publication fixtures for one footprint phase."""
 import json
+import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +21,9 @@ class FakeCLI:
     def __init__(self, root):
         self.root = root
         self.compose = root / 'compose.json'
+        (root / 'conf').mkdir()
+        self.options = None
+        self.bind_name = {}
         self.data = {'volumes': {}, 'services': {}}
         self.calls = []
         self.running = False
@@ -52,6 +57,13 @@ class FakeCLI:
     def encode(rows):
         return '\n'.join('\t'.join(map(json.dumps, row)) for row in rows)
 
+    @staticmethod
+    def render_fields(template, value):
+        # Render the allowlisted JSON field actions against Docker-shaped maps.
+        result = re.sub(r'{{json \.([A-Za-z]+)}}', lambda m: json.dumps(value.get(m[1])), template)
+        assert '{{' not in result, 'unsupported fixture template action'
+        return result
+
     def __call__(self, argv, timeout):
         assert argv[:3] == ['docker', '--host', 'unix:///var/run/docker.sock']
         args = argv[3:]
@@ -64,27 +76,43 @@ class FakeCLI:
             return '\n'.join(('8' * 64 if self.drift == 'id' and name == 'db' else cid)
                              for name, cid in self.ids.items())
         if args[:2] == ['container', 'inspect']:
-            if args[3] == footprint.CONTAINER_FORMAT:
-                return self.encode([
-                    ('8' * 64 if self.drift == 'id' and name == 'db' else cid, self.image,
-                     'no', self.project, name, 'False',
-                     'fixture-secret' if self.drift == 'config' else str(self.compose),
-                     str(self.root), 'running' if self.running and name == 'db' else 'created', None, False)
-                    for name, cid in self.ids.items()])
-            assert args[3] == footprint.MOUNT_FORMAT
-            name = next(name for name, cid in self.ids.items() if cid == args[4])
-            mounts = []
-            for spec in runtime_service.VOLUMES[name]:
-                source, target, *_ = spec.split(':')
-                mounts.append(('bind', '', str(self.root / 'conf'), target, False) if source == './conf' else
-                              ('volume', self.project + '_' + source, str(self.volume(source)), target, True))
-            return self.encode(mounts)
+            container_fmt, mounts_fmt = args[3].split('{{range .Mounts}}')
+            assert container_fmt == footprint.CONTAINER_FORMAT
+            assert mounts_fmt.endswith('{{end}}')
+            result = []
+            for name, cid in self.ids.items():
+                fields = ('8' * 64 if self.drift == 'id' and name == 'db' else cid, self.image,
+                          'no', self.project, name, 'False',
+                          'fixture-secret' if self.drift == 'config' else str(self.compose),
+                          str(self.root), 'running' if self.running and name == 'db' else 'created',
+                          None, False)
+                output = self.encode([fields])
+                for spec in runtime_service.VOLUMES[name]:
+                    source, target, *_ = spec.split(':')
+                    mount = (dict(Type='bind', Source=str(self.root / 'conf'), RW=False, **self.bind_name)
+                             if source == './conf' else dict(Type='volume', Name=self.project + '_' + source,
+                                                            Source=str(self.volume(source)), RW=True))
+                    mount['Destination'] = target
+                    if self.drift == 'mount' and name == 'redis':
+                        mount['Source'] += '.different'
+                    output += self.render_fields(mounts_fmt.removesuffix('{{end}}'), mount)
+                result.append(output)
+            return '\n'.join(result)
+        if args[:2] == ['volume', 'inspect']:
+            result = []
+            for full in args[4:]:
+                name = full.removeprefix(self.project + '_')
+                volume = {'Name': full, 'Driver': 'local', 'Mountpoint': str(self.volume(name)),
+                          'Labels': {'com.docker.compose.project': self.project}, 'Options': self.options}
+                rendered = re.sub(r'{{json \(index \.Labels "([^"]+)"\)}}',
+                                  lambda match: json.dumps(volume['Labels'].get(match[1])), args[3])
+                rendered = rendered.replace('{{if .Options}}true{{else}}false{{end}}',
+                                            json.dumps(bool(volume['Options'])))
+                result.append(self.render_fields(rendered, volume))
+            return '\n'.join(result)
         if args[:2] == ['image', 'inspect']:
             assert args[2:] == ['--format', '{{.Id}}', self.image]
             return self.image
-        if args[:2] == ['volume', 'inspect']:
-            name = args[-1].removeprefix(self.project + '_')
-            return self.encode([(args[-1], 'local', str(self.volume(name)), self.project, 0)])
         if args[0] == 'info':
             assert args[1:] == ['--format', '{{.DockerRootDir}}']
             return str(self.root)
@@ -108,6 +136,7 @@ class FootprintTests(unittest.TestCase):
         self.assertFalse(cpu)
         self.assertTrue(all(value is None for value in counters.values()))
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux descriptor mount IDs required')
     def test_window_and_exclusive_private_publication(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -139,7 +168,7 @@ class FootprintTests(unittest.TestCase):
             self.assertIsNone(observed['samples'][0]['containers']['web']['cpu_percent'])
             self.assertIsNone(observed['samples'][1]['containers']['db']['cpu_percent'])
             self.assertEqual(observed['summary']['container_stats_observed']['db']['cpu_percent'], 1)
-            self.assertEqual(set(observed['samples'][0]['filesystems']), set(map(str, guest.devices.values())))
+            self.assertEqual(set(observed['samples'][0]['filesystems']), set(map(str, observed['storage_devices'].values())))
             def failed_write(path, data):
                 path.write_text('incomplete')
                 raise OSError('interrupted')
@@ -160,16 +189,90 @@ class FootprintTests(unittest.TestCase):
             guest.stats(current)
             self.assertIsNone(current['db']['memory_usage'])
             self.assertIsNone(current['db']['cpu_percent'])
-            for drift in ('id', 'config'):
+            for drift in ('id', 'config', 'mount'):
                 cli.drift = drift
                 with self.assertRaises(ValueError):
                     guest.inspect()
             with patch.object(footprint.Guest, 'boot_id', return_value='different'):
                 with self.assertRaises(ValueError):
-                    guest.verify()
+                    guest.verify({})
             cli.drift = 'manifest'
             with self.assertRaises(ValueError):
-                guest.verify()
+                guest.verify({})
+
+    def test_default_docker_fields_and_impostors(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(footprint.Guest, 'boot_id', return_value='boot'):
+            root = Path(temp)
+            cli = FakeCLI(root)
+            guest = footprint.Guest(cli.runtime(), cli, root / 'manifest.json', 'd' * 64)
+            for options in (None, {}):
+                cli.options = options
+                guest.verify_volumes()
+            cli.options = {'device': 'fixture-secret'}
+            with self.assertRaises(ValueError):
+                guest.verify_volumes()
+            for bind_name in ({}, {'Name': None}, {'Name': ''}):
+                cli.bind_name = bind_name
+                self.assertEqual(set(guest.inspect()), set(footprint.SERVICES))
+            cli.bind_name = {'Name': 'named-impostor'}
+            with self.assertRaises(ValueError):
+                guest.inspect()
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux descriptor mount IDs required')
+    def test_same_device_redis_directory_replacement_during_window(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(footprint.Guest, 'boot_id', return_value='boot'):
+            root = Path(temp)
+            cli = FakeCLI(root)
+            guest = footprint.Guest(cli.runtime(), cli, root / 'manifest.json', 'd' * 64)
+            redis = cli.volume('redis_data')
+
+            def replace():
+                before = redis.stat()
+                redis.rename(redis.with_name('_old'))
+                redis.mkdir()
+                self.assertEqual(redis.stat().st_dev, before.st_dev)
+                self.assertNotEqual(redis.stat().st_ino, before.st_ino)
+
+            clock = [0.]
+            with patch.object(footprint.time, 'monotonic', side_effect=lambda: clock[0]), \
+                 patch.object(footprint.time, 'sleep', side_effect=lambda n: clock.__setitem__(0, clock[0] + n)):
+                with self.assertRaises(ValueError):
+                    guest.collect('idle', 10, 1, ready=replace)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux descriptor mount IDs required')
+    def test_covering_mount_change_at_final_verification(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(footprint.Guest, 'boot_id', return_value='boot'):
+            root = Path(temp)
+            cli = FakeCLI(root)
+            guest = footprint.Guest(cli.runtime(), cli, root / 'manifest.json', 'd' * 64)
+            redis = cli.volume('redis_data')
+            expected = redis.stat()
+            read_proc = footprint.read_proc
+            final = False
+
+            def read(name):
+                raw = read_proc(name)
+                if final and name.startswith('self/fdinfo/'):
+                    info = os.fstat(int(name.rsplit('/', 1)[1]))
+                    if (info.st_dev, info.st_ino) == (expected.st_dev, expected.st_ino):
+                        return re.sub(r'^mnt_id:[ \t]*(\d+)$',
+                                      lambda m: 'mnt_id:\t' + str(int(m[1]) + 1), raw, flags=re.M)
+                return raw
+
+            verify = guest.verify
+            clock = [0.]
+            # Flip the fixture only on the second verification, after both samples.
+            def verify_window(storage):
+                nonlocal final
+                final = clock[0] == 10
+                verify(storage)
+
+            with patch.object(guest, 'verify', side_effect=verify_window), \
+                 patch.object(footprint, 'read_proc', side_effect=read), \
+                 patch.object(footprint.time, 'monotonic', side_effect=lambda: clock[0]), \
+                 patch.object(footprint.time, 'sleep', side_effect=lambda n: clock.__setitem__(0, clock[0] + n)):
+                with self.assertRaises(ValueError):
+                    guest.collect('idle', 10, 1)
 
     def test_bounded_inputs(self):
         base = ['--manifest', '/manifest', '--sha256', 'd' * 64, '--output-dir', '/out']
