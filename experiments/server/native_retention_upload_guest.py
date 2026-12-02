@@ -1,5 +1,6 @@
 """Original Unlicense. Run a single reviewed source upload relay on the guest."""
 
+import ctypes
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import re
 import subprocess
 import zipfile
 from contextlib import ExitStack
+from tempfile import TemporaryDirectory
 
 import blob_capability_relay as relay
 import blob_retention as blob
@@ -74,13 +76,54 @@ def stage_program(folder, name, data, create):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.fsync(folder)
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     with os.fdopen(descriptor, 'rb') as stream:
         before = os.fstat(stream.fileno())
         relay.State.file(before)
         blob.need(before.st_size == len(data) and stream.read(len(data) + 1) == data
                   and blob.identity(before) == blob.identity(os.fstat(stream.fileno())))
+
+
+def publish_programs(parent, pending, leaf):
+    # A regular rename can replace an empty destination directory.
+    renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    renameat2.restype = ctypes.c_int
+    rename_noreplace = 1
+    if renameat2(parent, os.fsencode(pending), parent, os.fsencode(leaf), rename_noreplace) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), leaf)
+
+
+def stage_programs(folder, files, *, create):
+    with ExitStack() as stack:
+        parent, leaf = blob.parent(folder, stack)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        try:
+            fd = os.open(leaf, flags, dir_fd=parent)
+        except FileNotFoundError:
+            if not create:
+                raise
+            with TemporaryDirectory(prefix='.native-upload-', dir=folder.parent) as pending:
+                pending_name = Path(pending).name
+                with ExitStack() as staging:
+                    pending_fd = os.open(pending_name, flags, dir_fd=parent)
+                    staging.callback(os.close, pending_fd)
+                    relay.State.directory(os.fstat(pending_fd))
+                    for name, data in files.items():
+                        stage_program(pending_fd, name, data, True)
+                    os.fsync(pending_fd)
+                try:
+                    publish_programs(parent, pending_name, leaf)
+                except FileExistsError:
+                    pass
+            fd = os.open(leaf, flags, dir_fd=parent)
+        stack.callback(os.close, fd)
+        relay.State.directory(os.fstat(fd))
+        for name, data in files.items():
+            stage_program(fd, name, data, False)
+        if create:
+            os.fsync(parent)
 
 
 BRIDGE = """import sys
@@ -131,21 +174,7 @@ def dispatch(raw, request_raw):
     blob.need(set(config) == {'source', 'blob', 'record'})
     digest = relay.sha(blob.encoded({name: relay.sha(data) for name, data in files.items()}))
     folder = relay.ROOT / ('native-upload-' + digest)
-    with ExitStack() as stack:
-        parent, leaf = blob.parent(folder, stack)
-        created = False
-        if request.get('action') == 'offer':
-            try:
-                os.mkdir(leaf, 0o700, dir_fd=parent)
-                os.fsync(parent)
-                created = True
-            except FileExistsError:
-                pass
-        fd = os.open(leaf, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        stack.callback(os.close, fd)
-        relay.State.directory(os.fstat(fd))
-        for name, data in files.items():
-            stage_program(fd, name, data, created)
+    stage_programs(folder, files, create=request.get('action') == 'offer')
     result = subprocess.run(['/usr/bin/python3', '-I', '-B', '-c', BRIDGE, str(folder)],
                             input=blob.encoded([config, request]), capture_output=True, timeout=160)
     blob.need(result.returncode == 0 and not result.stderr and 0 < len(result.stdout) <= 2900)

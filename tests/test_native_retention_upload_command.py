@@ -1,8 +1,10 @@
 """Exercise one source upload submission and read-only recovery after a lost reply."""
 
 import base64
+from contextlib import ExitStack
 import json
 import lzma
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +19,80 @@ import native_retention_upload_command as command
 import native_retention_upload_guest as guest_program
 from native_capture_record_command import CaptureRecordCommand
 from retained_image_run_command import DONE, RECEIPT
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux guest filesystem')
+class GuestStagingTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.destination = root / 'native-upload-fixture'
+        self.files = {name: f'# fixture {name}\n'.encode() for name in guest_program.PROGRAMS}
+        parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, parent)
+        # The production parent validator rejects world-writable ancestors such as /tmp.
+        self.enterContext(patch.object(guest_program.blob, 'parent', return_value=(parent, self.destination.name)))
+
+    def test_interruption_after_first_file_leaves_digest_available_for_retry(self):
+        stage = guest_program.stage_program
+        first = next(iter(self.files))
+
+        def interrupt(folder, name, data, create):
+            self.assertEqual(name, first)
+            stage(folder, name, data, create)
+            self.assertEqual(os.listdir(folder), [first])
+            self.assertFalse(self.destination.exists())
+            raise KeyboardInterrupt
+
+        with patch.object(guest_program, 'stage_program', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                guest_program.stage_programs(self.destination, self.files, create=True)
+        self.assertEqual(list(self.destination.parent.iterdir()), [])
+        with self.assertRaises(FileNotFoundError):
+            guest_program.stage_programs(self.destination, self.files, create=False)
+        self.assertEqual(list(self.destination.parent.iterdir()), [])
+        guest_program.stage_programs(self.destination, self.files, create=True)
+        guest_program.stage_programs(self.destination, self.files, create=False)
+        self.assertEqual({file.name: file.read_bytes() for file in self.destination.iterdir()}, self.files)
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def test_competing_writer_is_preserved_and_verified(self):
+        publish = guest_program.publish_programs
+        first = next(iter(self.files))
+        for winner, rejection in (
+                (self.files, None),
+                (dict(self.files, **{first: b'other bytes'}), guest_program.blob.RetentionRejected),
+                ({}, FileNotFoundError)):
+            with self.subTest(winner=winner), TemporaryDirectory(dir=self.destination.parent) as folder:
+                destination = Path(folder) / self.destination.name
+                with ExitStack() as stack:
+                    parent = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+                    stack.callback(os.close, parent)
+                    stack.enter_context(patch.object(guest_program.blob, 'parent',
+                                                     return_value=(parent, destination.name)))
+                    winner_inode = None
+
+                    def compete(parent, pending, leaf):
+                        nonlocal winner_inode
+                        with TemporaryDirectory(dir=destination.parent) as competing:
+                            competing = Path(competing)
+                            winner_inode = competing.stat().st_ino
+                            for name, data in winner.items():
+                                file = competing / name
+                                file.touch(mode=0o600)
+                                file.write_bytes(data)
+                            publish(parent, competing.name, leaf)
+                        publish(parent, pending, leaf)
+
+                    with patch.object(guest_program, 'publish_programs', side_effect=compete) as race:
+                        if rejection is None:
+                            guest_program.stage_programs(destination, self.files, create=True)
+                        else:
+                            with self.assertRaises(rejection):
+                                guest_program.stage_programs(destination, self.files, create=True)
+                    race.assert_called_once()
+                    self.assertEqual(destination.stat().st_ino, winner_inode)
+                    self.assertEqual({file.name: file.read_bytes() for file in destination.iterdir()}, winner)
+                    self.assertEqual(list(destination.parent.iterdir()), [destination])
 
 
 class UploadCommandTests(unittest.TestCase):
