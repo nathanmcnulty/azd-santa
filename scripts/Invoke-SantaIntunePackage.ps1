@@ -183,7 +183,9 @@ foreach ($field in $expectedIdentity.Keys) {
     $liveId = $pilotMember.$field
     $parsedId = [guid]::Empty
     if ($liveId -isnot [string] -or -not [guid]::TryParseExact($liveId, 'D', [ref] $parsedId) -or
-        $parsedId -eq [guid]::Empty -or -not [string]::Equals($liveId, $expectedIdentity[$field], [StringComparison]::OrdinalIgnoreCase)) {
+        $parsedId -eq [guid]::Empty -or
+        -not [string]::Equals($liveId, $parsedId.ToString('D'), [StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($liveId, $expectedIdentity[$field], [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Pilot device identity does not match the validated profile status report.'
     }
 }

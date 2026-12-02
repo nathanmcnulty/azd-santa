@@ -89,6 +89,8 @@ Describe 'Intune pilot exact target enumeration' {
         @{ Path = 'package'; Scenario = 'changed AAD device ID'; Field = 'deviceId'; LiveId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
         @{ Path = 'package'; Scenario = 'malformed ID'; Field = 'deviceId'; LiveId = 'not-a-guid'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
         @{ Path = 'package'; Scenario = 'missing ID'; Field = 'id'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'space-padded Entra object ID in both responses'; PaddedField = 'id'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'space-padded AAD device ID in both responses'; PaddedField = 'deviceId'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
         @{ Path = 'package'; Scenario = 'complete target with uppercase live GUIDs'; StopAt = '/mobileApps\?'; Calls = 3; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'collector'; Scenario = 'group continuation'; Link = $null; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
         @{ Path = 'collector'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 4; ErrorText = '*managed-device lookup is incomplete*' }
@@ -98,6 +100,20 @@ Describe 'Intune pilot exact target enumeration' {
         if ($_.ContainsKey('ManagedLink')) { $managedDevices | Add-Member NoteProperty '@odata.nextLink' $ManagedLink }
         if ($_.ContainsKey('LiveId')) { $member.$Field = $LiveId }
         elseif ($_.ContainsKey('Field')) { $member.PSObject.Properties.Remove($Field) }
+
+        $candidateStatusPath = $statusPath
+        if ($PaddedField) {
+            $candidateStatusPath = Join-Path $TestDrive 'profile-status-padded.json'
+            $candidateStatus = Get-Content -Raw $statusPath | ConvertFrom-Json -DateKind String
+            $member.$PaddedField = " $($member.$PaddedField) "
+            if ($PaddedField -eq 'id') {
+                $candidateStatus.pilotGroup.memberId = $member.id
+                $candidateStatus.pilotDevice.entraObjectId = $member.id
+            } else {
+                $candidateStatus.pilotDevice.aadDeviceId = $member.deviceId
+            }
+            $candidateStatus | ConvertTo-Json -Depth 30 | Set-Content $candidateStatusPath
+        }
 
         {
             switch ($Path) {
@@ -109,7 +125,7 @@ Describe 'Intune pilot exact target enumeration' {
                         $member.id = $member.id.ToUpperInvariant()
                         $member.deviceId = $member.deviceId.ToUpperInvariant()
                     }
-                    & (Join-Path $pilot 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName -ProfileStatusPath $statusPath -PackagePath (Join-Path $root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $root 'package/verification/santa-2026.8.json')
+                    & (Join-Path $pilot 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName -ProfileStatusPath $candidateStatusPath -PackagePath (Join-Path $root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $root 'package/verification/santa-2026.8.json')
                 }
                 'collector' {
                     & (Join-Path $pilot 'scripts/Get-SantaIntuneProfileStatus.ps1') @target -ReceiptPath $inputReceiptPath -OutputPath $outputPath
