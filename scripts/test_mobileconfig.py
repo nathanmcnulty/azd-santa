@@ -46,6 +46,8 @@ def main() -> int:
     if not files:
         raise ValueError(f"no mobileconfig files found in {profile_dir}")
 
+    config_path = profile_dir / "40-configuration.mobileconfig"
+    santa_payloads = []
     identifiers: set[str] = set()
     for path in files:
         with path.open("rb") as stream:
@@ -55,18 +57,30 @@ def main() -> int:
         for required in ("PayloadUUID", "PayloadIdentifier", "PayloadContent"):
             if required not in profile:
                 raise ValueError(f"{path.name}: missing {required}")
+        if not isinstance(profile["PayloadContent"], list):
+            raise ValueError(f"{path.name}: PayloadContent must be an array")
         for payload in profile["PayloadContent"]:
+            if not isinstance(payload, dict):
+                raise ValueError(f"{path.name}: nested payload must be a dictionary")
             for required in ("PayloadType", "PayloadIdentifier", "PayloadUUID"):
                 if required not in payload:
                     raise ValueError(f"{path.name}: nested payload missing {required}")
+            payload_type = payload["PayloadType"]
+            if not isinstance(payload_type, str) or not payload_type.strip():
+                raise ValueError(f"{path.name}: nested PayloadType must be a nonempty string")
+            if payload_type == "com.northpolesec.santa":
+                santa_payloads.append((path, payload))
             identifier = payload["PayloadIdentifier"]
             if identifier in identifiers:
                 raise ValueError(f"duplicate nested PayloadIdentifier: {identifier}")
             identifiers.add(identifier)
 
-    config_path = profile_dir / "40-configuration.mobileconfig"
-    with config_path.open("rb") as stream:
-        config = plistlib.load(stream)["PayloadContent"][0]
+    if len(santa_payloads) != 1 or santa_payloads[0][0] != config_path:
+        raise ValueError(
+            "expected exactly one nested com.northpolesec.santa payload across the profile set, "
+            f"located in {config_path.name}"
+        )
+    _, config = santa_payloads[0]
     if config.get("ClientMode") != 1:
         raise ValueError("Santa configuration must use ClientMode 1 (MONITOR)")
     if "SyncBaseURL" in config:

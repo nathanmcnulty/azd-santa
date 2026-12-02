@@ -31,13 +31,14 @@ class BootstrapRulesTests(unittest.TestCase):
             "ClientMode": 1,
             "StaticRules": self.rules,
         }
+        self.payloads = [self.config]
 
     def validate(self):
         profile = {
             "PayloadType": "Configuration",
             "PayloadIdentifier": "com.example.santa",
             "PayloadUUID": "4D0DFE79-A7B0-4D0E-91AF-B9C7286DE299",
-            "PayloadContent": [self.config],
+            "PayloadContent": self.payloads,
         }
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "40-configuration.mobileconfig"
@@ -49,10 +50,41 @@ class BootstrapRulesTests(unittest.TestCase):
                 check=False,
             )
 
-    def assert_rejected(self):
+    def assert_rejected(self, message="StaticRules must contain exactly the seven"):
         result = self.validate()
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("StaticRules must contain exactly the seven", result.stderr)
+        self.assertIn(message, result.stderr)
+
+    def test_malformed_payload_type(self):
+        self.config["PayloadType"] = ["com.northpolesec.santa"]
+        self.assert_rejected("nested PayloadType must be a nonempty string")
+
+    def test_missing_payload_type(self):
+        del self.config["PayloadType"]
+        self.assert_rejected("nested payload missing PayloadType")
+
+    def test_wrong_payload_type(self):
+        self.config["PayloadType"] = "com.example.unrelated"
+        self.assert_rejected("expected exactly one nested com.northpolesec.santa payload")
+
+    def test_duplicate_santa_payload_type(self):
+        duplicate = dict(
+            self.config,
+            PayloadIdentifier="com.example.santa.duplicate",
+            PayloadUUID="82F79B33-9D11-4F00-8C7E-4318C0C8EE88",
+        )
+        self.payloads.append(duplicate)
+        self.assert_rejected("expected exactly one nested com.northpolesec.santa payload")
+
+    def test_santa_payload_after_unrelated_payload(self):
+        self.payloads.insert(0, {
+            "PayloadType": "com.example.unrelated",
+            "PayloadIdentifier": "com.example.unrelated.settings",
+            "PayloadUUID": "18A21F3E-A0B5-43AC-A3C1-9F17D7727BFF",
+            "StaticRules": [],
+        })
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_missing_array(self):
         del self.config["StaticRules"]
@@ -68,6 +100,10 @@ class BootstrapRulesTests(unittest.TestCase):
 
     def test_changed_policy(self):
         self.rules[0]["policy"] = "BLOCKLIST"
+        self.assert_rejected()
+
+    def test_wrong_rule_type(self):
+        self.rules[0]["rule_type"] = "TEAMID"
         self.assert_rejected()
 
     def test_unapproved_identifier(self):
