@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'experiments/server'))
 import backup_store_selection as selection
+from blob_retention import RetentionRejected
 from test_blob_retention import Arm, SUB, OWNER
 
 TENANT='55555555-5555-4555-8555-555555555555'
@@ -71,6 +72,19 @@ class StoreSelection(unittest.TestCase):
             facts['after'][service_url]['properties']['deleteRetentionPolicy']['days'] = 6
             with self.assertRaises(Exception):
                 selection.validate(**facts)
+
+    def test_service_identity_accepts_ascii_provider_case_and_rejects_non_ascii(self):
+        facts = fixture()
+        url = next(url for url in facts['before'] if '/blobServices/default?' in url)
+        row = facts['before'][url]
+        row['id'] = row['id'].replace('/subscriptions/', '/Subscriptions/')
+        facts['after'] = copy.deepcopy(facts['before'])
+        self.assertEqual(selection.validate(**facts)['status'], 'selected')
+
+        row['id'] = row['id'].replace('/Subscriptions/', '/\u017fubscriptions/')
+        facts['after'] = copy.deepcopy(facts['before'])
+        with self.assertRaises(RetentionRejected):
+            selection.validate(**facts)
 
     def test_exact_typed_retention_fields(self):
         missing = object()

@@ -222,7 +222,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             { Assert-StoreTemplateMatches $script:submittedTemplate $typeAlias } | Should -Throw
         }
         It 'rejects a malformed <revision> manifest digest before Observe reads Azure' -ForEach @(
-            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'},@{revision='685490f'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             # PowerShell's case-sensitive comparison ignores a soft hyphen.
@@ -234,7 +234,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Should -Invoke Get-SantaBackupStoreSelection -Times 0 -Exactly -ParameterFilter { $ReadArm }
         }
         It 'accepts the exact <revision> source manifest only for Observe and keeps the persisted plan hash strict' -ForEach @(
-            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'},@{revision='685490f'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             { Assert-StorePlan $plan } | Should -Throw
@@ -256,6 +256,28 @@ Describe 'Fresh independent backup-store creation orchestration' {
             $result.Contains('template') | Should -BeFalse
             Should -Invoke Send-StoreDeployment -Times 0 -Exactly
         }
+        It 'rejects a persisted <fault> <field> before any Observe resource read' -ForEach @(
+            foreach($field in @('planSha256','parametersSha256','templateSha256')) {
+                foreach($fault in @('soft-hyphen','array','uppercase')) { @{field=$field;fault=$fault} }
+            }
+        ) {
+            $plan=New-SantaBackupStoreDeploymentPlan @script:selectionArgs
+            New-TestHistoricalState $script:directory $plan
+            $path=Join-Path $script:directory 'intent.json'
+            $intent=Read-StoreRecord $path
+            switch($fault) {
+                'soft-hyphen' { $intent[$field]=$intent[$field].Insert(1,[string][char]0x00AD) }
+                'array' { $intent[$field]=@($intent[$field]) }
+                'uppercase' { $intent[$field]=$intent[$field].ToUpperInvariant() }
+            }
+            [IO.File]::WriteAllText($path,(Store-Json $intent))
+            { Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory } |
+                Should -Throw '*No submission was attempted*'
+            Should -Invoke Invoke-StoreAzure -Times 0 -Exactly
+            Should -Invoke Get-SantaBackupStoreSelection -Times 0 -Exactly -ParameterFilter { $ReadArm }
+            Should -Invoke Get-StoreSubmissionToken -Times 0 -Exactly
+            Should -Invoke Send-StoreDeployment -Times 0 -Exactly
+        }
         It 'rejects <source> from <otherRevision> in a <revision> plan before any Observe read' -ForEach @(
             @{source='blob_retention.py';revision='65de1ab';otherRevision='532d39b'}
             @{source='BackupStoreDeployment.psm1';revision='65de1ab';otherRevision='532d39b'}
@@ -264,6 +286,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             @{source='BackupStoreDeployment.psm1';revision='532d39b';otherRevision='65de1ab'}
             @{source='HttpsEndpoint.psm1';revision='532d39b';otherRevision='65de1ab'}
             @{source='blob_retention.py';revision='56733cf';otherRevision='65de1ab'}
+            @{source='blob_retention.py';revision='685490f';otherRevision='56733cf'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             $otherPlan=Read-TestHistoricalPlan $otherRevision
@@ -276,7 +299,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Should -Invoke Send-StoreDeployment -Times 0 -Exactly
         }
         It 'uses current Blob service validation for Observe of <revision>' -ForEach @(
-            @{revision='current'},@{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+            @{revision='current'},@{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'},@{revision='685490f'}
         ) {
             $plan=if($revision -ceq 'current'){New-SantaBackupStoreDeploymentPlan @script:selectionArgs}else{Read-TestHistoricalPlan $revision}
             New-TestHistoricalState $script:directory $plan

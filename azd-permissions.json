@@ -78,10 +78,10 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
-        { "path": "experiments/server/blob_retention.py", "sha256": "5cc30d85075fb5ce7f7645267a3502fe6c054ce9033463db5cb56f8075b0ab49" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/BackupStoreDeployment.psm1",
-          "sha256": "af4d65b577f88203c79380bbddb542b43e707cc639e2ff13889aa026e16717e5"
+          "sha256": "7d9af75c1a17f2dc05fce311a0eab841e540ab74ef81276a72ea0ebed8001448"
         },
         {
           "path": "experiments/server/Invoke-SantaBackupStoreDeployment.ps1",
@@ -207,7 +207,7 @@
       "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility. The retention preparation entry uses this existing selector only after fresh supported same-handle endpoint readback for both explicitly selected targets.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/blob_retention.py", "sha256": "5cc30d85075fb5ce7f7645267a3502fe6c054ce9033463db5cb56f8075b0ab49" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
           "sha256": "01c9c545b7483680d0153785f85ba541f86f2349ebd1a9dda0f3e653a24ee87f"
@@ -255,13 +255,13 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
-        { "path": "experiments/server/blob_retention.py", "sha256": "5cc30d85075fb5ce7f7645267a3502fe6c054ce9033463db5cb56f8075b0ab49" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/native_retention_verifier.py", "sha256": "2cc5e670faa3054d0460c7bf897d72f9f2270ecf674d3bddb23a10c405262124" },
         { "path": "experiments/server/native_retention_verify_command.py", "sha256": "ae97713dfaa2d30b2ccf133ff5a8564594748999094e7514d64491e33415935c" },
         { "path": "experiments/server/native_retention_upload_command.py", "sha256": "2ed46ca2ea98d5ac8e1c5dee85c75394c49edcc4e4bf11740f6267bc7e8696d0" },
         { "path": "experiments/server/native_retention_upload_guest.py", "sha256": "9d86f5ef11ac414a6a1dfb599a676f9f0fcefdafb40bb0349600d095af0c4e01" },
         { "path": "experiments/server/native_capture_record_command.py", "sha256": "365377b462d09c4e8eda67cb1b58bb7f9a491a9c38754a57305a2dda48ce338a" },
-        { "path": "experiments/server/blob_capability_relay.py", "sha256": "69c9b00baaea5ace0ec59473446d121b16a7bb6cf7eadeebf7ddf732c8780bcb" },
+        { "path": "experiments/server/blob_capability_relay.py", "sha256": "f6cdaf1b7aec46737ee2fa7b35a98fa98a7b7ee96a29614c8600d03b0e4f5da1" },
         { "path": "experiments/server/private_arm_adapter.py", "sha256": "69a8abfdbe60e0826a7e000a092794ec4bb32425522fc06d41ce1f64da22e82f" }
       ]
     },
@@ -278,7 +278,7 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
-        { "path": "experiments/server/blob_retention.py", "sha256": "5cc30d85075fb5ce7f7645267a3502fe6c054ce9033463db5cb56f8075b0ab49" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/private_arm_adapter.py", "sha256": "69a8abfdbe60e0826a7e000a092794ec4bb32425522fc06d41ce1f64da22e82f" },
         { "path": "experiments/server/retained_image_sas.py", "sha256": "6d81ecce55272c91450462dc3ec280a53f0a495f7e5f5041ec1508320b00fbd3" },
         { "path": "experiments/server/retained_image_run_command.py", "sha256": "18927077a537a7108feec02be1b408780a1d577b32f4a5850e9d795acf818091" },
@@ -306,7 +306,7 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
-        { "path": "experiments/server/blob_retention.py", "sha256": "5cc30d85075fb5ce7f7645267a3502fe6c054ce9033463db5cb56f8075b0ab49" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/restore_input_sas.py", "sha256": "738e0faef67514e169ba199ef2b833eaf8dc5c54bf169c658427975e33268606" }
       ]
     },

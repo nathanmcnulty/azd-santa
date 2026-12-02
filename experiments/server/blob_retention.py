@@ -224,7 +224,9 @@ def arm_selection(arm_call, store, target):
     def exact_fields(value):
         need(type(value) is dict and len({key.casefold() for key in value}) == len(value))
         return value
-    need(resource_id(exact_fields(service).get('id')) == resource_id(service_id))
+    observed_id = exact_fields(service).get('id')
+    need(type(observed_id) is str and observed_id.isascii()
+         and resource_id(observed_id) == resource_id(service_id))
     properties = exact_fields(service.get('properties'))
     need(properties.get('isVersioningEnabled') is True)
     for name in ('deleteRetentionPolicy', 'containerDeleteRetentionPolicy'):
