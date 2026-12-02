@@ -16,6 +16,12 @@ function Get-ProfileManifest {
     return Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
 }
 
+function Get-SantaDefaultOrganization {
+    if (-not [string]::IsNullOrWhiteSpace($env:AZD_SANTA_ORGANIZATION)) { return $env:AZD_SANTA_ORGANIZATION }
+    if (-not [string]::IsNullOrWhiteSpace($env:SANTA_ORGANIZATION)) { return $env:SANTA_ORGANIZATION }
+    return 'Contoso'
+}
+
 function ConvertTo-OrganizationId {
     param([Parameter(Mandatory)][string] $Organization)
     $value = ($Organization.ToLowerInvariant() -replace '[^a-z0-9.-]', '-') -replace '-+', '-'
@@ -336,4 +342,4 @@ function Invoke-SyncFixture {
     }
 }
 
-Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture
+Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture

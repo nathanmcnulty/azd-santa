@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string] $ExpectedGroupDisplayName,
     [Parameter(Mandatory)][string] $ExpectedDeviceName,
     [Parameter(Mandatory)][string] $ExpectedAccount,
-    [string] $Organization = 'Contoso',
+    [string] $Organization,
     [switch] $AllowProfileUpdate,
     [switch] $AllowSyncRemoval,
     [switch] $Apply,
@@ -17,6 +17,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
+if (-not $PSBoundParameters.ContainsKey('Organization')) { $Organization = Get-SantaDefaultOrganization }
 $providerChecks=Import-Module (Join-Path $PSScriptRoot 'Santa.ProviderPlan.psm1') -PassThru -Force
 
 function Invoke-GraphJson {

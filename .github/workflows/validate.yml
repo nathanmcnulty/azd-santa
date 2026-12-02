@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Compile Santa Bicep entry points
+      - name: Compile Santa Bicep entry points and validate the root ARM template
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -97,7 +97,11 @@ jobs:
           chmod +x "$compiler"
           "$compiler" --version
 
-          for entry in infra/main.bicep experiments/backup-store/main.bicep experiments/vm/infra/main.bicep; do
+          "$compiler" build infra/main.bicep --stdout > "$work/root.json"
+          python scripts/ci/validate_root_arm.py "$work/root.json"
+          python -B -m unittest discover -s tests -p test_root_arm.py -v
+
+          for entry in experiments/backup-store/main.bicep experiments/vm/infra/main.bicep; do
             printf 'Compiling %s\n' "$entry"
             "$compiler" build "$entry" --stdout > /dev/null
           done
