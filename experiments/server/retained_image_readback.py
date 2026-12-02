@@ -36,7 +36,8 @@ def sha(raw):
 
 def remaining_seconds(deadline):
     remaining = math.ceil(deadline - time.monotonic())
-    need(remaining > 0)
+    if remaining <= 0:
+        raise TimeoutError('Santa retained image deadline elapsed')
     return remaining
 
 
