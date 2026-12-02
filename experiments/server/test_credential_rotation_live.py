@@ -4,6 +4,7 @@ Never installs code or edits an existing fixture. Failure leaves private evidenc
 initialization/rotation is not automatically resumed. No native/MDM/restore proof.
 """
 import argparse
+from collections import Counter
 import copy
 import hashlib
 import json
@@ -30,6 +31,27 @@ live = None
 
 def need(value):
     if not value: raise ValueError('Synthetic credential rotation gate failed; inspect private evidence')
+
+
+def require_complete_observations(observations):
+    denial_cases = (
+        'new-revoke', 'new-expire', 'new-retired-revoke', 'new-retired-expire',
+        'new-serial-binding-0', 'new-serial-binding-1', 'new-uuid-binding-0', 'new-uuid-binding-1',
+        'revoked-during-page', 'rotated-old', 'rotated-old-legacy',
+        'replacement-cross-device', 'other-cross-device', 'old-header-over-new-url',
+        'malformed-header-no-url-fallback', 'wrong-scheme-no-url-fallback', 'existing-expired',
+    )
+    summary_cases = (
+        'replacement-enrollment-0', 'replacement-enrollment-1', 'unacknowledged-page-retry',
+        'replacement-reconciles-stale-cursor', 'legacy-replacement-full-sync',
+        'unaffected-device-full-sync', 'replacement-positive-event', 'replacement-unaffected-by-expiry',
+    )
+    # Keep the expected stages independent of the stages the denial loop runs.
+    expected = Counter((case, stage) for case in denial_cases
+                       for stage in ('preflight', 'ruledownload', 'eventupload', 'postflight'))
+    expected.update((case, None) for case in summary_cases)
+    actual = Counter((item['case'], item.get('stage')) for item in observations)
+    need(actual == expected)
 
 
 def write(path, value):
@@ -338,7 +360,7 @@ print('SANTA_SYNTHETIC_JSON:'+json.dumps({'changed':True}))
         deny_all(compose, fixture, other, 'Bearer ' + other['secret'], observations, 'existing-expired')
         full_sync(compose, fixture, 0, observations, 'replacement-unaffected-by-expiry', True)
         need(all(s['count'] == 1 for s in state(compose, fixture)['authority']))
-        need(len(observations) == 76)
+        require_complete_observations(observations)
         need(attest_web(compose, config['name'], expected_image) == container)
         write(destination / 'receipt.json', dict(scope='private-server-credential-rotation', passed=True,
             compose_sha256=digest, image_id=expected_image, web_container_id=container, view_sha256=expected_view, helpers=helpers,
