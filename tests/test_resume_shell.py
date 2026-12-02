@@ -40,9 +40,22 @@ source "$1" namespace-check chosen.json fixture.json sha256:bbbbbbbbbbbbbbbbbbbb
         self.assertNotIn('unexpected-project', result.stdout)
 
 
-@unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('timeout'),
-                     'Manual VM resume uses GNU timeout on Linux')
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Manual VM resume uses GNU timeout on Linux')
 class ResumeReadiness(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Ubuntu can expose uutils as timeout and GNU coreutils as gnutimeout.
+        # The fixture needs GNU's KILL status and process-group semantics.
+        for name in ('gnutimeout', 'timeout'):
+            command = shutil.which(name)
+            if command:
+                version = subprocess.run([command, '--version'], capture_output=True,
+                                         text=True, timeout=5)
+                if version.returncode == 0 and '(GNU coreutils)' in version.stdout:
+                    cls.gnu_timeout = os.path.abspath(command)
+                    return
+        raise AssertionError('Resume readiness fixture requires GNU timeout (gnutimeout or timeout)')
+
     def run_resume(self, wedged=''):
         with tempfile.TemporaryDirectory(prefix='santa-resume-') as directory:
             root = Path(directory)
@@ -107,9 +120,11 @@ sysctl() { printf '%s\n' 1048576; }
 source "$1" probe-check chosen.json fixture.json sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 '''
             trace = root / 'trace'
-            env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}',
+            # Keep shell startup hooks and exported functions out of the driver
+            # and its probe shells so command resolution stays inside the fixture.
+            env = dict(PATH=f'{root}:{os.environ.get("PATH", os.defpath)}',
                        TEST_LOGS=str(root / 'logs'), TRACE=str(trace),
-                       WEDGED=wedged, REAL_TIMEOUT=shutil.which('timeout'))
+                       WEDGED=wedged, REAL_TIMEOUT=self.gnu_timeout)
             result = subprocess.run(['bash', '-c', driver, 'test', str(SCRIPT)], env=env,
                                     capture_output=True, text=True, timeout=5)
             return result, trace.read_text().splitlines(), (root / 'trace.deadlines').read_text().splitlines()
