@@ -109,7 +109,8 @@ function Assert-SantaStatusKeys {
         $null = $consumed.Add($key)
         $null = $expected.Add($key)
     }
-    foreach ($key in $Value.Keys) {
+    foreach ($entry in $Value.GetEnumerator()) {
+        $key = $entry.Key
         if ($key -isnot [string]) { throw 'Invalid status property.' }
         $null = $keys.Add($key)
         # Reject alternate spellings of consumed keys without interpreting unrelated fields.

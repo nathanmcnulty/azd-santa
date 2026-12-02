@@ -152,6 +152,14 @@ Describe 'Optional nested VM status' {
             }
         }
 
+        It 'does not let a JSON Keys property conceal an ambiguous account identity' {
+            $raw = '{"id":"{0}","ID":"{1}","tenantId":"{1}","state":"Enabled","Keys":["id","tenantId","state"]}'
+            $script:account = ConvertFrom-PrivateVmStatusJson ($raw.Replace('{0}', $subscription).Replace('{1}', $tenant))
+            $result = Get-PrivateVmStatus synthetic
+            $result.Allocation | Should -BeExactly 'unknown'
+            $reads | Should -Be @("account show --subscription $subscription")
+        }
+
         It 'reports <Power> as <Allocation>' -TestCases @(
             @{ Power = 'deallocated'; Allocation = 'deallocated' }
             @{ Power = 'stopped'; Allocation = 'allocated' }
@@ -249,6 +257,13 @@ Describe 'Optional nested VM status' {
             $binding | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $path
             $receipt | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $receiptPath
             (Get-PrivateVmStatus synthetic).SavedEvidence | Should -BeExactly 'matching-local-receipt-and-binding'
+
+            $receipt['Keys'] = @('schemaVersion', 'scope', 'state', 'deploymentId', 'outputs')
+            $receipt | ConvertTo-Json -Compress | Set-Content -NoNewline -LiteralPath $receiptPath
+            $status = Get-PrivateVmStatus synthetic
+            $status.SavedEvidence | Should -BeExactly 'unconfirmed'
+            $status.Allocation | Should -BeExactly 'deallocated'
+            $receipt.Remove('Keys')
 
             foreach ($character in @([char]0, [char]0xAD, [char]10)) {
                 foreach ($key in @('EnvironmentName', 'VmId', 'ImageId', 'ComposePath', 'ComposeSha256', 'Origin')) {
