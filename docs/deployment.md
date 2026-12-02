@@ -299,8 +299,8 @@ Removing Santa requires the inverse safety order: remove any non-removable syste
 
 ## Build the Intune-only pilot ZIP offline
 
-From the repository root in PowerShell 7.6+ with local Git (supporting
-`--no-lazy-fetch`), build from a reviewed local commit:
+Maintainers need PowerShell 7.6+ and Git 2.45+ to build the ZIP. From the
+repository root, run the following command to build from a reviewed local commit.
 
 ```powershell
 ./scripts/New-SantaIntunePilotZip.ps1 | Format-List Path,SHA256,Commit
@@ -315,6 +315,7 @@ is preserved. Use `-Name <name>.zip` if you need a second copy.
 Keep the printed source commit and SHA-256 with your handoff record. Share the
 SHA-256 separately from the ZIP so the operator can verify it with
 `Get-FileHash -Algorithm SHA256` before extracting and opening `START-HERE.md`.
+Operators can use the extracted ZIP without Git.
 
 On Linux or macOS, run these commands from the same checkout to compare ZIP
 digests across time zones with the same toolchain:
