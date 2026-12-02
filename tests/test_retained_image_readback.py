@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -179,6 +180,58 @@ class ReadbackTests(unittest.TestCase):
                     loader.verify_or_load(self.source, raw, self.key, self.home, **pins)
                 daemon.run.assert_called_once()
                 daemon.confirm_image.assert_not_called()
+
+    def assert_load_deadline(self, *, before_dispatch):
+        with TemporaryDirectory(dir=Path.home()) as temporary, socket.socket(socket.AF_UNIX) as endpoint:
+            attempt = Path(temporary) / 'attempt'
+            socket_path = self.home / 'docker.sock'
+            endpoint.bind(str(socket_path))
+            raw = export.encoded(self.result)
+            clock = SimpleNamespace(now=100, monotonic=lambda: clock.now)
+
+            @contextmanager
+            def verified(*args, **kwargs):
+                with readback.open_verified_image(*args, **kwargs) as image:
+                    if before_dispatch:
+                        clock.now = 101
+                    with patch.object(readback, 'time', clock):
+                        yield image
+
+            def run(command, **kwargs):
+                arguments = command[3:]
+                if arguments[:2] == ['container', 'ls']:
+                    return subprocess.CompletedProcess(command, 0, stdout=b'')
+                if arguments[0] == 'info':
+                    return subprocess.CompletedProcess(
+                        command, 0, stdout=b'[["driver-type", "io.containerd.snapshotter.v1"]]')
+                self.assertEqual(arguments, ['image', 'load', '--quiet', '--platform', 'linux/amd64'])
+                clock.now = 101
+                return subprocess.CompletedProcess(command, 0)
+
+            with patch.object(loader, 'time', clock), \
+                    patch.object(loader, 'open_verified_image', verified), \
+                    patch.object(loader.subprocess, 'run', side_effect=run) as docker:
+                with self.assertRaises(TimeoutError):
+                    loader.verify_or_load(self.source, raw, self.key, self.home, completion_sha256=sha(raw),
+                        inventory_sha256=self.inventory_sha256, image_name='core', image_id=self.image_id,
+                        socket=socket_path, attempt=attempt, seconds=1)
+            calls = [call.args[0][3:5] for call in docker.call_args_list]
+            self.assertEqual(calls, [] if before_dispatch else
+                             [['container', 'ls'], ['info', '--format'], ['image', 'load']])
+            phase = 'idle-before' if before_dispatch else 'image-load'
+            self.assertEqual(json.loads((attempt / 'failure.json').read_bytes()),
+                             dict(scope=loader.SCOPE, phase=phase, reason='deadline'))
+            intent = json.loads((attempt / 'intent.json').read_bytes())
+            self.assertEqual(intent['state'], 'load-uncertain')
+            self.assertEqual(intent['image_id'], self.image_id)
+            self.assertFalse(intent['image_loaded'])
+            self.assertFalse((attempt / 'outcome.json').exists())
+
+    def test_load_deadline_before_docker_dispatch(self):
+        self.assert_load_deadline(before_dispatch=True)
+
+    def test_load_deadline_after_docker_command(self):
+        self.assert_load_deadline(before_dispatch=False)
 
     def test_load_records_allowlisted_docker_failure_without_raw_output(self):
         with TemporaryDirectory(dir=Path.home()) as temporary:
