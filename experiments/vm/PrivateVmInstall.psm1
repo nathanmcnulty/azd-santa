@@ -15,17 +15,17 @@ $files = @('private_install.py', 'private_install_transport.py', 'bootstrap-host
     'https_edge.py', 'prepare_https_proxy.py', 'caddy.lock.json')
 
 function Invoke-PrivateAzd {
-    param([string[]]$Arguments, [switch]$Json)
+    param([string[]]$Arguments, [switch]$Json, [switch]$SingleDocument)
     $value = & azd --cwd $PSScriptRoot @Arguments 2>$null
     if ($LASTEXITCODE) { throw 'Selected azd environment operation failed.' }
-    if ($Json) { try { ($value -join "`n") | ConvertFrom-Json -AsHashtable } catch { throw 'Selected azd response was not complete JSON.' } }
+    if ($Json) { try { ($value -join "`n") | ConvertFrom-Json -AsHashtable -NoEnumerate:$SingleDocument } catch { throw 'Selected azd response was not complete JSON.' } }
 }
 
 function Invoke-PrivateAzure {
-    param([string[]]$Arguments)
+    param([string[]]$Arguments, [switch]$SingleDocument)
     $value = & az @Arguments --only-show-errors -o json 2>$null
     if ($LASTEXITCODE) { throw 'Selected Azure operation did not return a confirmed result.' }
-    try { ($value -join "`n") | ConvertFrom-Json -AsHashtable } catch { throw 'Selected Azure response was not complete JSON; inspect same operation.' }
+    try { ($value -join "`n") | ConvertFrom-Json -AsHashtable -NoEnumerate:$SingleDocument } catch { throw 'Selected Azure response was not complete JSON; inspect same operation.' }
 }
 
 function New-ProvisioningPublicKey {
@@ -56,6 +56,144 @@ function Assert-PrivateProvisionedVmOutputs {
             throw 'Authoritative provisioned VM outputs missing/mismatched.'
         }
     }
+}
+
+function Read-PrivateVmStatusFile([string]$Path, [int]$Limit) {
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a regular local evidence file.'
+    }
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+    try {
+        if ($stream.Length -lt 1 -or $stream.Length -gt $Limit) { throw 'Invalid local evidence size.' }
+        $bytes = [byte[]]::new([int]$stream.Length)
+        $stream.ReadExactly($bytes)
+        [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+    } finally { $stream.Dispose() }
+}
+
+function Test-PrivateVmSavedEvidence([hashtable]$Values, [hashtable]$Target) {
+    $bindingDocument = $null; $document = $null
+    try {
+        $directory = Get-PrivateEnvironmentDirectory $Target.EnvironmentName
+        $path = $Values['SANTA_OPERATOR_BINDING_PATH']
+        if ($path -isnot [string] -or [IO.Path]::GetFullPath($path) -cne $path -or
+            [IO.Path]::GetDirectoryName($path) -cne $directory -or
+            [IO.Path]::GetFileName($path) -cnotmatch '\Aoperator-binding-([a-f0-9]{32})\.json\z') { return $false }
+        $receiptPath = Join-Path $directory "installation-$($Matches[1]).json"
+        # Check the same parent path restrictions as the binding writer.
+        Assert-SantaPrivateDestination (Join-Path $directory ('status-path-check-' + [guid]::NewGuid().ToString('N')))
+        $bindingDocument = [Text.Json.JsonDocument]::Parse((Read-PrivateVmStatusFile $path 4096))
+        $binding = @{}
+        foreach ($property in $bindingDocument.RootElement.EnumerateObject()) {
+            $binding.Add($property.Name, $property.Value.GetString())
+        }
+        Assert-SantaSetupBinding $binding
+        if (-not $binding.ComposePath.StartsWith('/var/lib/azd-santa-qualification/', [StringComparison]::Ordinal)) { return $false }
+        foreach ($key in $Target.Keys) {
+            if ($binding[$key] -cne $Target[$key]) { return $false }
+        }
+        $document = [Text.Json.JsonDocument]::Parse((Read-PrivateVmStatusFile $receiptPath 16384))
+        $receipt = Read-SantaInstallationReceipt $document.RootElement $Values['SANTA_VM_DEPLOYMENT_ID']
+        foreach ($key in $binding.Keys) {
+            if ($binding[$key] -cne $receipt[$key]) { return $false }
+        }
+        return $true
+    } catch { return $false }
+    finally {
+        if ($bindingDocument) { $bindingDocument.Dispose() }
+        if ($document) { $document.Dispose() }
+    }
+}
+
+function Get-PrivateVmStatus {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$EnvironmentName)
+
+    $ErrorActionPreference = 'Stop'
+    $result = [pscustomobject][ordered]@{
+        Check = 'azd-environment'
+        PowerState = 'unknown'
+        Allocation = 'unknown'
+        SavedEvidence = 'unconfirmed'
+        NextStep = 'Check the selected nested environment and its ARM deployment in Azure before taking action.'
+        Limits = 'Management snapshot and saved local evidence only. Guest and Santa health unverified. Disks and public IPs may still incur charges.'
+    }
+    try {
+        if ($EnvironmentName -cnotmatch '\A[a-z0-9][a-z0-9-]{1,31}\z') { return $result }
+        $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $EnvironmentName, '--output', 'json') -Json -SingleDocument
+        $idPattern = '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z'
+        if ($values -isnot [hashtable]) { return $result }
+        $subscription = $values['AZURE_SUBSCRIPTION_ID']
+        $tenant = $values['AZURE_TENANT_ID']
+        if ($values['AZURE_ENV_NAME'] -isnot [string] -or
+            $values['AZURE_ENV_NAME'] -cne $EnvironmentName -or $subscription -isnot [string] -or
+            $subscription -notmatch $idPattern -or
+            ($values.ContainsKey('AZURE_TENANT_ID') -and ($tenant -isnot [string] -or $tenant -notmatch $idPattern))) {
+            return $result
+        }
+
+        $result.Check = 'azd-deployment-outputs'
+        $group = "rg-azd-santa-vm-$EnvironmentName"
+        $deploymentId = $values['SANTA_VM_DEPLOYMENT_ID']
+        $deploymentPrefix = "/subscriptions/$($subscription.ToLowerInvariant())"
+        if ($deploymentId -isnot [string] -or $deploymentId -cnotmatch
+            "\A$deploymentPrefix/(?:(resourceGroups/$group)/)?providers/Microsoft\.Resources/deployments/([A-Za-z0-9_.()-]{1,64})\z" -or
+            $Matches[2] -in @('.', '..') -or $Matches[2].StartsWith('-')) { return $result }
+        $deploymentName = $Matches[2]
+        $scope = if ($Matches[1]) { @('group', 'show', '--resource-group', $group) } else { @('sub', 'show') }
+        $expected = @{
+            SubscriptionId = $subscription; ResourceGroup = $group; VmName = 'vm-santa-lab'
+            VmId = "$deploymentPrefix/resourceGroups/$group/providers/Microsoft.Compute/virtualMachines/vm-santa-lab"
+            VmInstanceId = $values['SANTA_VM_INSTANCE_ID']
+        }
+        if ($expected.VmInstanceId -isnot [string] -or $expected.VmInstanceId -notmatch $idPattern) { return $result }
+        Assert-PrivateProvisionedVmOutputs $values $expected
+
+        $result.Check = 'azure-target'
+        $readTarget = { param($Arguments) Invoke-PrivateAzure -Arguments $Arguments -SingleDocument }
+        $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $subscription -EnvironmentName $EnvironmentName `
+            -ReadAzure $readTarget -StrictIdentity -ExpectedTenantId $tenant
+        Assert-PrivateProvisionedVmOutputs $values $target
+
+        $result.Check = 'azure-deployment'
+        $deployment = Invoke-PrivateAzure (@('deployment') + $scope + @('--subscription', $target.SubscriptionId, '--name', $deploymentName)) -SingleDocument
+        if ($deployment -isnot [hashtable] -or $deployment['id'] -isnot [string] -or $deployment['id'] -ine $deploymentId -or
+            $deployment['properties'] -isnot [hashtable]) { return $result }
+        $properties = $deployment['properties']
+        if ($properties['provisioningState'] -isnot [string] -or $properties['provisioningState'] -cne 'Succeeded' -or
+            $properties['outputs'] -isnot [hashtable]) { return $result }
+        foreach ($key in @('AZURE_RESOURCE_GROUP', 'SANTA_VM_NAME', 'SANTA_VM_RESOURCE_ID', 'SANTA_VM_INSTANCE_ID', 'SANTA_VM_DEPLOYMENT_ID')) {
+            $output = $properties['outputs'][$key]
+            if ($output -isnot [hashtable]) { return $result }
+            $value = $output['value']
+            if ($value -isnot [string] -or $value -ine $values[$key]) { return $result }
+        }
+        $result.Check = 'azure-instance-view'
+        $view = Invoke-PrivateAzure @('vm', 'get-instance-view', '--subscription', $target.SubscriptionId,
+            '--resource-group', $target.ResourceGroup, '--name', $target.VmName) -SingleDocument
+        if ($view -isnot [hashtable] -or $view['id'] -isnot [string] -or $view['id'] -ine $target.VmId -or
+            $view['vmId'] -isnot [string] -or $view['vmId'] -ine $target.VmInstanceId) { return $result }
+        if (Test-PrivateVmSavedEvidence $values $target) { $result.SavedEvidence = 'matching-local-receipt-and-binding' }
+        if ($view['instanceView'] -isnot [hashtable]) { return $result }
+        $statuses = $view['instanceView']['statuses']
+        if ($statuses -isnot [array] -or @($statuses | Where-Object {
+            $_ -isnot [hashtable] -or $_['code'] -isnot [string] -or $_['code'] -notmatch '\A[^\s]+\z'
+        }).Count) { return $result }
+        $power = @($statuses | Where-Object { $_['code'] -like 'PowerState/*' })
+        if ($power.Count -ne 1) { return $result }
+        switch -CaseSensitive ($power[0]['code']) {
+            'PowerState/deallocated' { $result.PowerState = 'deallocated'; $result.Allocation = 'deallocated' }
+            'PowerState/stopped' { $result.PowerState = 'stopped'; $result.Allocation = 'allocated' }
+            'PowerState/running' { $result.PowerState = 'running'; $result.Allocation = 'allocated' }
+            default { return $result }
+        }
+        $result.Check = 'verified'
+        $result.NextStep = 'Use this snapshot to check whether compute is deallocated. Preserve the selected deployment and local evidence for installation follow-up.'
+    } catch {
+        # The check field names the failed stage without exposing CLI or local data.
+    }
+    $result
 }
 
 function Assert-PrivateOperatorHttps {
@@ -365,4 +503,4 @@ function Invoke-PrivateVmAzdHook {
     Write-Host 'Private backend initialized and binding recorded. Native HTTPS/browser/MFA acceptance remains pending.'
 }
 
-Export-ModuleMember -Function Invoke-PrivateVmAzdHook, Invoke-PrivateVmOperatorSetup, Get-PrivateVmHeldHttpsReadiness, Invoke-PrivateVmHeldCertificateTrial
+Export-ModuleMember -Function Get-PrivateVmStatus, Invoke-PrivateVmAzdHook, Invoke-PrivateVmOperatorSetup, Get-PrivateVmHeldHttpsReadiness, Invoke-PrivateVmHeldCertificateTrial

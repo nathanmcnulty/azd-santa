@@ -99,22 +99,43 @@ function Read-SantaAzureSelection {
     catch { throw (New-SantaAzureSelectionFailure $Arguments[0]) }
 }
 
+function Assert-SantaSelectionStrings($Response, [string[]]$Fields, [string]$Check) {
+    foreach ($field in $Fields) {
+        if ($Response -isnot [hashtable] -or $Response[$field] -isnot [string]) {
+            throw (New-SantaAzureSelectionFailure $Check)
+        }
+    }
+}
+
 function Get-SantaPrivateVmDeploymentTarget {
     [CmdletBinding()]
     param([Parameter(Mandatory)][guid]$SubscriptionId,
-        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName, [scriptblock]$ReadAzure)
+        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName, [scriptblock]$ReadAzure,
+        [switch]$StrictIdentity, [string]$ExpectedTenantId)
     $read = if ($ReadAzure) { $ReadAzure } else { { param($Arguments) Invoke-SantaSetupAzJson -Arguments $Arguments } }
     $b = @{ SubscriptionId = $SubscriptionId.ToString(); EnvironmentName = $EnvironmentName
         ResourceGroup = "rg-azd-santa-vm-$EnvironmentName"; VmName = 'vm-santa-lab' }
     $b.VmId = "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)/providers/Microsoft.Compute/virtualMachines/$($b.VmName)"
     $account = Read-SantaAzureSelection $read @('account', 'show', '--subscription', $b.SubscriptionId)
+    if ($StrictIdentity) { Assert-SantaSelectionStrings $account @('id', 'tenantId', 'state') 'account' }
+    if ($ExpectedTenantId -and $account.tenantId -ine $ExpectedTenantId) {
+        throw (New-SantaAzureSelectionFailure 'account')
+    }
     $guidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     if ($account.id -ine $b.SubscriptionId -or $account.tenantId -cnotmatch $guidPattern -or $account.state -cne 'Enabled') { throw (New-SantaAzureSelectionFailure 'account') }
     $group = Read-SantaAzureSelection $read @('group', 'show', '--subscription', $b.SubscriptionId, '--name', $b.ResourceGroup)
+    if ($StrictIdentity) {
+        Assert-SantaSelectionStrings $group @('id') 'group'
+        Assert-SantaSelectionStrings $group['tags'] @('azd-solution', 'purpose', 'azd-env-name') 'group'
+    }
     if ($group.id -ine "/subscriptions/$($b.SubscriptionId)/resourceGroups/$($b.ResourceGroup)" -or
         $group.tags.'azd-solution' -cne 'azd-santa' -or $group.tags.purpose -cne 'synthetic-vm-lab' -or
         $group.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'group') }
     $vm = Read-SantaAzureSelection $read @('vm', 'show', '--subscription', $b.SubscriptionId, '--resource-group', $b.ResourceGroup, '--name', $b.VmName)
+    if ($StrictIdentity) {
+        Assert-SantaSelectionStrings $vm @('id', 'vmId', 'provisioningState') 'vm'
+        Assert-SantaSelectionStrings $vm['tags'] @('azd-solution', 'purpose', 'azd-env-name') 'vm'
+    }
     if ($vm.id -ine $b.VmId -or $vm.vmId -cnotmatch $guidPattern -or $vm.provisioningState -cne 'Succeeded' -or
         $vm.tags.'azd-solution' -cne 'azd-santa' -or $vm.tags.purpose -cne 'synthetic-vm-lab' -or
         $vm.tags.'azd-env-name' -cne $b.EnvironmentName) { throw (New-SantaAzureSelectionFailure 'vm') }
@@ -141,6 +162,22 @@ function Assert-SantaReceiptFields {
         if ($property.Name -cnotin $Names -or -not $seen.Add($property.Name)) { throw 'Unexpected or duplicate receipt field.' }
     }
     if ($seen.Count -ne $Names.Count) { throw 'Incomplete installation receipt.' }
+}
+
+function Read-SantaInstallationReceipt {
+    param([Text.Json.JsonElement]$Receipt, [string]$DeploymentId)
+    Assert-SantaReceiptFields $Receipt @('schemaVersion', 'scope', 'state', 'deploymentId', 'outputs')
+    if ($receipt.GetProperty('schemaVersion').GetInt32() -ne 1 -or
+        $receipt.GetProperty('scope').GetString() -cne 'azd-santa-backend-installation' -or
+        $receipt.GetProperty('state').GetString() -cne 'installed' -or
+        $receipt.GetProperty('deploymentId').GetString() -cne $DeploymentId) { throw 'Selected installation is not ready.' }
+    $fields = @('TenantId', 'SubscriptionId', 'EnvironmentName', 'ResourceGroup', 'VmName', 'VmId',
+        'VmInstanceId', 'ImageId', 'ComposePath', 'ComposeSha256', 'Origin')
+    $outputs = $receipt.GetProperty('outputs'); Assert-SantaReceiptFields $outputs $fields
+    $binding = [ordered]@{}
+    foreach ($field in $fields) { $binding[$field] = $outputs.GetProperty($field).GetString() }
+    Assert-SantaSetupBinding $binding
+    $binding
 }
 
 function New-SantaOperatorDeploymentBinding {
@@ -175,18 +212,7 @@ function New-SantaOperatorDeploymentBinding {
         } finally { $stream.Dispose() }
         if ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes)) -cne $ExpectedReceiptSha256) { throw 'Installation receipt changed.' }
         $document = [Text.Json.JsonDocument]::Parse([Text.UTF8Encoding]::new($false, $true).GetString($bytes))
-        $receipt = $document.RootElement
-        Assert-SantaReceiptFields $receipt @('schemaVersion', 'scope', 'state', 'deploymentId', 'outputs')
-        if ($receipt.GetProperty('schemaVersion').GetInt32() -ne 1 -or
-            $receipt.GetProperty('scope').GetString() -cne 'azd-santa-backend-installation' -or
-            $receipt.GetProperty('state').GetString() -cne 'installed' -or
-            $receipt.GetProperty('deploymentId').GetString() -cne $DeploymentId) { throw 'Selected installation is not ready.' }
-        $fields = @('TenantId', 'SubscriptionId', 'EnvironmentName', 'ResourceGroup', 'VmName', 'VmId',
-            'VmInstanceId', 'ImageId', 'ComposePath', 'ComposeSha256', 'Origin')
-        $outputs = $receipt.GetProperty('outputs'); Assert-SantaReceiptFields $outputs $fields
-        $binding = [ordered]@{}
-        foreach ($field in $fields) { $binding[$field] = $outputs.GetProperty($field).GetString() }
-        Assert-SantaSetupBinding $binding
+        $binding = Read-SantaInstallationReceipt $document.RootElement $DeploymentId
         if ($binding.TenantId -cne $TenantId.ToString() -or $binding.SubscriptionId -cne $SubscriptionId.ToString() -or
             $binding.EnvironmentName -cne $EnvironmentName -or
             -not $binding.ComposePath.StartsWith('/var/lib/azd-santa-qualification/', [StringComparison]::Ordinal)) { throw 'Installation output selection mismatch.' }
@@ -468,4 +494,4 @@ function Send-SantaSetupRunCommand {
     finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
 }
 
-Export-ModuleMember -Function Assert-SantaSetupBinding, New-SantaSetupTransportRequest, Send-SantaSetupRunCommand, New-SantaOperatorDeploymentBinding, Complete-SantaBackendInstallation, Get-SantaPrivateVmDeploymentTarget
+Export-ModuleMember -Function Read-SantaInstallationReceipt, Assert-SantaSetupBinding, New-SantaSetupTransportRequest, Send-SantaSetupRunCommand, New-SantaOperatorDeploymentBinding, Complete-SantaBackendInstallation, Get-SantaPrivateVmDeploymentTarget
