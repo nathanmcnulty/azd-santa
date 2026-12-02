@@ -78,6 +78,13 @@ function Get-StoreReviewedPriorSourceHashes {
         '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
     }
 }
+function Get-StoreReviewedParentSourceHashes {
+    # 532d39ba1f224acf66046714f062661d059a8466 changed exactly these two manifest entries.
+    $hashes=Get-StoreReviewedPriorSourceHashes
+    $hashes['BackupStoreDeployment.psm1']='8625a5fca753789059ad7a0869999fc0ba1a20bd60a4a9f95b686aa19ac8aed8'
+    $hashes['HttpsEndpoint.psm1']='d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63'
+    $hashes
+}
 function Normalize-StoreTemplateDeclarationTypes($Template) {
     foreach($sectionName in @('parameters','outputs')) {
         $sectionKey=Find-StoreExactKey $Template $sectionName
@@ -201,7 +208,8 @@ function New-SantaBackupStoreDeploymentPlan {
 function Assert-StorePlan($Plan,[string]$Python='python',[switch]$AllowReviewedPriorSources) {
     $sourceMatch=Test-StoreSourceHashesMatch $Plan.sourceHashes (Store-Sources)
     if($AllowReviewedPriorSources) {
-        $sourceMatch=$sourceMatch -or (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPriorSourceHashes))
+        $sourceMatch=$sourceMatch -or (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPriorSourceHashes)) -or
+            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedParentSourceHashes))
     }
     Assert-StoreDeployment ($Plan.scope -ceq 'independent-backup-store-deployment-plan-v1' -and $sourceMatch)
     $s=$Plan.selection;$owner=[guid]$s.OwnershipId;$suffix=$owner.ToString('N')
@@ -295,28 +303,36 @@ function New-StoreHttpHandler {
     $handler.MaxResponseHeadersLength=16
     $handler
 }
-function Send-StoreDeployment($Plan,$Template,$Parameters,[string]$AccessToken,[Net.Http.HttpMessageHandler]$Handler) {
-    $subscription=[guid]::Empty
-    Assert-StoreDeployment ([guid]::TryParseExact($Plan.selection.SubscriptionId,'D',[ref]$subscription) -and
-        $Plan.deploymentName -cmatch '^santa-backup-[a-f0-9]{32}$' -and $AccessToken -cmatch '^[A-Za-z0-9._~+/=-]{40,16384}$')
-    $uri="https://management.azure.com/subscriptions/$($subscription.ToString())/providers/Microsoft.Resources/deployments/$($Plan.deploymentName)?api-version=2025-04-01"
-    $body=Store-Json @{location=$Plan.selection.Location;properties=@{mode='Incremental';template=$Template;parameters=$Parameters.parameters}}
-    Assert-StoreDeployment ([Text.Encoding]::UTF8.GetByteCount($body) -le 262144)
-    if($null -eq $Handler) { $Handler=New-StoreHttpHandler }
-    $client=[Net.Http.HttpClient]::new($Handler,$true);$client.Timeout=[Threading.Timeout]::InfiniteTimeSpan
-    $cancel=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(60))
-    $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Put,$uri);$response=$null
+function Send-StoreDeployment($Plan,$Template,$Parameters,[string]$AccessToken,[ref]$SubmissionAttempted,[Net.Http.HttpMessageHandler]$Handler) {
+    $client=$cancel=$request=$response=$null
     try {
+        $subscription=[guid]::Empty
+        Assert-StoreDeployment ([guid]::TryParseExact($Plan.selection.SubscriptionId,'D',[ref]$subscription) -and
+            $Plan.deploymentName -cmatch '^santa-backup-[a-f0-9]{32}$' -and $AccessToken -cmatch '^[A-Za-z0-9._~+/=-]{40,16384}$')
+        $uri="https://management.azure.com/subscriptions/$($subscription.ToString())/providers/Microsoft.Resources/deployments/$($Plan.deploymentName)?api-version=2025-04-01"
+        $body=Store-Json @{location=$Plan.selection.Location;properties=@{mode='Incremental';template=$Template;parameters=$Parameters.parameters}}
+        Assert-StoreDeployment ([Text.Encoding]::UTF8.GetByteCount($body) -le 262144)
+        if($null -eq $Handler) { $Handler=New-StoreHttpHandler }
+        $client=[Net.Http.HttpClient]::new($Handler,$true);$client.Timeout=[Threading.Timeout]::InfiniteTimeSpan
+        $cancel=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(60))
+        $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Put,$uri)
         $request.Version=[Version]::new(1,1);$request.VersionPolicy=[Net.Http.HttpVersionPolicy]::RequestVersionExact
         $request.Headers.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$AccessToken)
         $request.Content=[Net.Http.StringContent]::new($body,[Text.Encoding]::UTF8,'application/json')
         # One application send. No retry, redirect, proxy, response URL or body
         # consumption. A timeout/cancel does not cancel accepted ARM work.
+        $SubmissionAttempted.Value=$true
         $response=$client.SendAsync($request,[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$cancel.Token).GetAwaiter().GetResult()
         [int]$response.StatusCode
-    } catch { throw 'Deployment submission failed or is unknown; preserve intent and Observe the exact named deployment. Never retry PUT.' }
-    finally {
-        if($response){$response.Dispose()};$request.Dispose();$cancel.Dispose();$client.Dispose();$AccessToken=$null
+    } catch {
+        if(-not $SubmissionAttempted.Value) { throw 'Deployment submission preparation failed before SendAsync.' }
+        throw 'Deployment submission failed or is unknown; preserve intent and Observe the exact named deployment. Never retry PUT.'
+    } finally {
+        if($response){$response.Dispose()}
+        if($request){$request.Dispose()}
+        if($cancel){$cancel.Dispose()}
+        if($client){$client.Dispose()}
+        $AccessToken=$null
     }
 }
 function Observe-StoreDeployment($Plan,[string]$Directory,[string]$Python='python',[switch]$AllowReviewedPriorSources) {
@@ -425,14 +441,20 @@ function Invoke-SantaBackupStoreDeployment {
         $token=$null
         throw "Independent backup-store Apply preflight failed. No deployment submission was attempted. Preserve '$StateDirectory' and inspect prerequisites."
     }
+    $submissionAttempted=$false
     try {
-        try { $status=Send-StoreDeployment $plan $compiled $parameters $token } finally { $token=$null }
+        try { $status=Send-StoreDeployment $plan $compiled $parameters $token ([ref]$submissionAttempted) } finally { $token=$null }
         Write-StoreRecord (Join-Path $StateDirectory 'submission.json') @{statusCode=$status}
         Assert-StoreDeployment ($status -in @(200,201,202))
         $observed=Observe-StoreDeployment $plan $StateDirectory $Python
         [ordered]@{scope='independent-backup-store-apply-result-v1';stateDirectory=$StateDirectory
             deploymentId=$observed.deploymentId;state=$observed.state;selection=$observed.selection
-            cloudWriteAttempted=$true;retentionProven=$false;restoreAccepted=$false}
-    } catch { throw "Independent backup-store Apply failed or is unknown. Preserve '$StateDirectory'; never replay Apply. Observe that exact state directory; missing deployment or policy/provider gaps require inspection, not reinitialization." }
+            cloudWriteAttempted=$submissionAttempted;retentionProven=$false;restoreAccepted=$false}
+    } catch {
+        if(-not $submissionAttempted) {
+            throw "Independent backup-store Apply submission preparation failed. No deployment submission was attempted. Preserve '$StateDirectory'; never replay Apply."
+        }
+        throw "Independent backup-store Apply failed or is unknown. Preserve '$StateDirectory'; never replay Apply. Observe that exact state directory; missing deployment or policy/provider gaps require inspection, not reinitialization."
+    }
 }
 Export-ModuleMember -Function New-SantaBackupStoreDeploymentPlan,Invoke-SantaBackupStoreDeployment

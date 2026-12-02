@@ -3,6 +3,10 @@ BeforeDiscovery { Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'e
 Describe 'Fresh independent backup-store creation orchestration' {
     InModuleScope BackupStoreDeployment {
         BeforeAll {
+            . (Join-Path $PSScriptRoot 'fixtures/backup-store/TransportStub.ps1')
+            $script:sendStoreDeployment=${function:Send-StoreDeployment}
+            # Generated offline by New-SantaBackupStoreDeploymentPlan from git archive 532d39b.
+            $script:parentPlanPath=Join-Path $PSScriptRoot 'fixtures/backup-store/plan-532d39b.json'
             $script:selectionArgs=@{TenantId='55555555-5555-4555-8555-555555555555';SubscriptionId='11111111-1111-4111-8111-111111111111'
                 Location='westus2';SourceEnvironment='source';SourceVmInstanceId='33333333-3333-4333-8333-333333333333'}
             function New-StoreTemplateFixture {
@@ -98,6 +102,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Mock Get-StoreSubmissionToken { 'x'*64 }
             Mock Send-StoreDeployment {
                 Test-Path (Join-Path $script:directory 'intent.json') | Should -BeTrue
+                $SubmissionAttempted.Value=$true
                 202
             }
             Mock Get-StoreCreationPreflight { $script:preflight }
@@ -187,13 +192,19 @@ Describe 'Fresh independent backup-store creation orchestration' {
             $typeAlias.parameters.location=$typeDeclaration
             { Assert-StoreTemplateMatches $script:submittedTemplate $typeAlias } | Should -Throw
         }
-        It 'accepts the exact reviewed prior source manifest only for Observe and keeps the persisted plan hash strict' {
+        It 'accepts the exact <revision> source manifest only for Observe and keeps the persisted plan hash strict' -ForEach @(
+            @{revision='earlier reviewed'},@{revision='532d39b'}
+        ) {
             function New-TestHistoricalState([string]$Directory,[bool]$WrongPlanHash) {
                 $null=New-Item -ItemType Directory -Path $Directory
-                $plan=New-SantaBackupStoreDeploymentPlan @script:selectionArgs
-                $plan.sourceHashes=Get-StoreReviewedPriorSourceHashes
-                $planPath=Join-Path $Directory 'plan.json'
-                Write-StoreRecord $planPath $plan
+                if($revision -ceq '532d39b') {
+                    $plan=Read-StoreRecord $script:parentPlanPath
+                } else {
+                    $plan=New-SantaBackupStoreDeploymentPlan @script:selectionArgs
+                    $plan.sourceHashes=Get-StoreReviewedPriorSourceHashes
+                }
+                { Assert-StorePlan $plan } | Should -Throw
+                Write-StoreRecord (Join-Path $Directory 'plan.json') $plan
                 $templatePath=Join-Path $Directory 'template.json'
                 Write-StoreRecord $templatePath $script:submittedTemplate
                 $parameters=[ordered]@{parameters=[ordered]@{
@@ -224,6 +235,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             catch { $failure=$_.Exception.Message }
             $failure | Should -BeOfType [string]
             $failure | Should -Match 'No submission was attempted'
+            Should -Invoke Invoke-StoreAzure -Times 0 -Exactly
 
             $goodDirectory=Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             New-TestHistoricalState $goodDirectory $false
@@ -237,8 +249,11 @@ Describe 'Fresh independent backup-store creation orchestration' {
             $plan=New-SantaBackupStoreDeploymentPlan @script:selectionArgs
             $plan.sourceHashes=Get-StoreReviewedPriorSourceHashes
             { Assert-StorePlan $plan } | Should -Throw
-            $plan.sourceHashes['../backup-store/store.bicep']='0000000000000000000000000000000000000000000000000000000000000000'
+            $parentPlan=Read-StoreRecord $script:parentPlanPath
+            $plan.sourceHashes['HttpsEndpoint.psm1']=$parentPlan.sourceHashes['HttpsEndpoint.psm1']
             { Assert-StorePlan $plan -AllowReviewedPriorSources } | Should -Throw
+            $parentPlan.sourceHashes['../backup-store/store.bicep']='0'*64
+            { Assert-StorePlan $parentPlan -AllowReviewedPriorSources } | Should -Throw
         }
         It 'fails closed on unavailable, denied or REST-envelope template exports' -ForEach @(
             @{fault='denied'},@{fault='missing'},@{fault='rest-envelope'}
@@ -267,10 +282,29 @@ Describe 'Fresh independent backup-store creation orchestration' {
             { Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory } | Should -Throw '*No submission was attempted*'
             $script:selectionReadCount | Should -Be 1
         }
-        It 'keeps unknown submission intent and never replays Apply; Observe only reads its exact deployment' {
+        It 'reports preparation failure after intent persistence with zero sends and rejects replay' {
+            $script:handler=[SantaStoreTransportFixture.Handler]::new()
             Mock Send-StoreDeployment {
                 Test-Path (Join-Path $script:directory 'intent.json') | Should -BeTrue
-                throw 'simulated submission uncertainty'
+                & $script:sendStoreDeployment $Plan $Template $Parameters 'bad-token' $SubmissionAttempted $script:handler
+            }
+            $statePath=[WildcardPattern]::Escape($script:directory)
+            { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } |
+                Should -Throw -ExpectedMessage "*preparation failed. No deployment submission was attempted. Preserve '$statePath'; never replay Apply.*"
+            Test-Path (Join-Path $script:directory 'intent.json') | Should -BeTrue
+            Test-Path (Join-Path $script:directory 'submission.json') | Should -BeFalse
+            { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } | Should -Throw
+            $script:handler.Calls | Should -Be 0
+            $script:handler.Dispose()
+            Should -Invoke Send-StoreDeployment -Times 1 -Exactly
+            Should -Invoke Invoke-StoreAzure -Times 0 -Exactly -ParameterFilter { $Arguments[2] -in @('show','export') }
+        }
+        It 'keeps unknown submission intent and never replays Apply; Observe only reads its exact deployment' {
+            $script:handler=[SantaStoreTransportFixture.Handler]::new()
+            $script:handler.Fail=$true
+            Mock Send-StoreDeployment {
+                Test-Path (Join-Path $script:directory 'intent.json') | Should -BeTrue
+                & $script:sendStoreDeployment $Plan $Template $Parameters $AccessToken $SubmissionAttempted $script:handler
             }
             $statePath=[WildcardPattern]::Escape($script:directory)
             { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } |
@@ -280,6 +314,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } | Should -Throw
             $result=Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory
             $result.state | Should -BeExactly 'Succeeded';$result.cloudWrite | Should -BeFalse
+            $script:handler.Calls | Should -Be 1
             Should -Invoke Send-StoreDeployment -Times 1 -Exactly
         }
         It 'reports an unsubmitted attempt when <fault> fails' -ForEach @(
