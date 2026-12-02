@@ -4,21 +4,13 @@ Azure Developer CLI template for preparing and, in later authorized phases, depl
 
 ## Run the one-device Intune Monitor pilot
 
-If you already have Intune and one enrolled pilot Mac, start with the supplied
-trusted Intune pilot kit ZIP. Before extracting it, compare its SHA-256 with the
-trusted checksum received separately:
-
-```powershell
-Get-FileHash -LiteralPath .\santa-intune-pilot.zip -Algorithm SHA256
-```
-
-Extract the ZIP only after the hash matches. Open `START-HERE.md` in the
-extracted kit, then run its existing commands from the extracted kit root. The
-[standalone Intune quickstart](docs/deployment.md#intune-only-monitor-pilot)
-also describes the steps. Maintainers can build the ZIP using the existing
-[offline build section](docs/deployment.md#build-the-intune-only-pilot-zip-offline).
-As an alternate, use a reviewed local checkout with its vendored Santa PKG and
-verification receipt.
+If you already have Intune and one enrolled pilot Mac,
+[verify and extract the supplied pilot kit ZIP](docs/deployment.md#verify-and-extract-the-pilot-kit),
+then open `START-HERE.md` and run the pilot from the extracted folder.
+Maintainers can [build the ZIP offline](docs/deployment.md#build-the-intune-only-pilot-zip-offline).
+If you already have a reviewed checkout with the vendored Santa PKG and
+verification receipt, use the
+[standalone Intune quickstart](docs/deployment.md#intune-only-monitor-pilot).
 
 This path needs PowerShell 7.6+, the Microsoft Graph Authentication module, and
 approved Intune access. It runs without azd, Azure CLI, an Azure subscription or

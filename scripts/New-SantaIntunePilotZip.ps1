@@ -77,7 +77,7 @@ $guide = @"
 
 Source commit $commit.
 
-Extract this ZIP and use the extracted folder as the local checkout in the steps below.
+Run the pilot commands from the folder containing this guide.
 
 $($section.Value.TrimEnd())
 "@

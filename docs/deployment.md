@@ -1,20 +1,27 @@
 # Santa deployment
 
-## Intune-only Monitor pilot
+## Verify and extract the pilot kit
 
-Start with the supplied trusted Intune pilot kit ZIP. Compare its SHA-256 with
-the trusted checksum received separately before extracting it:
+Get the pilot ZIP from your maintainer. Use the exact filename and SHA-256
+they share separately through a trusted channel. In PowerShell, from the
+folder containing the ZIP, replace both placeholders and run:
 
 ```powershell
-Get-FileHash -LiteralPath .\santa-intune-pilot.zip -Algorithm SHA256
+$zipName = '<exact ZIP filename from your maintainer>'
+$expected = '<SHA-256 from your maintainer>'
+$actual = (Get-FileHash -LiteralPath (Join-Path . $zipName) -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($actual -ne $expected) { throw 'Pilot ZIP checksum mismatch.' }
 ```
 
-Extract the ZIP only after the hash matches, open `START-HERE.md`, and run the
-commands below from the extracted kit root. As an alternate, use a reviewed
-local checkout containing the vendored Santa PKG and verification receipt. In
-either case, use a supported Intune-enrolled pilot Mac (macOS 14 or later) and
-a static Entra
-security group whose sole direct member is that Mac's device object. On the
+Extract that ZIP only after the hashes match, then open `START-HERE.md`
+in the extracted folder.
+
+## Intune-only Monitor pilot
+
+Use the extracted pilot kit or a reviewed local checkout containing the
+vendored Santa PKG and verification receipt. You need a supported
+Intune-enrolled pilot Mac (macOS 14 or later) and a static Entra security
+group whose sole direct member is that Mac's device object. On the
 management host, use PowerShell 7.6+ with `Microsoft.Graph.Authentication`
 installed. The live steps require separate approval for the exact tenant,
 group, device, and delegated operator account, with the existing Graph consent
@@ -324,9 +331,9 @@ checkout's validator to check the ZIP's PKG and receipt against its lock. It
 prints the source commit, ZIP path under `out/`, and SHA-256. An existing ZIP
 is preserved. Use `-Name <name>.zip` if you need a second copy.
 
-Keep the printed source commit and SHA-256 with your handoff record. Share the
-SHA-256 separately from the ZIP so the operator can verify it with
-`Get-FileHash -Algorithm SHA256` before extracting and opening `START-HERE.md`.
+Record the source commit, exact ZIP filename, and SHA-256 from the build
+output. Share the filename and SHA-256 separately from the archive through a
+trusted channel so the operator can [verify and extract the kit](#verify-and-extract-the-pilot-kit).
 Operators can use the extracted ZIP without Git.
 
 On Linux or macOS, run these commands from the same checkout to compare ZIP
