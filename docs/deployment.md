@@ -296,3 +296,22 @@ status, doctor output, and activated Santa extension. Preserve sync and
 controlled-rule evidence as separate gates.
 
 Removing Santa requires the inverse safety order: remove any non-removable system-extension constraint as part of an approved removal profile, use the upstream-supported uninstall procedure, verify extension/package removal, and only then remove remaining template-owned profiles. Never delete unrelated Intune objects by display-name similarity.
+
+## Build the Intune-only pilot ZIP offline
+
+From the repository root in PowerShell 7.6+ with local Git (supporting
+`--no-lazy-fetch`), build from a reviewed local commit:
+
+```powershell
+./scripts/New-SantaIntunePilotZip.ps1
+```
+
+The command uses committed files at `HEAD`. To select another reviewed commit
+already present locally, pass `-Revision <commit-sha>`. The command uses this
+checkout's validator to check the ZIP's PKG and receipt against its lock. It
+prints the source commit, ZIP path under `out/`, and SHA-256. An existing ZIP
+is preserved. Use `-Name <name>.zip` if you need a second copy.
+
+Keep the printed source commit and SHA-256 with your handoff record. Share the
+SHA-256 separately from the ZIP so the operator can verify it with
+`Get-FileHash -Algorithm SHA256` before extracting and opening `START-HERE.md`.
