@@ -91,6 +91,7 @@ jobs:
 
           "$compiler" build infra/main.bicep --stdout > "$work/root.json"
           python scripts/ci/validate_root_arm.py "$work/root.json"
+          python -B -m unittest discover -s tests -p test_root_arm.py -v
 
           for entry in experiments/backup-store/main.bicep experiments/vm/infra/main.bicep; do
             printf 'Compiling %s\n' "$entry"
