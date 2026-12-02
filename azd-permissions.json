@@ -79,7 +79,7 @@
       "evidence": [
         {
           "path": "experiments/server/BackupStoreDeployment.psm1",
-          "sha256": "8625a5fca753789059ad7a0869999fc0ba1a20bd60a4a9f95b686aa19ac8aed8"
+          "sha256": "f473aa8d29d61561996a290cb50b9e85c8b1c22e9037093c503f039edb650557"
         },
         {
           "path": "experiments/server/Invoke-SantaBackupStoreDeployment.ps1",
