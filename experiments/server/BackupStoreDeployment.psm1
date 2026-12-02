@@ -93,6 +93,21 @@ function Get-StoreReviewedParentSourceHashes {
         '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
     }
 }
+function Get-StoreReviewedPreRetentionSourceHashes {
+    # Exact complete source manifest from Git revision 56733cfd44078039048edb3555ee464ff05d269b.
+    [ordered]@{
+        'BackupStoreDeployment.psm1'='f473aa8d29d61561996a290cb50b9e85c8b1c22e9037093c503f039edb650557'
+        'Invoke-SantaBackupStoreDeployment.ps1'='bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80'
+        'BackupStoreSelection.psm1'='9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b'
+        'backup_store_selection.py'='3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc'
+        'blob_retention.py'='b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b'
+        'HttpsEndpoint.psm1'='d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63'
+        'SealedSetup.psm1'='47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877'
+        '../vm/PrivateStorageEndpoint.psm1'='34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242'
+        '../backup-store/main.bicep'='a4e0e2b6e930b0f79d93ab0f77047dd962aa7bdfc99885732634857279d8e11e'
+        '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
+    }
+}
 function Normalize-StoreTemplateDeclarationTypes($Template) {
     foreach($sectionName in @('parameters','outputs')) {
         $sectionKey=Find-StoreExactKey $Template $sectionName
@@ -171,7 +186,7 @@ function Read-StoreRecord([string]$Path) {
         Assert-StoreDeployment ($stream.Length -ge 2 -and $stream.Length -le 262144)
         $bytes=[byte[]]::new([int]$stream.Length);$stream.ReadExactly($bytes)
     } finally { $stream.Dispose() }
-    ConvertFrom-Json -InputObject ([Text.UTF8Encoding]::new($false,$true).GetString($bytes)) -Depth 48 -AsHashtable -NoEnumerate
+    & $script:reader { param($Text) ConvertFrom-SantaEndpointJson $Text } ([Text.UTF8Encoding]::new($false,$true).GetString($bytes))
 }
 function Store-Sources {
     $result=[ordered]@{}
@@ -217,7 +232,8 @@ function Assert-StorePlan($Plan,[string]$Python='python',[switch]$AllowReviewedP
     $sourceMatch=Test-StoreSourceHashesMatch $Plan.sourceHashes (Store-Sources)
     if($AllowReviewedPriorSources) {
         $sourceMatch=$sourceMatch -or (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPriorSourceHashes)) -or
-            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedParentSourceHashes))
+            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedParentSourceHashes)) -or
+            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPreRetentionSourceHashes))
     }
     Assert-StoreDeployment ($Plan.scope -ceq 'independent-backup-store-deployment-plan-v1' -and $sourceMatch)
     $s=$Plan.selection;$owner=[guid]$s.OwnershipId;$suffix=$owner.ToString('N')

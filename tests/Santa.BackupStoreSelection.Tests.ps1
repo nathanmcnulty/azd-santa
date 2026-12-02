@@ -34,7 +34,7 @@ Describe 'GET-only cached backup store selection producer' {
         It 'plans without invoking CLI or accepting caller-supplied ARM facts' {
             $result=Get-SantaBackupStoreSelection @script:arguments
             $result.scope | Should -BeExactly 'backup-store-selection-plan-v1'
-            $result.urls.Count | Should -Be 15
+            $result.urls.Count | Should -Be 16
             Should -Invoke Invoke-SantaStoreCachedRead -Times 0 -Exactly
             (Get-Command Get-SantaBackupStoreSelection).Parameters.Keys | Should -Not -Contain 'Facts'
         }
@@ -43,8 +43,8 @@ Describe 'GET-only cached backup store selection producer' {
             $result.status | Should -BeExactly 'selected'
             $result.cloud_write | Should -BeFalse
             $result.retention_proven | Should -BeFalse
-            $script:reads | Should -Be 30
-            Should -Invoke Invoke-SantaStoreCachedRead -Times 32 -Exactly
+            $script:reads | Should -Be 32
+            Should -Invoke Invoke-SantaStoreCachedRead -Times 34 -Exactly
         }
         It 'starts the first Python PATH match when command discovery returns several' {
             Mock Get-Command { @(
@@ -68,12 +68,17 @@ Describe 'GET-only cached backup store selection producer' {
             { Get-SantaBackupStoreSelection @script:arguments -ReadArm } | Should -Throw '*No cloud write was attempted*'
             Should -Invoke Invoke-SantaStoreCachedRead -Times 1 -Exactly
         }
+        It 'fails closed when the selected Blob service read is denied' {
+            Mock Invoke-SantaStoreCachedRead { throw '403' } -ParameterFilter { $Arguments[4] -clike '*/blobServices/default?api-version=2025-06-01' }
+            { Get-SantaBackupStoreSelection @script:arguments -ReadArm } | Should -Throw '*No cloud write was attempted*'
+            Should -Invoke Invoke-SantaStoreCachedRead -Times 1 -Exactly -ParameterFilter { $Arguments[4] -clike '*/blobServices/default?api-version=2025-06-01' }
+        }
         It 'rejects observation drift rather than returning stale readiness' {
             Mock Invoke-SantaStoreCachedRead { param($Arguments)
                 if ($Arguments[0] -eq 'account') { return $script:fixture.context_before }
                 $script:reads++
                 $row=$script:fixture.before[$Arguments[4]] | ConvertTo-Json -Depth 48 | ConvertFrom-Json -Depth 48 -AsHashtable
-                if ($script:reads -gt 15) { $row.etag='changed' }
+                if ($script:reads -gt 16) { $row.etag='changed' }
                 $row
             }
             { Get-SantaBackupStoreSelection @script:arguments -ReadArm } | Should -Throw '*failed or is unknown*'
@@ -82,7 +87,7 @@ Describe 'GET-only cached backup store selection producer' {
             $url=$script:fixture.before.Keys | Where-Object { $_ -match '/resourceGroups/independent-backups\?' }
             $script:fixture.before[$url].tags['AZD-ENV-NAME']='foreign'
             { Get-SantaBackupStoreSelection @script:arguments -ReadArm } | Should -Throw '*failed or is unknown*'
-            $script:reads | Should -Be 30
+            $script:reads | Should -Be 32
         }
         It 'runs the separate Python bridge validation and protocol negatives' {
             $result=& $script:python -m unittest discover -s $PSScriptRoot -p test_backup_store_selection.py 2>&1
@@ -92,6 +97,13 @@ Describe 'GET-only cached backup store selection producer' {
 }
 Describe 'Backup selector reuse of cached bounded CLI reader' {
     InModuleScope BackupStoreSelection {
+        It 'rejects duplicate keys still present in cached CLI stdout before conversion' {
+            Mock Get-Command { [pscustomobject]@{Source='/fixture/az'} } -ModuleName HttpsEndpoint -ParameterFilter { $Name -eq 'az' }
+            Mock Invoke-SantaEndpointProcess { '{"properties":{"deleteRetentionPolicy":{"days":6,"days":7}}}' } -ModuleName HttpsEndpoint
+            { Invoke-SantaStoreCachedRead @('rest','--method','get','--url','https://management.azure.com/selected') } |
+                Should -Throw '*cached ARM operation failed*'
+            Should -Invoke Invoke-SantaEndpointProcess -ModuleName HttpsEndpoint -Times 1 -Exactly
+        }
         It 'passes only the selected argument array into the existing private reader' {
             Mock Invoke-SantaEndpointAzJson -ModuleName HttpsEndpoint { param($Arguments)
                 $Arguments.Count | Should -Be 7

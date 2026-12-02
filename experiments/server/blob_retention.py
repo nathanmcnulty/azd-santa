@@ -30,6 +30,8 @@ HEX = r'[a-f0-9]{64}'
 VM = r'/subscriptions/' + GUID + r'/resourceGroups/[A-Za-z0-9_.()-]{1,90}/providers/Microsoft.Compute/virtualMachines/[A-Za-z0-9_-]{1,64}'
 SUBNET = r'/subscriptions/' + GUID + r'/resourceGroups/[A-Za-z0-9_.()-]{1,90}/providers/Microsoft.Network/virtualNetworks/[A-Za-z0-9_.()-]{1,64}/subnets/[A-Za-z0-9_.()-]{1,80}'
 ACCOUNT = r'/subscriptions/' + GUID + r'/resourceGroups/[A-Za-z0-9_.()-]{1,90}/providers/Microsoft.Storage/storageAccounts/([a-z0-9]{3,24})'
+BLOB_SERVICE_SUFFIX = '/blobServices/default'
+STORAGE_ARM_API_VERSION = '2025-06-01'
 API_VERSION = '2023-11-03'
 
 
@@ -217,7 +219,19 @@ def arm_selection(arm_call, store, target):
     def get(resource, version):
         return arm_call('GET', 'https://management.azure.com'+resource+'?api-version='+version, None)
     account=get(store.blob.account_id,'2025-06-01')
-    container=get(store.blob.account_id+'/blobServices/default/containers/'+store.blob.container,'2025-06-01')
+    service_id = store.blob.account_id + BLOB_SERVICE_SUFFIX
+    service = get(service_id, STORAGE_ARM_API_VERSION)
+    def exact_fields(value):
+        need(type(value) is dict and len({key.casefold() for key in value}) == len(value))
+        return value
+    need(resource_id(exact_fields(service).get('id')) == resource_id(service_id))
+    properties = exact_fields(service.get('properties'))
+    need(properties.get('isVersioningEnabled') is True)
+    for name in ('deleteRetentionPolicy', 'containerDeleteRetentionPolicy'):
+        policy = exact_fields(properties.get(name))
+        need(policy.get('enabled') is True
+             and type(policy.get('days')) is int and policy['days'] == 7)
+    container=get(service_id+'/containers/'+store.blob.container,'2025-06-01')
     subnets={}
     for subnet_id in store.owned_subnets:
         vnet_id=subnet_id.rsplit('/subnets/',1)[0]; vnet=get(vnet_id,'2024-05-01')

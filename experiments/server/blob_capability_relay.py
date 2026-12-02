@@ -28,7 +28,7 @@ import blob_retention as blob
 
 ROOT=Path('/var/lib/azd-santa-qualification')
 ALGORITHM='RSA-OAEP-256+A256GCM'  # Existing sealed_setup OAEP/SHA256 + AESGCM pattern.
-RETENTION_SHA='b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b'
+RETENTION_SHA='5cc30d85075fb5ce7f7645267a3502fe6c054ce9033463db5cb56f8075b0ab49'
 CONTROLLER_SHA='f0a8961f64e48471eed71757805ae4e29ee080aef30c6ab9ec040eafaf443099'
 MAX_PACKET=16384
 OFFER_FIELDS={'scope','version','algorithm','offer_id','created','expires','boot_id','environment','target',

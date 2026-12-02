@@ -5,6 +5,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
         BeforeAll {
             . (Join-Path $PSScriptRoot 'fixtures/backup-store/TransportStub.ps1')
             $script:sendStoreDeployment=${function:Send-StoreDeployment}
+            $script:selectStore=(Get-Command Get-SantaBackupStoreSelection).ScriptBlock
             # Each plan was generated offline by New-SantaBackupStoreDeploymentPlan from its own git archive.
             $script:historicalPlanDirectory=Join-Path $PSScriptRoot 'fixtures/backup-store'
             $script:selectionArgs=@{TenantId='55555555-5555-4555-8555-555555555555';SubscriptionId='11111111-1111-4111-8111-111111111111'
@@ -221,7 +222,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             { Assert-StoreTemplateMatches $script:submittedTemplate $typeAlias } | Should -Throw
         }
         It 'rejects a malformed <revision> manifest digest before Observe reads Azure' -ForEach @(
-            @{revision='65de1ab'},@{revision='532d39b'}
+            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             # PowerShell's case-sensitive comparison ignores a soft hyphen.
@@ -233,7 +234,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Should -Invoke Get-SantaBackupStoreSelection -Times 0 -Exactly -ParameterFilter { $ReadArm }
         }
         It 'accepts the exact <revision> source manifest only for Observe and keeps the persisted plan hash strict' -ForEach @(
-            @{revision='65de1ab'},@{revision='532d39b'}
+            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             { Assert-StorePlan $plan } | Should -Throw
@@ -262,6 +263,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             @{source='blob_retention.py';revision='532d39b';otherRevision='65de1ab'}
             @{source='BackupStoreDeployment.psm1';revision='532d39b';otherRevision='65de1ab'}
             @{source='HttpsEndpoint.psm1';revision='532d39b';otherRevision='65de1ab'}
+            @{source='blob_retention.py';revision='56733cf';otherRevision='65de1ab'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             $otherPlan=Read-TestHistoricalPlan $otherRevision
@@ -271,6 +273,40 @@ Describe 'Fresh independent backup-store creation orchestration' {
 
             { Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory } | Should -Throw '*No submission was attempted*'
             Should -Invoke Invoke-StoreAzure -Times 0 -Exactly
+            Should -Invoke Send-StoreDeployment -Times 0 -Exactly
+        }
+        It 'uses current Blob service validation for Observe of <revision>' -ForEach @(
+            @{revision='current'},@{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+        ) {
+            $plan=if($revision -ceq 'current'){New-SantaBackupStoreDeploymentPlan @script:selectionArgs}else{Read-TestHistoricalPlan $revision}
+            New-TestHistoricalState $script:directory $plan
+            $python=if($env:SANTA_CRYPTO_PYTHON){$env:SANTA_CRYPTO_PYTHON}else{'python'}
+            $code='import sys,json;sys.path.insert(0,sys.argv[1]);from test_backup_store_selection import fixture;print(json.dumps(fixture(verifier=False,store_group=sys.argv[2],store_name=sys.argv[3],owner=sys.argv[4])))'
+            $raw=& $python -c $code $PSScriptRoot $plan.selection.BackupResourceGroupName $plan.selection.BackupStoreName $plan.selection.OwnershipId
+            if($LASTEXITCODE){throw 'Offline fixture generation failed.'}
+            $script:armFacts=($raw -join "`n") | ConvertFrom-Json -Depth 48 -AsHashtable
+            Mock Invoke-SantaStoreCachedRead -ModuleName BackupStoreSelection {
+                param($Arguments)
+                if($Arguments[0] -ceq 'account'){return $script:armFacts.context_before}
+                $Arguments[2] | Should -BeExactly 'get'
+                $script:armFacts.before[$Arguments[4]]
+            }
+            Mock Get-SantaBackupStoreSelection {
+                & $script:selectStore -TenantId $TenantId -SubscriptionId $SubscriptionId -Location $Location `
+                    -BackupResourceGroupName $BackupResourceGroupName -BackupStoreName $BackupStoreName `
+                    -OwnershipId $OwnershipId -SourceEnvironment $SourceEnvironment -SourceVmInstanceId $SourceVmInstanceId `
+                    -ReadArm:$ReadArm -Python $Python
+            }
+            $url=$script:armFacts.before.Keys | Where-Object {$_ -clike '*/blobServices/default?api-version=2025-06-01'}
+            $script:armFacts.before[$url].properties.deleteRetentionPolicy.days=6
+            { Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory -Python $python } |
+                Should -Throw '*No submission was attempted*'
+            @(Get-ChildItem -LiteralPath $script:directory -Filter 'observation-*.json').Count | Should -Be 0
+            $script:armFacts.before[$url].properties.deleteRetentionPolicy.days=7
+            $result=Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory -Python $python
+            $result.state | Should -BeExactly 'Succeeded'
+            $result.retentionProven | Should -BeFalse
+            Should -Invoke Invoke-SantaStoreCachedRead -ModuleName BackupStoreSelection -Times 4 -Exactly -ParameterFilter { $Arguments[4] -ceq $url }
             Should -Invoke Send-StoreDeployment -Times 0 -Exactly
         }
         It 'rejects arbitrary historical source changes' {
