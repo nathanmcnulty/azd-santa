@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'experiments/server'))
@@ -41,6 +42,37 @@ def fixture(*, verifier=True, **store_selection):
     before={url:arm('GET',url,None) for url in urls}
     context=dict(id=SUB,tenantId=TENANT,state='Enabled',environmentName='AzureCloud')
     return dict(intent=intent,context_before=context,context_after=copy.deepcopy(context),before=before,after=copy.deepcopy(before))
+
+
+def raw_observation_fixture():
+    """Share synthetic raw replies between the two readers without a cloud transport."""
+    from private_arm_adapter import CachedStoreObservation, Selection, decoded
+
+    facts = fixture()
+    store, targets, _ = selection.plan(facts['intent'])
+    context = json.dumps(dict(facts['context_before'], user={'type': 'user', 'name': 'synthetic'}))
+    service_url = next(url for url in facts['before'] if '/blobServices/default?' in url)
+    properties = facts['before'][service_url]['properties']
+    properties['syntheticTimestamps'] = ['2026-12-02T08:24:32.000Z', '2026-12-02T10:24:32.123456789+02:00']
+    original = {url: json.dumps(row) for url, row in facts['before'].items()}
+    # Same instant, different JSON string. Date normalization can hide this drift.
+    properties['syntheticTimestamps'][0] = '2026-12-02T08:24:32Z'
+    changed = {**original, service_url: json.dumps(facts['before'][service_url])}
+
+    def observe(replies):
+        def transport(method, url, body, token, deadline):
+            assert method == 'GET' and body is None and token is None
+            return decoded(replies[url].encode())
+
+        reader = CachedStoreObservation(Selection(TENANT, SUB, store, *targets), seconds=30,
+                                        cli=lambda args, seconds: decoded(context.encode()), transport=transport)
+        reader._deadline = time.monotonic() + 30
+        reader._context_initial = decoded(context.encode())
+        return reader._observe()['observation_sha256']
+
+    return dict(context=context, original=original, changed=changed,
+                original_hash=observe(original), changed_hash=observe(changed))
+
 
 class StoreSelection(unittest.TestCase):
     def test_matching_preexisting_store_get_only_plan_and_observation(self):
