@@ -1,9 +1,9 @@
 #Requires -Version 7.6
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
-    [Parameter(Mandatory)][string] $PackagePath,
-    [Parameter(Mandatory)][string] $PackageVerificationReceiptPath,
-    [Parameter(Mandatory)][string] $ProfileStatusPath,
+    [ValidateNotNullOrEmpty()][string] $PackagePath,
+    [ValidateNotNullOrEmpty()][string] $PackageVerificationReceiptPath,
+    [ValidateNotNullOrEmpty()][string] $ProfileStatusPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profile-status.json'),
     [Parameter(Mandatory)][string] $TenantId,
     [Parameter(Mandatory)][string] $PilotGroupId,
     [Parameter(Mandatory)][string] $ExpectedPilotGroupName,
@@ -16,6 +16,13 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
 $lock = Get-SantaLock
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $PSBoundParameters.ContainsKey('PackagePath')) {
+    $PackagePath = Join-Path $root "package/vendor/$($lock.package.assetName)"
+}
+if (-not $PSBoundParameters.ContainsKey('PackageVerificationReceiptPath')) {
+    $PackageVerificationReceiptPath = Join-Path $root "package/verification/santa-$($lock.release.tag).json"
+}
 $displayName = "Santa $($lock.release.tag) (azd-santa pilot)"
 $ownershipMarker = "azd-santa; release=$($lock.release.tag); sha256=$($lock.package.sha256)"
 

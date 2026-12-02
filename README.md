@@ -2,7 +2,18 @@
 
 Azure Developer CLI template for preparing and, in later authorized phases, deploying [North Pole Security Santa](https://github.com/northpolesec/santa) to Intune-managed macOS devices.
 
-The project will make the safe path easy: deploy Santa in Monitor mode, install the required macOS profiles before the package, verify health, and optionally add centralized telemetry plus approval-gated rules. It will not require customers to build Santa from source or operate a custom sync server for the minimum deployment.
+## Run the one-device Intune Monitor pilot
+
+If you already have Intune and one enrolled pilot Mac, start with the
+[standalone Intune quickstart](docs/deployment.md#intune-only-monitor-pilot).
+From a local checkout, preview the prerequisite profiles, apply them after
+authorization, collect fresh status for the exact Mac, then publish the pinned
+PKG and verify Monitor mode on the Mac.
+
+This path needs PowerShell 7.6+, the Microsoft Graph Authentication module, and
+approved Intune access. It runs without azd, Azure CLI, an Azure subscription or
+resource group, Defender, Workshop, sync compute, GitHub, or CI at deployment
+time.
 
 ## Proposed product shape
 
@@ -115,11 +126,9 @@ Get-Module Pester | Select-Object Name, Version, Path
 Invoke-Pester ./tests -CI
 ```
 
-After deployment, `./scripts/Test-SantaEndpoint.sh 2026.8` runs the health gates
-when the repository is present on the Mac and retains a private timestamped
-evidence bundle under `.azure/azd-santa/endpoint-evidence/`. For a remote Mac,
-use the self-contained Defender Live Response script documented in the
-[deployment guide](docs/deployment.md#remote-verification-with-defender-live-response).
+After deployment, use the [local Mac verification step](docs/deployment.md#4-verify-on-the-mac)
+to collect private health evidence. For remote verification, see the optional
+[Defender Live Response path](docs/deployment.md#remote-verification-with-defender-live-response).
 
 For repeatable AZD deployment, the same self-contained script can be published
 and assigned through Intune and published/executed through Defender Live
