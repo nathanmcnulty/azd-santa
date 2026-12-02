@@ -222,7 +222,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             { Assert-StoreTemplateMatches $script:submittedTemplate $typeAlias } | Should -Throw
         }
         It 'rejects a malformed <revision> manifest digest before Observe reads Azure' -ForEach @(
-            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'},@{revision='a26169b'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             # PowerShell's case-sensitive comparison ignores a soft hyphen.
@@ -234,7 +234,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Should -Invoke Get-SantaBackupStoreSelection -Times 0 -Exactly -ParameterFilter { $ReadArm }
         }
         It 'accepts the exact <revision> source manifest only for Observe and keeps the persisted plan hash strict' -ForEach @(
-            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+            @{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'},@{revision='a26169b'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             { Assert-StorePlan $plan } | Should -Throw
@@ -286,6 +286,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             @{source='BackupStoreDeployment.psm1';revision='532d39b';otherRevision='65de1ab'}
             @{source='HttpsEndpoint.psm1';revision='532d39b';otherRevision='65de1ab'}
             @{source='blob_retention.py';revision='56733cf';otherRevision='65de1ab'}
+            @{source='HttpsEndpoint.psm1';revision='a26169b';otherRevision='56733cf'}
         ) {
             $plan=Read-TestHistoricalPlan $revision
             $otherPlan=Read-TestHistoricalPlan $otherRevision
@@ -298,7 +299,7 @@ Describe 'Fresh independent backup-store creation orchestration' {
             Should -Invoke Send-StoreDeployment -Times 0 -Exactly
         }
         It 'uses current Blob service validation for Observe of <revision>' -ForEach @(
-            @{revision='current'},@{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'}
+            @{revision='current'},@{revision='65de1ab'},@{revision='532d39b'},@{revision='56733cf'},@{revision='a26169b'}
         ) {
             $plan=if($revision -ceq 'current'){New-SantaBackupStoreDeploymentPlan @script:selectionArgs}else{Read-TestHistoricalPlan $revision}
             New-TestHistoricalState $script:directory $plan
