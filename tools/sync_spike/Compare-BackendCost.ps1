@@ -89,7 +89,7 @@ Assert-Fields $scenario 'scenario' $scenarioFields
 foreach ($key in $scenarioFields) {
     Assert-Text $scenario[$key] "scenario.$key"
 }
-if ($scenario.currency -cnotmatch '^[A-Z]{3}$') {
+if ($scenario.currency -cnotmatch '\A[A-Z]{3}\z') {
     throw 'scenario.currency requires a three-letter uppercase currency code.'
 }
 

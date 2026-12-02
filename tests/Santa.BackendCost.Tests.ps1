@@ -111,6 +111,11 @@ Describe 'Offline backend cost worksheet' {
         { Invoke-Worksheet $worksheet } | Should -Throw '*networkOther.date*'
     }
 
+    It 'rejects a trailing newline in the currency code' {
+        $worksheet.scenario.currency = "USD`n"
+        { Invoke-Worksheet $worksheet } | Should -Throw '*scenario.currency*'
+    }
+
     It 'rejects per-backend overrides to the shared scenario' {
         $aca.region = 'eastus'
         { Invoke-Worksheet $worksheet } | Should -Throw '*backends.aca.region*'
