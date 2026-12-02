@@ -35,6 +35,32 @@ class NativeVerifierTests(unittest.TestCase):
             relay.Verifier(replace(self.selected, verifier=alias), self.capture.record)
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux private verifier filesystem')
+    def test_unsubmitted_offer_expires_at_exclusive_boundary(self):
+        created = 1_800_000_000
+        expires = created + 1800
+        with TemporaryDirectory(dir=Path.home()) as folder, \
+             patch.object(relay, 'boot', return_value='55555555-5555-4555-8555-555555555555'), \
+             patch.object(relay.blob, 'host_identity'), \
+             patch.object(relay.time, 'time', return_value=created) as clock, \
+             patch.object(relay.CachedArm, 'mint') as mint, \
+             patch.object(relay.blob.BlobHttp, 'get') as get:
+            job = relay.Verifier(self.selected, self.capture.record, root=Path(folder) / 'verifier')
+            offer = job.offer(apply=True)
+            clock.return_value = expires - 1
+            self.assertEqual(job.observe(), {'state': 'offered', 'offer': relay.b64(offer)})
+            for now in (expires, expires + 1):
+                with self.subTest(now=now):
+                    clock.return_value = now
+                    self.assertEqual(job.observe(), {'state': 'offer-expired'})
+                    with self.assertRaises(relay.blob.RetentionRejected):
+                        job.check_offer(offer)
+            mint.assert_not_called()
+            get.assert_not_called()
+            self.assertEqual((job.path / 'offer.json').read_bytes(), offer)
+            self.assertTrue((job.path / 'recipient.der').is_file())
+            self.assertFalse((job.path / 'submitted.json').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux private verifier filesystem')
     def test_only_one_read_after_issuance_and_lost_reply_is_observable(self):
         with TemporaryDirectory(dir=Path.home()) as folder:
             root = Path(folder)
@@ -67,7 +93,9 @@ class NativeVerifierTests(unittest.TestCase):
                 boot.return_value = selected_boot
                 job.receive(packet, relay.sha(offer), apply=True, transport=transport)
                 # Discard the direct response. Read durable evidence only.
-                observed = job.observe()
+                expiry = job.check_offer(offer, require_current=False)[0]['expires']
+                with patch.object(relay.time, 'time', return_value=expiry):
+                    observed = job.observe()
                 self.assertEqual(observed['state'], 'verified')
                 self.assertTrue(observed['result']['independent_bytes_verified'])
                 self.assertFalse(observed['result']['sealed_authenticated'])
@@ -89,7 +117,9 @@ class NativeVerifierTests(unittest.TestCase):
                 packet = job.seal(offer, self.capture.cap('r'))
                 with self.assertRaises(relay.blob.RetentionRejected):
                     job.receive(packet, relay.sha(offer), apply=True, transport=transport)
-                self.assertEqual(job.observe(), {'state': 'submitted-unknown'})
+                expiry = job.check_offer(offer, require_current=False)[0]['expires']
+                with patch.object(relay.time, 'time', return_value=expiry):
+                    self.assertEqual(job.observe(), {'state': 'submitted-unknown'})
                 self.assertTrue((job.path / 'download' / 'backup.sealed').exists())
                 with self.assertRaises(FileNotFoundError):
                     job.receive(packet, relay.sha(offer), apply=True, transport=transport)
