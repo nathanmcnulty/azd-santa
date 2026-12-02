@@ -59,6 +59,15 @@ Copy-Item ./tools/sync_spike/backend-cost.example.json ./out/backend-cost.json
 Assign each charge once. If a source bundles several charges in one category,
 record that in the affected categories' basis.
 
+Enter amounts as JSON numbers without a leading minus sign. Monthly charges
+and the hourly rate support up to 14 integer digits. Monthly operator hours
+support up to five. All inputs support up to four fractional places, counted
+after expanding any scientific-notation exponent and including trailing
+fractional zeros. Values outside these bounds are rejected. The bounds allow
+the sum of eight cash categories and the labor product to be calculated exactly
+with decimal arithmetic, including up to eight fractional places in labor
+and combined totals.
+
 ## Read the report
 
 The JSON report preserves the itemized inputs and lists missing cash categories.
@@ -68,8 +77,10 @@ absent, hours remain visible alongside any complete cash total. An incomparable
 row has no cash or combined total. A complete provisional row is labeled
 **provisional engineering budget only**.
 
-`equivalentComparison` reflects both operator qualification attestations. Review
-the cited evidence and check cost completeness before comparing the figures.
+`equivalentComparison` is true only when both backends are attested as
+`qualified-equivalent` and both have complete cash totals. Optional labor
+inputs have no effect on the flag. Review the cited evidence before comparing
+the figures.
 The worksheet validates the input and performs arithmetic. It does not verify
 sources, qualify a backend, rank options or select a deployment.
 

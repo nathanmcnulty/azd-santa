@@ -4,10 +4,15 @@ BeforeAll {
     $validator = Join-Path $toolDir 'Compare-BackendCost.ps1'
     $examplePath = Join-Path $toolDir 'backend-cost.example.json'
 
-    function Invoke-Worksheet($Worksheet) {
+    function Invoke-RawWorksheet([string] $Json) {
         $inputPath = Join-Path $TestDrive 'worksheet.json'
-        $Worksheet | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $inputPath
-        & $validator -Path $inputPath | ConvertFrom-Json -AsHashtable -DateKind String
+        Set-Content -LiteralPath $inputPath -Value $Json
+        & $validator -Path $inputPath
+    }
+
+    function Invoke-Worksheet($Worksheet) {
+        Invoke-RawWorksheet ($Worksheet | ConvertTo-Json -Depth 10) |
+            ConvertFrom-Json -AsHashtable -DateKind String
     }
 }
 
@@ -47,6 +52,23 @@ Describe 'Offline backend cost worksheet' {
         ($report.missingMonthlyCosts -join ',') | Should -Be 'networkIp,backup'
         $report.monthlyCashTotal | Should -BeNullOrEmpty
         $report.monthlyCashPlusLaborTotal | Should -BeNullOrEmpty
+    }
+
+    It 'requires both qualified cash totals even when labor is optional' {
+        $vm.qualification = $aca.qualification = 'qualified-equivalent'
+        $worksheet.Remove('localHourlyLaborRate')
+        foreach ($key in @($aca.monthlyCosts.Keys)) {
+            $aca.monthlyCosts[$key] = $entry.Clone()
+            $aca.monthlyCosts[$key].amount = 0
+        }
+        $result = Invoke-Worksheet $worksheet
+        $result.backends[1].monthlyCashTotal | Should -Be 0
+        $result.equivalentComparison | Should -BeTrue
+        $aca.monthlyCosts.backup = $null
+        $result = Invoke-Worksheet $worksheet
+        $result.backends[0].monthlyCashTotal | Should -Be 46
+        $result.backends[1].monthlyCashTotal | Should -BeNullOrEmpty
+        $result.equivalentComparison | Should -BeFalse
     }
 
     It 'keeps effort visible when the optional rate is absent' {
@@ -92,6 +114,55 @@ Describe 'Offline backend cost worksheet' {
     It 'rejects per-backend overrides to the shared scenario' {
         $aca.region = 'eastus'
         { Invoke-Worksheet $worksheet } | Should -Throw '*backends.aca.region*'
+    }
+
+    It 'preserves a large exact literal and supports an explicit zero in exponent notation' {
+        foreach ($key in @($vm.monthlyCosts.Keys)) {
+            $vm.monthlyCosts[$key].amount = '__ZERO__'
+        }
+        $vm.monthlyCosts.compute.amount = '__COMPUTE__'
+        $json = ($worksheet | ConvertTo-Json -Depth 10).Replace('"__COMPUTE__"', '12345678901234.56').Replace('"__ZERO__"', '0e-4')
+        $report = Invoke-RawWorksheet $json
+        $report | Should -Match '"amount": 12345678901234\.56[,\r\n]'
+        $report | Should -Match '"monthlyCashTotal": 12345678901234\.56[,\r\n]'
+        $report | Should -Match '"amount": 0(?:\.0+)?[,\r\n]'
+    }
+
+    It 'rejects literal <Literal> before conversion can round or underflow it' -TestCases @(
+        @{ Literal = '1e-400' }
+        @{ Literal = '1.23000' }
+        @{ Literal = '123000e-5' }
+        @{ Literal = '0.00000' }
+        @{ Literal = '100000000000000' }
+        @{ Literal = '100000000000000.0000' }
+    ) {
+        param($Literal)
+        $vm.monthlyCosts.compute.amount = '__COMPUTE__'
+        $json = ($worksheet | ConvertTo-Json -Depth 10).Replace('"__COMPUTE__"', $Literal)
+        { Invoke-RawWorksheet $json } | Should -Throw '*compute.amount supports at most 14 integer digits and 4 fractional places*'
+    }
+
+    It 'rejects both literal operands of the formerly underflowing labor product' {
+        $vm.monthlyOperatorHours.amount = '__HOURS__'
+        $worksheet.localHourlyLaborRate.amount = '__RATE__'
+        $json = $worksheet | ConvertTo-Json -Depth 10
+        { Invoke-RawWorksheet ($json.Replace('"__HOURS__"', '1e-20').Replace('"__RATE__"', '1e-10')) } |
+            Should -Throw '*localHourlyLaborRate.amount supports at most*'
+        { Invoke-RawWorksheet ($json.Replace('"__HOURS__"', '1e-20').Replace('"__RATE__"', '1')) } |
+            Should -Throw '*monthlyOperatorHours.amount supports at most*'
+    }
+
+    It 'reports exact cash and labor arithmetic at the numeric bounds' {
+        foreach ($key in @($vm.monthlyCosts.Keys)) {
+            $vm.monthlyCosts[$key].amount = '__CASH__'
+        }
+        $vm.monthlyOperatorHours.amount = '__HOURS__'
+        $worksheet.localHourlyLaborRate.amount = '__CASH__'
+        $json = ($worksheet | ConvertTo-Json -Depth 10).Replace('"__CASH__"', '999999999999999999e-4').Replace('"__HOURS__"', '99999.9999')
+        $report = Invoke-RawWorksheet $json
+        $report | Should -Match '"monthlyCashTotal": 799999999999999\.9992[,\r\n]'
+        $report | Should -Match '"monthlyLaborCost": 9999999989999999990\.00000001[,\r\n]'
+        $report | Should -Match '"monthlyCashPlusLaborTotal": 10000799989999999989\.99920001[,\r\n]'
     }
 
     It 'accepts the checked-in synthetic example with no complete backend total' {
