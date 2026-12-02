@@ -108,6 +108,21 @@ function Get-StoreReviewedPreRetentionSourceHashes {
         '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
     }
 }
+function Get-StoreReviewedPreStringFidelitySourceHashes {
+    # Exact complete source manifest from Git revision a26169b57d8d75b663cf55346c7ead54831d8ac3.
+    [ordered]@{
+        'BackupStoreDeployment.psm1'='45ff50a8a6e06621003b73131a38148023b41ce37a7cd1bcff66215a9974ea4b'
+        'Invoke-SantaBackupStoreDeployment.ps1'='bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80'
+        'BackupStoreSelection.psm1'='9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b'
+        'backup_store_selection.py'='4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0'
+        'blob_retention.py'='dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a'
+        'HttpsEndpoint.psm1'='9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b'
+        'SealedSetup.psm1'='47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877'
+        '../vm/PrivateStorageEndpoint.psm1'='34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242'
+        '../backup-store/main.bicep'='a4e0e2b6e930b0f79d93ab0f77047dd962aa7bdfc99885732634857279d8e11e'
+        '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
+    }
+}
 function Normalize-StoreTemplateDeclarationTypes($Template) {
     foreach($sectionName in @('parameters','outputs')) {
         $sectionKey=Find-StoreExactKey $Template $sectionName
@@ -233,7 +248,8 @@ function Assert-StorePlan($Plan,[string]$Python='python',[switch]$AllowReviewedP
     if($AllowReviewedPriorSources) {
         $sourceMatch=$sourceMatch -or (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPriorSourceHashes)) -or
             (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedParentSourceHashes)) -or
-            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPreRetentionSourceHashes))
+            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPreRetentionSourceHashes)) -or
+            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPreStringFidelitySourceHashes))
     }
     Assert-StoreDeployment ($Plan.scope -ceq 'independent-backup-store-deployment-plan-v1' -and $sourceMatch)
     $s=$Plan.selection;$owner=[guid]$s.OwnershipId;$suffix=$owner.ToString('N')

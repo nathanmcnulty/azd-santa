@@ -61,7 +61,7 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         }
       ]
     },
@@ -81,7 +81,7 @@
         { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/BackupStoreDeployment.psm1",
-          "sha256": "45ff50a8a6e06621003b73131a38148023b41ce37a7cd1bcff66215a9974ea4b"
+          "sha256": "3006fb30f55297d827520f55a0231a6c52e25aa54dc2cc7a967368b886c9cf20"
         },
         {
           "path": "experiments/server/Invoke-SantaBackupStoreDeployment.ps1",
@@ -89,11 +89,11 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",
-          "sha256": "9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b"
+          "sha256": "218dff5fd7a95668a40a299ab92f745ba99ba002fedb520eb3dcb0a4310c346e"
         },
         {
           "path": "experiments/backup-store/main.bicep",
@@ -131,7 +131,7 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         }
       ]
     },
@@ -214,7 +214,7 @@
         },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",
-          "sha256": "9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b"
+          "sha256": "218dff5fd7a95668a40a299ab92f745ba99ba002fedb520eb3dcb0a4310c346e"
         },
         {
           "path": "experiments/server/backup_store_selection.py",
@@ -222,7 +222,7 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         }
       ]
     },
@@ -388,7 +388,7 @@
       "evidence": [
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         },
         {
           "path": "experiments/server/New-SantaHttpsCandidate.ps1",
