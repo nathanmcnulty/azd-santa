@@ -2,8 +2,18 @@
 
 ## Intune-only Monitor pilot
 
-Use a local checkout with the vendored Santa PKG and verification receipt, a
-supported Intune-enrolled pilot Mac (macOS 14 or later), and a static Entra
+Start with the supplied trusted Intune pilot kit ZIP. Compare its SHA-256 with
+the trusted checksum received separately before extracting it:
+
+```powershell
+Get-FileHash -LiteralPath .\santa-intune-pilot.zip -Algorithm SHA256
+```
+
+Extract the ZIP only after the hash matches, open `START-HERE.md`, and run the
+commands below from the extracted kit root. As an alternate, use a reviewed
+local checkout containing the vendored Santa PKG and verification receipt. In
+either case, use a supported Intune-enrolled pilot Mac (macOS 14 or later) and
+a static Entra
 security group whose sole direct member is that Mac's device object. On the
 management host, use PowerShell 7.6+ with `Microsoft.Graph.Authentication`
 installed. The live steps require separate approval for the exact tenant,
@@ -23,8 +33,9 @@ Python at deployment time. Defender, Workshop, and sync services are optional.
 
 ### 1. Preview and apply the prerequisite profiles
 
-From the checkout root, fill in the exact values once. The preview generates
-and validates the local profiles and shows the intended target without signing in.
+From the extracted kit root (or reviewed checkout root), fill in the exact
+values once. The preview generates and validates the local profiles and shows
+the intended target without signing in.
 
 ```powershell
 $target = @{
@@ -96,13 +107,14 @@ Custom input locations are supported through `-PackagePath`,
 `-PackageVerificationReceiptPath`, and `-ProfileStatusPath`. If omitted, the
 script uses `package/vendor/santa-2026.8.pkg`,
 `package/verification/santa-2026.8.json` (both selected by the release lock),
-and the direct collector's default report in this checkout.
+and the direct collector's default report in this kit or checkout.
 
 ### 4. Verify on the Mac
 
 After Intune reports the app installed on the exact pilot Mac, copy only
-`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management checkout to
-that Mac. On the Mac, run this from the directory containing the copy:
+`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management kit or
+reviewed checkout to that Mac. On the Mac, run this from the directory
+containing the copy:
 
 ```zsh
 /bin/zsh ./Test-SantaEndpoint.sh 2026.8 "$HOME/.santa-pilot-evidence"
