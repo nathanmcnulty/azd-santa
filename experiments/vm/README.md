@@ -47,6 +47,8 @@ From the repository root, validate offline first:
 
 ```powershell
 Import-Module Pester -RequiredVersion 6.2.0
+$PSVersionTable.PSVersion
+Get-Module Pester | Select-Object Name, Version, Path
 ./scripts/New-DeploymentPlan.ps1 -Organization Contoso
 ./scripts/Test-SantaTemplate.ps1
 Invoke-Pester ./tests -CI
