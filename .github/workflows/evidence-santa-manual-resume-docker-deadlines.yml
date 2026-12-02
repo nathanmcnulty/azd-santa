@@ -1,0 +1,455 @@
+# Disposable evidence branch for the held manual-resume readiness change.
+name: Santa manual resume Docker deadline evidence
+on:
+  push:
+    branches: [evidence/santa-manual-resume-docker-deadlines]
+permissions: {}
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Materialize reviewed input
+        run: |
+          probe_root=$(mktemp -d "$RUNNER_TEMP/santa-deadlines.XXXXXXXXXX")
+          printf 'SANTA_DEADLINE_ROOT=%s\n' "$probe_root" >> "$GITHUB_ENV"
+          # 93723d1eae77f9c0facbbf599927e30458bf006f:experiments/server/resume-runtime.sh
+          cat > "$probe_root/held.sh" <<'HELD_SCRIPT'
+          #!/bin/bash
+          # Explicit manual resume for this one private experiment, not product recovery.
+          set -euo pipefail
+          root=/var/lib/azd-santa-qualification/runtime-fixed
+          label=${1:?An explicit resume evidence label is required}
+          selected=${2:?An explicit current Compose path is required}
+          fixture=${3:?The matching fixture path is required}
+          image=${4:?The verified immutable image ID is required}
+          [[ "$label" =~ ^[a-z0-9-]{2,24}$ ]]
+          project=$(python3 "$(dirname "${BASH_SOURCE[0]}")/resume_runtime.py" --compose "$selected" --fixture "$fixture" --image "$image" --project-name)
+          echo "SANTA_EXPLICIT_RUNTIME_BINDING_OK $project"
+          # Do not inherit another Compose namespace, context, file or env-file selection.
+          for override in "${!COMPOSE_@}" "${!DOCKER_@}"; do
+              if test -n "$override"; then unset "$override"; fi
+          done
+          logs="$root/resume-$label"
+          mkdir -m 700 "$logs"
+          compose=(docker --host unix:///var/run/docker.sock compose --project-name "$project" -f "$selected")
+          test "$(sysctl -n vm.max_map_count)" = 1048576
+          "${compose[@]}" config --quiet
+          timeout 120 "${compose[@]}" up --detach db redis rabbitmq elastic
+
+          readiness_failed() {
+              printf 'Manual resume failed during %s readiness (status %s). Preserve evidence in %s and inspect the runtime before retrying.\n' \
+                  "$1" "$2" "$logs" >&2
+              exit "$2"
+          }
+
+          # Bound each polling phase as a whole, including retries and their sleeps.
+          # The extra time above 60 * 2s allows for probe execution. Kill the local
+          # process group at the deadline so a TERM-resistant child cannot outlive it.
+          timeout --signal=KILL 150s /bin/bash -c '
+              for attempt in {1..60}; do
+                  if "$@" exec -T db pg_isready -U zentral -d zentral >/dev/null 2>&1; then
+                      exit 0
+                  fi
+                  sleep 2
+              done
+              exit 1
+          ' _ "${compose[@]}" || readiness_failed database "$?"
+          timeout --signal=KILL 120s "${compose[@]}" run --rm --no-deps --entrypoint python web server/manage.py shell --no-imports -c \
+              "import importlib; importlib.import_module('zentral.core.stores.provisioning'); from zentral.core.stores.models import Store; assert Store.objects.count()==1; s=Store.objects.get(provisioning_uid='elasticsearch'); assert s.backend=='ELASTICSEARCH' and s.admin_console" \
+              || readiness_failed 'Django store' "$?"
+          timeout 120 "${compose[@]}" up --detach --no-deps workers celery
+          timeout --signal=KILL 150s /bin/bash -c '
+              logs=$1
+              shift
+              for attempt in {1..60}; do
+                  if "$@" exec -T rabbitmq rabbitmqctl list_queues name consumers --formatter json > "$logs/queues.json" 2> "$logs/queues.stderr" &&
+                      python3 -c "import json,pathlib,sys; q=json.loads(pathlib.Path(sys.argv[1]).read_text()); assert all(any(row[\"name\"]==name and row[\"consumers\"]>0 for row in q) for name in (\"store_events_Elasticsearch\",\"enrich_events\",\"process_events\"))" "$logs/queues.json"; then
+                      exit 0
+                  fi
+                  sleep 2
+              done
+              exit 1
+          ' _ "$logs" "${compose[@]}" || readiness_failed RabbitMQ "$?"
+          timeout 120 "${compose[@]}" up --detach --no-deps web
+          echo SANTA_PRIVATE_MANUAL_RESUME_STARTED
+          HELD_SCRIPT
+          cat > "$probe_root/harness.py" <<'PYTHON_HARNESS'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import signal
+          import subprocess
+          import sys
+          import threading
+          import time
+
+          ROOT = Path(__file__).resolve().parent
+          SOURCE_SHA = "328ff23ce8a92718709c5d9e88989532e4fbc281afdfae97a18211024b9af2b0"
+          BASE = "docker.io/library/redis@sha256:5b816bb37d9707a70f10ef5002ecf8ee431750d397010fc4314c93dca887962f"
+          DOCKER = ["docker", "--config", str(ROOT / "docker-config"),
+                    "--host", "unix:///var/run/docker.sock"]
+          PREFIX = ROOT.name.lower().replace(".", "-")
+          IMAGE = f"{PREFIX}:fixture"
+          CASES = {
+              "db": ("database", 150, 32, 40),
+              "web": ("Django store", 120, 41, 43),
+              "rabbitmq": ("RabbitMQ", 150, 45, 56),
+          }
+
+          PROBE = r"""#!/bin/sh
+          set -eu
+          case "${0##*/}" in
+            pg_isready) test "$*" = '-U zentral -d zentral' ;;
+            rabbitmqctl) test "$*" = 'list_queues name consumers --formatter json' ;;
+            python)
+              test "$#" = 5
+              test "$1 $2 $3 $4" = 'server/manage.py shell --no-imports -c'
+              case "$5" in *"s.backend=='ELASTICSEARCH' and s.admin_console") ;; *) exit 2 ;; esac
+              ;;
+            *) exit 2 ;;
+          esac
+          if [ "$PROBE_MODE" = wedge ]; then
+            trap '' TERM HUP INT
+            birth=$(awk '{print $22}' /proc/$$/stat)
+            beat=0
+            while :; do
+              beat=$((beat + 1))
+              printf '%s %s %s %s\n' "$PROBE_CASE" "$$" "$birth" "$beat" > /tmp/beat.next
+              mv /tmp/beat.next /tmp/beat
+              sleep 1
+            done
+          fi
+          if [ "${0##*/}" = rabbitmqctl ]; then
+            printf '%s\n' '[{"name":"store_events_Elasticsearch","consumers":1},{"name":"enrich_events","consumers":1},{"name":"process_events","consumers":1}]'
+          fi
+          """
+
+          # /proc start time keeps a recycled PID from being mistaken for the original probe.
+          SAMPLE = r"""
+          if [ ! -f /tmp/beat ]; then exit 0; fi
+          cat /tmp/beat
+          read -r marker pid birth beat < /tmp/beat
+          if stat=$(cat "/proc/$pid/stat" 2>/dev/null); then
+            printf '%s\n' "$stat"
+          fi
+          """
+
+
+          def run(*args, limit=15):
+              try:
+                  return subprocess.run(args, check=True, text=True, capture_output=True,
+                                        timeout=limit).stdout.strip()
+              except subprocess.CalledProcessError as error:
+                  print(error.stderr, end="", file=sys.stderr, flush=True)
+                  raise
+
+
+          def docker(*args, limit=15):
+              return run(*DOCKER, *args, limit=limit)
+
+
+          def compose(case):
+              return [*DOCKER, "compose", "--project-name", case.name, "-f", str(case / "compose.json")]
+
+
+          def owned(case, kind):
+              args = ["ls", "--quiet", "--filter", f"label=com.docker.compose.project={case.name}"]
+              if kind == "container":
+                  args += ["--all", "--no-trunc"]
+              return docker(kind, *args).splitlines()
+
+
+          def clean(case):
+              # Attempt down even when explicit container removal fails.
+              try:
+                  containers = owned(case, "container")
+                  if containers:
+                      docker("rm", "--force", "--volumes", *containers, limit=25)
+              finally:
+                  run(*compose(case), "down", "--volumes", "--remove-orphans", limit=30)
+                  remaining = {kind: owned(case, kind) for kind in ("container", "network", "volume")}
+                  assert not any(remaining.values()), (case.name, remaining)
+              (case / "compose.json").rename(case / "cleaned.json")
+              print(f"cleanup {case.name}: zero owned containers, networks, volumes", flush=True)
+
+
+          def prepare():
+              for name in tuple(os.environ):
+                  if name.startswith(("DOCKER_", "COMPOSE_")):
+                      del os.environ[name]
+              config = ROOT / "docker-config"
+              config.mkdir(exist_ok=True)
+              # An explicit empty Hub auth entry suppresses credential-helper discovery.
+              (config / "config.json").write_text('{"auths":{"https://index.docker.io/v1/":{}}}')
+
+
+          def build():
+              print(f"runner={os.getenv('ImageOS')} image={os.getenv('ImageVersion')}", flush=True)
+              print(docker("version", "--format", "{{json .}}"), flush=True)
+              print(docker("compose", "version"), run("timeout", "--version").splitlines()[0], flush=True)
+              docker("pull", "--platform", "linux/amd64", BASE, limit=90)
+              base, = json.loads(docker("image", "inspect", BASE))
+              digest = BASE.split("@")[1]
+              assert any(ref.removeprefix("docker.io/").removeprefix("library/") == f"redis@{digest}"
+                         for ref in base["RepoDigests"]), base["RepoDigests"]
+              assert (base["Os"], base["Architecture"]) == ("linux", "amd64")
+              context = ROOT / "build"
+              context.mkdir()
+              (context / "probe").write_text(PROBE)
+              # Starting with scratch drops inherited configuration, including Redis's /data volume.
+              recipe = f"""FROM {BASE} AS pinned
+          FROM scratch
+          COPY --from=pinned / /
+          COPY --chmod=0555 probe /usr/local/bin/pg_isready
+          COPY --chmod=0555 probe /usr/local/bin/rabbitmqctl
+          COPY --chmod=0555 probe /usr/local/bin/python
+          ENV PATH=/usr/local/bin:/usr/bin:/bin
+          """
+              (context / "Dockerfile").write_text(recipe)
+              docker("build", "--platform", "linux/amd64", "--network", "none", "--tag",
+                     IMAGE, str(context), limit=90)
+              image, = json.loads(docker("image", "inspect", IMAGE))
+              assert not image["Config"].get("Volumes"), image["Config"]
+              print(f"base={BASE} base_id={base['Id']} fixture_id={image['Id']} "
+                    f"probe_sha256={hashlib.sha256(PROBE.encode()).hexdigest()} "
+                    f"dockerfile_sha256={hashlib.sha256(recipe.encode()).hexdigest()}", flush=True)
+              return image["Id"]
+
+
+          def phase_scripts(source):
+              assert hashlib.sha256(source).hexdigest() == SOURCE_SHA, "held script SHA-256 mismatch"
+              print(f"verified held script sha256={SOURCE_SHA}", flush=True)
+              lines = source.decode().splitlines(keepends=True)
+              for service, (_, _, start, end) in CASES.items():
+                  path = ROOT / f"phase-{service}.sh"
+                  path.write_text('set -euo pipefail\nlogs=$1\nshift\ncompose=("$@")\n'
+                                  + "".join(lines[22:27] + lines[start - 1:end]))
+
+
+          def live_members(*, group=None, session=None):
+              members = []
+              for path in Path("/proc").glob("[0-9]*/stat"):
+                  try:
+                      state, _, pgid, sid, *_ = path.read_text().rsplit(") ", 1)[1].split()
+                  except (FileNotFoundError, ProcessLookupError, PermissionError):
+                      continue
+                  if (int(pgid) == group or int(sid) == session) and state not in ("Z", "X"):
+                      members.append(int(path.parent.name))
+              return members
+
+
+          def timeout_group(caller):
+              for path in Path("/proc").glob("[0-9]*/stat"):
+                  try:
+                      state, parent, group, *_ = path.read_text().rsplit(") ", 1)[1].split()
+                      if int(parent) != caller.pid or state in ("Z", "X"):
+                          continue
+                      args = (path.parent / "cmdline").read_bytes().split(b"\0")
+                  except (FileNotFoundError, ProcessLookupError, PermissionError):
+                      continue
+                  if args[:2] == [b"timeout", b"--signal=KILL"] and int(group) == int(path.parent.name):
+                      return int(group)
+              return None
+
+
+          def identity(case, service, one_off):
+              ids = docker("container", "ls", "--no-trunc", "--quiet",
+                           "--filter", f"label=com.docker.compose.project={case.name}",
+                           "--filter", f"label=com.docker.compose.service={service}").splitlines()
+              matches = []
+              for container in ids:
+                  state, = json.loads(docker("container", "inspect", container))
+                  flag = state["Config"]["Labels"]["com.docker.compose.oneoff"].lower()
+                  if flag == str(one_off).lower() and state["State"]["Running"]:
+                      matches.append(container)
+              assert len(matches) <= 1, matches
+              return next(iter(matches), None)
+
+
+          def sample(container, case):
+              output = docker("exec", container, "/bin/sh", "-ec", SAMPLE).splitlines()
+              if not output:
+                  return None
+              marker, pid, birth, count = output[0].split()
+              assert marker == case.name and int(count) > 0, output
+              alive = False
+              if len(output) == 2:
+                  stat_pid, stat = output[1].rsplit(") ", 1)
+                  fields = stat.split()
+                  alive = stat_pid.split()[0] == pid and fields[19] == birth and fields[0] not in ("Z", "X")
+              return (pid, birth), int(count), alive
+
+
+          def observe(case, service, container):
+              # A one-off may exit or be auto-removed between list and exec. Recheck its captured ID.
+              if container not in owned(case, "container"):
+                  assert service == "web", "exec service container disappeared"
+                  return "removed", None
+              try:
+                  running = docker("inspect", "--format", "{{.State.Running}}", container)
+                  if running == "true":
+                      reading = sample(container, case)
+                      assert reading is not None, "startup heartbeat disappeared"
+                      return "running", reading
+              except subprocess.CalledProcessError:
+                  if container not in owned(case, "container") and service == "web":
+                      return "removed", None
+                  raise
+              if service == "web" and running == "false":
+                  return "stopped", None
+              raise AssertionError(f"unexpected service state: {service} {running}")
+
+
+          def measure(case, service, wedge, output):
+              argv = ["/bin/bash", str(ROOT / f"phase-{service}.sh"), str(case), *compose(case)]
+              start = time.monotonic()
+              caller = subprocess.Popen(argv, stdout=output, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+              try:
+                  measure_caller(case, service, wedge, caller, start)
+              finally:
+                  # Bound local processes on a harness failure before Docker cleanup.
+                  limit = time.monotonic() + 3
+                  while members := live_members(session=caller.pid):
+                      for pid in members:
+                          try:
+                              if os.getsid(pid) == caller.pid:
+                                  os.kill(pid, signal.SIGKILL)
+                          except ProcessLookupError:
+                              pass
+                      assert time.monotonic() < limit, ("live caller session", members)
+                      time.sleep(0.05)
+                  caller.wait(timeout=2)
+
+
+          def measure_caller(case, service, wedge, caller, start):
+              phase, deadline, _, _ = CASES[service]
+              ended = []
+              # Timestamp the caller's exit independently of Docker observation latency.
+              def wait():
+                  status = caller.wait()
+                  ended.append((status, time.monotonic() - start))
+              waiter = threading.Thread(target=wait, daemon=True)
+              waiter.start()
+              if not wedge:
+                  waiter.join(20)
+                  assert ended and ended[0][0] == 0, f"{phase} healthy control failed"
+                  print(f"{phase}: healthy control status=0", flush=True)
+                  return
+
+              group = container = startup = None
+              while not ended and time.monotonic() - start < 35:
+                  group = group or timeout_group(caller)
+                  container = container or identity(case, service, service == "web")
+                  if container:
+                      startup = sample(container, case)
+                  if group and startup and startup[2] and startup[1] >= 2:
+                      break
+                  time.sleep(0.25)
+              assert group and container and startup and startup[2] and startup[1] >= 2, "missing live startup evidence"
+              print(f"{phase}: startup group={group} container={container} heartbeat={startup}", flush=True)
+              waiter.join(max(0, start + deadline + 11 - time.monotonic()))
+              assert ended, f"{phase} caller exceeded deadline window"
+              status, elapsed = ended[0]
+              assert status == 137 and deadline - 1 <= elapsed <= deadline + 10, (phase, status, elapsed)
+              expected = (f"Manual resume failed during {phase} readiness (status 137). "
+                          f"Preserve evidence in {case} and inspect the runtime before retrying.")
+              assert expected in (case / "phase.log").read_text().splitlines(), f"missing diagnostic: {phase}"
+              print(expected, flush=True)
+              # Allow the kernel to finish delivering simultaneous group SIGKILL before sampling /proc.
+              limit = time.monotonic() + 2
+              while live_members(group=group) and time.monotonic() < limit:
+                  time.sleep(0.05)
+              assert not live_members(group=group), f"live local timeout group {group}"
+              print(f"{phase}: local status={status} elapsed={elapsed:.3f}s group={group} live_members=0", flush=True)
+
+              first_state, first = observe(case, service, container)
+              time.sleep(2.2)
+              second_state, second = observe(case, service, container)
+              for reading in (first, second):
+                  if reading is not None:
+                      assert reading[0] == startup[0], f"{phase}: probe identity changed"
+              if second and second[2]:
+                  assert first and first[2] and second[1] > first[1] >= startup[1], (first, second)
+                  engine = "survived with advancing heartbeat"
+              else:
+                  engine = "confirmed probe exit or one-off removal"
+              print(f"{phase}: engine={engine} container={container} "
+                    f"samples={(first_state, first), (second_state, second)}", flush=True)
+              if service == "web" and container in owned(case, "container"):
+                  try:
+                      docker("rm", "--force", "--volumes", container, limit=25)
+                  except subprocess.CalledProcessError:
+                      if container in owned(case, "container"):
+                          raise
+
+
+          def exercise(service, wedge, image):
+              mode = "wedge" if wedge else "healthy"
+              case = ROOT / f"{PREFIX}-{service}-{mode}"
+              # Write a complete manifest before registering it with the fallback.
+              case.mkdir()
+              config = {"services": {service: {
+                  "image": IMAGE, "pull_policy": "never", "network_mode": "none",
+                  "entrypoint": ["/bin/sleep", "infinity"], "user": "65534:65534",
+                  "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+                  "pids_limit": 32, "mem_limit": "64m",
+                  "environment": {"PROBE_MODE": mode, "PROBE_CASE": case.name},
+              }}}
+              # Compose references the unique local tag. Verify it still points to the built ID.
+              assert docker("image", "inspect", "--format", "{{.Id}}", IMAGE) == image
+              assert not any(owned(case, kind) for kind in ("container", "network", "volume")), case
+              temporary = case / "compose.tmp"
+              temporary.write_text(json.dumps(config))
+              temporary.rename(case / "compose.json")
+              try:
+                  run(*compose(case), "config", "--quiet")
+                  if service != "web":
+                      run(*compose(case), "up", "--detach", "--no-build", "--pull", "never", limit=25)
+                  with (case / "phase.log").open("w") as output:
+                      try:
+                          measure(case, service, wedge, output)
+                      finally:
+                          print((case / "phase.log").read_text(), end="", flush=True)
+              finally:
+                  clean(case)
+
+
+          def fallback():
+              errors = []
+              for manifest in sorted(ROOT.glob(f"{PREFIX}-*/compose.json")):
+                  try:
+                      clean(manifest.parent)
+                  except (subprocess.SubprocessError, AssertionError) as error:
+                      errors.append(str(error))
+              assert not errors, errors
+
+
+          if __name__ == "__main__":
+              prepare()
+              if sys.argv[1:] == ["cleanup"]:
+                  fallback()
+              else:
+                  phase_scripts((ROOT / "held.sh").read_bytes())
+                  image = build()
+                  for wedge in (False, True):
+                      for service in CASES:
+                          exercise(service, wedge, image)
+          PYTHON_HARNESS
+
+      - name: Measure the three held readiness phases
+        timeout-minutes: 12
+        run: python3 "$SANTA_DEADLINE_ROOT/harness.py"
+
+      - name: Verify scoped cleanup after any result
+        if: always()
+        timeout-minutes: 2
+        run: |
+          if [[ -n ${SANTA_DEADLINE_ROOT:-} && -f "$SANTA_DEADLINE_ROOT/harness.py" ]]; then
+            python3 "$SANTA_DEADLINE_ROOT/harness.py" cleanup
+          fi
