@@ -171,7 +171,22 @@ $group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/gro
 if ($group.displayName -ne $ExpectedPilotGroupName) { throw "Pilot group display name mismatch: $($group.displayName)" }
 if (-not $group.securityEnabled -or $group.mailEnabled -or 'DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must be a static security group.' }
 $members = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem"
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1 -or $members.value[0].'@odata.type' -ne '#microsoft.graph.device' -or $members.value[0].displayName -ne $ExpectedDeviceName -or $members.value[0].operatingSystem -notin @('macOS', 'MacMDM')) { throw 'Pilot group is not the exact one-device macOS target.' }
+
+$pilotMember = $members.value[0]
+$expectedIdentity = @{
+    id = $profileStatus.pilotGroup.memberId
+    deviceId = $profileStatus.pilotDevice.aadDeviceId
+}
+foreach ($field in $expectedIdentity.Keys) {
+    $liveId = $pilotMember.$field
+    $parsedId = [guid]::Empty
+    if ($liveId -isnot [string] -or -not [guid]::TryParseExact($liveId, 'D', [ref] $parsedId) -or
+        $parsedId -eq [guid]::Empty -or -not [string]::Equals($liveId, $expectedIdentity[$field], [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Pilot device identity does not match the validated profile status report.'
+    }
+}
 
 $escapedName = $displayName.Replace("'", "''")
 $existing = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=displayName eq '$escapedName'"
