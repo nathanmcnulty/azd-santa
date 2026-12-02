@@ -1,5 +1,6 @@
 """Offline bounded relay/job guards. No package, Docker, systemd or Azure calls."""
 import base64
+from contextlib import nullcontext
 import gzip
 import hashlib
 import importlib.util
@@ -224,9 +225,19 @@ class Installer(unittest.TestCase):
                     self.assertEqual(config.read_text(), kernel_value)
                     raise ValueError('End of offline fixture')
 
+                def write_fixture_evidence(path, value):
+                    self.assertIn(path.parent, (root, root / 'install-evidence'))
+                    with path.open('x', encoding='utf-8') as output:
+                        json.dump(value, output, sort_keys=True)
+
+                # Keep the real Linux writer where its no-follow flag is available.
+                evidence_writer = nullcontext()
+                if not hasattr(installer.os, 'O_NOFOLLOW'):
+                    evidence_writer = patch.object(installer, 'write', side_effect=write_fixture_evidence)
                 clock = MagicMock()
                 clock.monotonic.side_effect = [0, 1, 2, 3, 4, 5, 125.25]
-                with patch.object(installer.os, 'geteuid', return_value=0, create=True), patch.object(installer.os, 'umask'), \
+                with evidence_writer, \
+                     patch.object(installer.os, 'geteuid', return_value=0, create=True), patch.object(installer.os, 'umask'), \
                      patch.object(installer.platform, 'machine', return_value='x86_64'), patch.object(installer, 'ROOT', root), \
                      patch.object(installer, 'Path', return_value=root / 'absent-runtime.service'), \
                      patch.object(installer, 'verified', return_value=(dict(target=target), root)), \
@@ -259,6 +270,8 @@ class Installer(unittest.TestCase):
                 if stopped:
                     load.assert_not_called()
                 else:
+                    self.assertEqual(summary['step'], 6)
+                    self.assertEqual(json.loads(receipt.read_text()), dict(returncode=0, stdout='', stderr=''))
                     load.assert_called_once_with(root, 'prepare_source')
 
     def test_real_stage_dependencies_load_under_isolated_python(self):
