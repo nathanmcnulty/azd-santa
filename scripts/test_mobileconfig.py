@@ -3,9 +3,37 @@
 
 from __future__ import annotations
 
+import json
 import plistlib
 import sys
 from pathlib import Path
+
+
+def validate_bootstrap_rules(rules: object) -> None:
+    lock_path = Path(__file__).resolve().parents[1] / "package" / "santa.lock.json"
+    identity = json.loads(lock_path.read_text(encoding="utf-8"))["identity"]
+    bundle_ids = set(identity["applicationBundleIds"]) | set(
+        identity["baselineSystemExtensionBundleIds"]
+    )
+    if len(bundle_ids) != 7:
+        raise ValueError("Santa lock must define seven distinct bootstrap bundle identifiers")
+
+    expected_rules = [
+        {
+            "rule_type": "SIGNINGID",
+            "identifier": f"{identity['teamId']}:{bundle_id}",
+            "policy": "ALLOWLIST",
+        }
+        for bundle_id in bundle_ids
+    ]
+    if (
+        not isinstance(rules, list)
+        or len(rules) != len(expected_rules)
+        or any(rule not in rules for rule in expected_rules)
+    ):
+        raise ValueError(
+            "StaticRules must contain exactly the seven lock-derived SIGNINGID ALLOWLIST rules"
+        )
 
 
 def main() -> int:
@@ -50,8 +78,7 @@ def main() -> int:
     unknown_keys = set(config) - allowed_keys
     if unknown_keys:
         raise ValueError(f"Santa configuration contains unreviewed keys: {sorted(unknown_keys)}")
-    if any(rule.get("rule_type") != "SIGNINGID" for rule in config.get("StaticRules", [])):
-        raise ValueError("bootstrap rules must use narrow SIGNINGID rules")
+    validate_bootstrap_rules(config.get("StaticRules"))
     print(f"Validated {len(files)} semantic plist files in MONITOR mode.")
     return 0
 
