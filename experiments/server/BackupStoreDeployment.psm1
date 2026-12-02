@@ -58,20 +58,35 @@ function Test-StoreSourceHashesMatch($Actual,$Expected) {
         }
         if($matches.Count -ne 1) { return $false }
         $actualValue=$Actual[$matches[0]]
-        if($actualValue -isnot [string] -or $actualValue -cne $Expected[$expectedKey]) { return $false }
+        if($actualValue -isnot [string] -or -not [StringComparer]::Ordinal.Equals($actualValue,$Expected[$expectedKey])) { return $false }
     }
     return $true
 }
 function Get-StoreReviewedPriorSourceHashes {
-    # Exact complete source manifest from reviewed Santa main 65de1abcd36d7d47beace4fddc3cf19eeb169e96.
-    # Only explicit Observe may accept it for an existing intent; Apply always requires current sources.
+    # Exact complete source manifest from Git revision 65de1abcd36d7d47beace4fddc3cf19eeb169e96.
+    # Only explicit Observe may accept historical sources for an existing intent.
     [ordered]@{
         'BackupStoreDeployment.psm1'='e4478bc1eca31ad5fcfecb685901657f2b7dcbce40992fc328f5c819b9d7a7e0'
         'Invoke-SantaBackupStoreDeployment.ps1'='bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80'
         'BackupStoreSelection.psm1'='9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b'
         'backup_store_selection.py'='3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc'
-        'blob_retention.py'='b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b'
+        'blob_retention.py'='f5aa619725104fa3a4bbe174a7ea4ceb236d9eab68675b8730d90984cb3e1818'
         'HttpsEndpoint.psm1'='b548c7161c9db5efa35199ca6c12fc430b9393c272b1b0d762fd433c2be65b9d'
+        'SealedSetup.psm1'='47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877'
+        '../vm/PrivateStorageEndpoint.psm1'='34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242'
+        '../backup-store/main.bicep'='a4e0e2b6e930b0f79d93ab0f77047dd962aa7bdfc99885732634857279d8e11e'
+        '../backup-store/store.bicep'='ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64'
+    }
+}
+function Get-StoreReviewedParentSourceHashes {
+    # Exact complete source manifest from Git revision 532d39ba1f224acf66046714f062661d059a8466.
+    [ordered]@{
+        'BackupStoreDeployment.psm1'='8625a5fca753789059ad7a0869999fc0ba1a20bd60a4a9f95b686aa19ac8aed8'
+        'Invoke-SantaBackupStoreDeployment.ps1'='bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80'
+        'BackupStoreSelection.psm1'='9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b'
+        'backup_store_selection.py'='3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc'
+        'blob_retention.py'='b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b'
+        'HttpsEndpoint.psm1'='d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63'
         'SealedSetup.psm1'='47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877'
         '../vm/PrivateStorageEndpoint.psm1'='34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242'
         '../backup-store/main.bicep'='a4e0e2b6e930b0f79d93ab0f77047dd962aa7bdfc99885732634857279d8e11e'
@@ -201,7 +216,8 @@ function New-SantaBackupStoreDeploymentPlan {
 function Assert-StorePlan($Plan,[string]$Python='python',[switch]$AllowReviewedPriorSources) {
     $sourceMatch=Test-StoreSourceHashesMatch $Plan.sourceHashes (Store-Sources)
     if($AllowReviewedPriorSources) {
-        $sourceMatch=$sourceMatch -or (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPriorSourceHashes))
+        $sourceMatch=$sourceMatch -or (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedPriorSourceHashes)) -or
+            (Test-StoreSourceHashesMatch $Plan.sourceHashes (Get-StoreReviewedParentSourceHashes))
     }
     Assert-StoreDeployment ($Plan.scope -ceq 'independent-backup-store-deployment-plan-v1' -and $sourceMatch)
     $s=$Plan.selection;$owner=[guid]$s.OwnershipId;$suffix=$owner.ToString('N')
@@ -295,28 +311,36 @@ function New-StoreHttpHandler {
     $handler.MaxResponseHeadersLength=16
     $handler
 }
-function Send-StoreDeployment($Plan,$Template,$Parameters,[string]$AccessToken,[Net.Http.HttpMessageHandler]$Handler) {
-    $subscription=[guid]::Empty
-    Assert-StoreDeployment ([guid]::TryParseExact($Plan.selection.SubscriptionId,'D',[ref]$subscription) -and
-        $Plan.deploymentName -cmatch '^santa-backup-[a-f0-9]{32}$' -and $AccessToken -cmatch '^[A-Za-z0-9._~+/=-]{40,16384}$')
-    $uri="https://management.azure.com/subscriptions/$($subscription.ToString())/providers/Microsoft.Resources/deployments/$($Plan.deploymentName)?api-version=2025-04-01"
-    $body=Store-Json @{location=$Plan.selection.Location;properties=@{mode='Incremental';template=$Template;parameters=$Parameters.parameters}}
-    Assert-StoreDeployment ([Text.Encoding]::UTF8.GetByteCount($body) -le 262144)
-    if($null -eq $Handler) { $Handler=New-StoreHttpHandler }
-    $client=[Net.Http.HttpClient]::new($Handler,$true);$client.Timeout=[Threading.Timeout]::InfiniteTimeSpan
-    $cancel=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(60))
-    $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Put,$uri);$response=$null
+function Send-StoreDeployment($Plan,$Template,$Parameters,[string]$AccessToken,[ref]$SubmissionAttempted,[Net.Http.HttpMessageHandler]$Handler) {
+    $client=$cancel=$request=$response=$null
     try {
+        $subscription=[guid]::Empty
+        Assert-StoreDeployment ([guid]::TryParseExact($Plan.selection.SubscriptionId,'D',[ref]$subscription) -and
+            $Plan.deploymentName -cmatch '^santa-backup-[a-f0-9]{32}$' -and $AccessToken -cmatch '^[A-Za-z0-9._~+/=-]{40,16384}$')
+        $uri="https://management.azure.com/subscriptions/$($subscription.ToString())/providers/Microsoft.Resources/deployments/$($Plan.deploymentName)?api-version=2025-04-01"
+        $body=Store-Json @{location=$Plan.selection.Location;properties=@{mode='Incremental';template=$Template;parameters=$Parameters.parameters}}
+        Assert-StoreDeployment ([Text.Encoding]::UTF8.GetByteCount($body) -le 262144)
+        if($null -eq $Handler) { $Handler=New-StoreHttpHandler }
+        $client=[Net.Http.HttpClient]::new($Handler,$true);$client.Timeout=[Threading.Timeout]::InfiniteTimeSpan
+        $cancel=[Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(60))
+        $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Put,$uri)
         $request.Version=[Version]::new(1,1);$request.VersionPolicy=[Net.Http.HttpVersionPolicy]::RequestVersionExact
         $request.Headers.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$AccessToken)
         $request.Content=[Net.Http.StringContent]::new($body,[Text.Encoding]::UTF8,'application/json')
         # One application send. No retry, redirect, proxy, response URL or body
         # consumption. A timeout/cancel does not cancel accepted ARM work.
+        $SubmissionAttempted.Value=$true
         $response=$client.SendAsync($request,[Net.Http.HttpCompletionOption]::ResponseHeadersRead,$cancel.Token).GetAwaiter().GetResult()
         [int]$response.StatusCode
-    } catch { throw 'Deployment submission failed or is unknown; preserve intent and Observe the exact named deployment. Never retry PUT.' }
-    finally {
-        if($response){$response.Dispose()};$request.Dispose();$cancel.Dispose();$client.Dispose();$AccessToken=$null
+    } catch {
+        if(-not $SubmissionAttempted.Value) { throw 'Deployment submission preparation failed before SendAsync.' }
+        throw 'Deployment submission failed or is unknown; preserve intent and Observe the exact named deployment. Never retry PUT.'
+    } finally {
+        if($response){$response.Dispose()}
+        if($request){$request.Dispose()}
+        if($cancel){$cancel.Dispose()}
+        if($client){$client.Dispose()}
+        $AccessToken=$null
     }
 }
 function Observe-StoreDeployment($Plan,[string]$Directory,[string]$Python='python',[switch]$AllowReviewedPriorSources) {
@@ -421,13 +445,24 @@ function Invoke-SantaBackupStoreDeployment {
             planSha256=(Store-Hash (Store-Json $plan));deploymentName=$plan.deploymentName;preflight=$fresh
             templateSha256=(Get-FileHash (Join-Path $StateDirectory 'template.json') -Algorithm SHA256).Hash.ToLowerInvariant()
             parametersSha256=(Get-FileHash (Join-Path $StateDirectory 'parameters.json') -Algorithm SHA256).Hash.ToLowerInvariant()})
-        try { $status=Send-StoreDeployment $plan $compiled $parameters $token } finally { $token=$null }
+    } catch {
+        $token=$null
+        throw "Independent backup-store Apply preflight failed. No deployment submission was attempted. Preserve '$StateDirectory' and inspect prerequisites."
+    }
+    $submissionAttempted=$false
+    try {
+        try { $status=Send-StoreDeployment $plan $compiled $parameters $token ([ref]$submissionAttempted) } finally { $token=$null }
         Write-StoreRecord (Join-Path $StateDirectory 'submission.json') @{statusCode=$status}
         Assert-StoreDeployment ($status -in @(200,201,202))
         $observed=Observe-StoreDeployment $plan $StateDirectory $Python
         [ordered]@{scope='independent-backup-store-apply-result-v1';stateDirectory=$StateDirectory
             deploymentId=$observed.deploymentId;state=$observed.state;selection=$observed.selection
-            cloudWriteAttempted=$true;retentionProven=$false;restoreAccepted=$false}
-    } catch { throw "Independent backup-store Apply failed or is unknown. Preserve '$StateDirectory'; never replay Apply. Observe that exact state directory; missing deployment or policy/provider gaps require inspection, not reinitialization." }
+            cloudWriteAttempted=$submissionAttempted;retentionProven=$false;restoreAccepted=$false}
+    } catch {
+        if(-not $submissionAttempted) {
+            throw "Independent backup-store Apply submission preparation failed. No deployment submission was attempted. Preserve '$StateDirectory'; never replay Apply."
+        }
+        throw "Independent backup-store Apply failed or is unknown. Preserve '$StateDirectory'; never replay Apply. Observe that exact state directory; missing deployment or policy/provider gaps require inspection, not reinitialization."
+    }
 }
 Export-ModuleMember -Function New-SantaBackupStoreDeploymentPlan,Invoke-SantaBackupStoreDeployment
