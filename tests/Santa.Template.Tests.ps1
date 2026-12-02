@@ -37,6 +37,18 @@ Describe 'Release lock and profiles' {
         Test-SantaPackageVerificationReceipt -Path (Join-Path $script:root 'tests/fixtures/package/verified.json') | Should -BeTrue
     }
 
+    It 'rejects a wrong <Check> output digest with all other receipt fields intact' -ForEach @(
+        # Raw package SHA-256 and SHA-256 of metadata text with an extra LF, respectively.
+        @{ Check = 'sha256'; Digest = '0aaa970c7ddc63fe6a55c3144c825acb7f6bfa9cb15bcba1bffcaf2b5efc952a' }
+        @{ Check = 'packageMetadata'; Digest = 'c941dcb23d6ae149c08b371d73ddb1104e67a0fbe607e86066cba7a81c286312' }
+    ) {
+        $receipt = Get-Content -Raw (Join-Path $script:root 'tests/fixtures/package/verified.json') | ConvertFrom-Json
+        $receipt.checks.$Check.outputSha256 = $Digest
+        $path = Join-Path $TestDrive "$Check-output-digest.json"
+        $receipt | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path
+        { Test-SantaPackageVerificationReceipt -Path $path } | Should -Throw "*checks.$Check.outputSha256*"
+    }
+
     It 'rejects signing identity and package metadata drift' {
         $receipt = Get-Content -Raw (Join-Path $script:root 'tests/fixtures/package/verified.json') | ConvertFrom-Json
         foreach ($mutation in @(

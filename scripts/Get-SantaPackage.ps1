@@ -14,11 +14,6 @@ New-Item -ItemType Directory -Path $parent -Force | Out-Null
 $partial = "$Destination.partial"
 $inspectPath = Join-Path ([IO.Path]::GetTempPath()) ("azd-santa-pkg-" + [guid]::NewGuid().ToString('N'))
 $fullyVerified = $false
-function Get-TextSha256 {
-    param([Parameter(Mandatory)][string] $Text)
-    $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
-    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-}
 try {
     Invoke-WebRequest -Uri $lock.package.sourceUrl -OutFile $partial
     Test-SantaPackageHash -Path $partial | Out-Null
@@ -55,7 +50,8 @@ try {
     }
     Move-Item -LiteralPath $partial -Destination $Destination -Force
     if ($fullyVerified) {
-        $metadataText = "$($packageInfo.'pkg-info'.identifier)|$($packageInfo.'pkg-info'.version)"
+        $outputDigests = Get-SantaPackageCheckOutputDigests -PackageSha256 $lock.package.sha256 `
+            -Identifier $packageInfo.'pkg-info'.identifier -Version $packageInfo.'pkg-info'.version
         $receipt = [ordered]@{
             schemaVersion = '1.1'
             releaseTag = [string] $lock.release.tag
@@ -73,11 +69,11 @@ try {
                 installerCertificateCommonName = [string] $lock.identity.expectedInstallerCertificateCommonName
             }
             checks = [ordered]@{
-                sha256 = [ordered]@{ status = 'succeeded'; outputSha256 = (Get-TextSha256 -Text ([string] $lock.package.sha256)) }
-                packageSignature = [ordered]@{ status = 'succeeded'; outputSha256 = (Get-TextSha256 -Text $signatureText) }
-                gatekeeperAssessment = [ordered]@{ status = 'succeeded'; outputSha256 = (Get-TextSha256 -Text $gatekeeperText) }
-                notarization = [ordered]@{ status = 'succeeded'; evidence = $notarizationEvidence; outputSha256 = (Get-TextSha256 -Text $notarizationText) }
-                packageMetadata = [ordered]@{ status = 'succeeded'; outputSha256 = (Get-TextSha256 -Text $metadataText) }
+                sha256 = [ordered]@{ status = 'succeeded'; outputSha256 = $outputDigests.sha256 }
+                packageSignature = [ordered]@{ status = 'succeeded'; outputSha256 = (Get-SantaTextSha256 -Text $signatureText) }
+                gatekeeperAssessment = [ordered]@{ status = 'succeeded'; outputSha256 = (Get-SantaTextSha256 -Text $gatekeeperText) }
+                notarization = [ordered]@{ status = 'succeeded'; evidence = $notarizationEvidence; outputSha256 = (Get-SantaTextSha256 -Text $notarizationText) }
+                packageMetadata = [ordered]@{ status = 'succeeded'; outputSha256 = $outputDigests.packageMetadata }
             }
         }
         New-Item -ItemType Directory -Path (Split-Path -Parent $ReceiptPath) -Force | Out-Null
