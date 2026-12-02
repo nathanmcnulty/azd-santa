@@ -776,7 +776,7 @@ changes; it is not an atomic ARM snapshot or a promise against later change.
 
 Only the running cached-ARM producer supplies observation provenance. A standalone
 bridge run, copied JSON, selected receipt or its digest cannot prove ARM authority
-or authorize future SAS/deployment work. A selected receipt records only the
+or authorize future SAS/deployment work. A selected receipt records the
 observed nonsecret IDs and the full observation digest. The digest covers this
 reader's resource snapshot. Cross-reader equivalence cannot be determined from
 it. Retention and restore remain false, and fresh ARM readback is required before
