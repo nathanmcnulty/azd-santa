@@ -35,6 +35,8 @@ def release_files(archive, lock):
                 raise ValueError('Invalid file in the pinned Caddy release.')
             with release.extractfile(entry) as stream:
                 files[entry.name] = stream.read()
+    if hashlib.sha256(files['caddy']).hexdigest() != lock['binarySha256']:
+        raise ValueError('Extracted Caddy binary does not match the pinned Linux AMD64 binary.')
     return files
 
 

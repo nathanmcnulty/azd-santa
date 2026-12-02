@@ -14,6 +14,7 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import time
 import types
 import urllib.request
 
@@ -22,6 +23,7 @@ COMPOSE_VERSION = '2.40.3+ds1-0ubuntu1~24.04.1'
 DOCKER_VERSION = '29.1.3-0ubuntu3~24.04.2'
 COMPOSE_SHA = 'd87a11e944c990dc9f2186115b1136c1cbffffc870845caff0cbdcce0780f41d'
 COMPOSE_PLUGIN = Path('/usr/libexec/docker/cli-plugins/docker-compose')
+SYSCTL_CONFIG = Path('/etc/sysctl.d/90-azd-santa-qualification.conf')
 OVERRIDING_PLUGINS = ('/usr/local/lib/docker/cli-plugins/docker-compose',
     '/usr/local/libexec/docker/cli-plugins/docker-compose', '/usr/lib/docker/cli-plugins/docker-compose',
     '/root/.docker/cli-plugins/docker-compose')
@@ -176,11 +178,21 @@ def install(context_path, digest):
         environment['DOCKER_CONFIG'] = str(docker_config)  # No inherited extra plugin dirs.
     except Exception:
         raise InstallFailure(phase) from None
+    timeout_details = {}
     def run(label, args, timeout=120, cwd=None):
         nonlocal sequence
         sequence += 1
-        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=environment, cwd=cwd)
-        write(evidence / f'{sequence:03d}-{label}.json', dict(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr))
+        receipt = evidence / f'{sequence:03d}-{label}.json'
+        started = time.monotonic()
+        try:
+            result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=environment, cwd=cwd)
+        except subprocess.TimeoutExpired:
+            # Partial output and exception text can contain private values.
+            timeout_details.update(timed_out=True, label=label, timeout_seconds=timeout,
+                                   elapsed_seconds=time.monotonic() - started)
+            write(receipt, dict(step=sequence, **timeout_details))
+            raise
+        write(receipt, dict(returncode=result.returncode, stdout=result.stdout, stderr=result.stderr))
         require(result.returncode == 0)
         return result.stdout
     try:
@@ -196,10 +208,13 @@ def install(context_path, digest):
         selected = [entry for entry in plugins if entry['Name'] == 'compose']
         require(len(selected) == 1 and selected[0]['Path'] == str(plugin))
         run('compose-capability', ['docker', 'compose', 'run', '--help'])
-        run('kernel', ['sysctl', '-w', 'vm.max_map_count=1048576'])
-        sysctl = Path('/etc/sysctl.d/90-azd-santa-qualification.conf')
-        if sysctl.exists(): require(sysctl.read_text() == 'vm.max_map_count=1048576\n')
-        else: sysctl.write_text('vm.max_map_count=1048576\n')
+        kernel_value = 'vm.max_map_count=1048576'
+        persisted = SYSCTL_CONFIG.exists()
+        if persisted:
+            require(SYSCTL_CONFIG.read_text() == kernel_value + '\n')
+        run('kernel', ['sysctl', '-w', kernel_value])
+        if not persisted:
+            SYSCTL_CONFIG.write_text(kernel_value + '\n')
         if https_stage is not None:
             phase = 46
             stage_receipt = https_stage.stage_on_guest(context['https_endpoint'], run)
@@ -239,7 +254,8 @@ def install(context_path, digest):
               outputs=facts, limitation='Unit ready; client finalizer must verify initialized runtime before operator binding'))
     except Exception:
         write(bundle / 'failed.json', dict(scope='private-azd-install-failed', step=sequence,
-              action='Inspect retained private evidence and same unit; initialization is never replayed'))
+              action='Inspect retained private evidence and same unit; initialization is never replayed',
+              **timeout_details))
         raise InstallFailure(phase) from None
 
 
