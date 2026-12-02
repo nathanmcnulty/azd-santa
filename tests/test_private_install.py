@@ -191,7 +191,8 @@ class Installer(unittest.TestCase):
             dict(name='azd-env-name', value='synthetic')])
         for persisted, timed_out in ((conflict, False), (kernel_value, False), (None, False), (None, True)):
             with self.subTest(persisted=persisted, timed_out=timed_out), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
+                # Windows TEMP may use an 8.3 alias that the supplier guard rejects.
+                root = Path(folder).resolve(strict=True)
                 config = root / 'sysctl.conf'
                 if persisted is not None:
                     config.write_text(persisted)
