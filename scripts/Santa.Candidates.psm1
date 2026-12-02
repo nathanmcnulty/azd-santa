@@ -91,6 +91,25 @@ function Resolve-SantaCandidatePath {
     $full
 }
 
+function Read-SantaCandidateInput {
+    param([string]$inputFile)
+
+    # On Unix, File.Exists also accepts special files such as FIFOs.
+    if (-not $IsWindows) {
+        & /bin/test -f $inputFile
+        if ($LASTEXITCODE -ne 0) { throw 'Input must be a regular non-reparse file.' }
+    }
+    $stream = [IO.File]::Open($inputFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -gt 1MB) { throw 'Input exceeds the 1 MiB limit.' }
+        $bytes = [byte[]]::new([int]$length)
+        $stream.ReadExactly($bytes, 0, $bytes.Length)
+        if ($stream.ReadByte() -ne -1) { throw 'Input changed while being read.' }
+    } finally { $stream.Dispose() }
+    return ,$bytes
+}
+
 function New-SantaRuleCandidate {
     <#
     .SYNOPSIS
@@ -114,12 +133,7 @@ function New-SantaRuleCandidate {
     }
     $inputFile = Resolve-SantaCandidatePath $InputPath
     $outputFile = Resolve-SantaCandidatePath $OutputPath -NewFile
-    $stream = [IO.File]::Open($inputFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        if ($stream.Length -gt 1MB) { throw 'Input exceeds the 1 MiB limit.' }
-        $bytes = [byte[]]::new([int]$stream.Length)
-        $stream.ReadExactly($bytes, 0, $bytes.Length)
-    } finally { $stream.Dispose() }
+    $bytes = Read-SantaCandidateInput $inputFile
     $null = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
     $options = [System.Text.Json.JsonDocumentOptions]::new(); $options.MaxDepth = 32
     $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes), $options)
@@ -203,19 +217,7 @@ function Test-SantaRuleCandidate {
     param([Parameter(Mandatory)][string]$InputPath)
 
     $inputFile = Resolve-SantaCandidatePath $InputPath
-    # On Unix, File.Exists also accepts special files such as FIFOs.
-    if (-not $IsWindows) {
-        & /bin/test -f $inputFile
-        if ($LASTEXITCODE -ne 0) { throw 'Input must be a regular non-reparse file.' }
-    }
-    $stream = [IO.File]::Open($inputFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        $length = $stream.Length
-        if ($length -gt 1MB) { throw 'Input exceeds the 1 MiB limit.' }
-        $bytes = [byte[]]::new([int]$length)
-        $stream.ReadExactly($bytes, 0, $bytes.Length)
-        if ($stream.ReadByte() -ne -1) { throw 'Input changed while being read.' }
-    } finally { $stream.Dispose() }
+    $bytes = Read-SantaCandidateInput $inputFile
 
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $json = $utf8.GetString($bytes)
