@@ -67,10 +67,10 @@ class RecoveryDocker:
                                     stdout=subprocess.DEVNULL if archive is not None else subprocess.PIPE,
                                     stderr=errors, timeout=remaining_seconds(deadline),
                                     env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+            remaining_seconds(deadline)
             if result.returncode != 0:
                 errors.seek(0)
                 raise DockerCommandRejected(result.returncode, errors.read(8192))
-        need(time.monotonic() < deadline)
         return result.stdout
 
     def require_idle(self, deadline):
