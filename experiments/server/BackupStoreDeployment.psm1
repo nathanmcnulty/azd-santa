@@ -421,6 +421,11 @@ function Invoke-SantaBackupStoreDeployment {
             planSha256=(Store-Hash (Store-Json $plan));deploymentName=$plan.deploymentName;preflight=$fresh
             templateSha256=(Get-FileHash (Join-Path $StateDirectory 'template.json') -Algorithm SHA256).Hash.ToLowerInvariant()
             parametersSha256=(Get-FileHash (Join-Path $StateDirectory 'parameters.json') -Algorithm SHA256).Hash.ToLowerInvariant()})
+    } catch {
+        $token=$null
+        throw "Independent backup-store Apply preflight failed. No deployment submission was attempted. Preserve '$StateDirectory' and inspect prerequisites."
+    }
+    try {
         try { $status=Send-StoreDeployment $plan $compiled $parameters $token } finally { $token=$null }
         Write-StoreRecord (Join-Path $StateDirectory 'submission.json') @{statusCode=$status}
         Assert-StoreDeployment ($status -in @(200,201,202))

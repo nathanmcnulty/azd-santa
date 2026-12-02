@@ -268,22 +268,39 @@ Describe 'Fresh independent backup-store creation orchestration' {
             $script:selectionReadCount | Should -Be 1
         }
         It 'keeps unknown submission intent and never replays Apply; Observe only reads its exact deployment' {
-            Mock Send-StoreDeployment { throw 'simulated submission uncertainty' }
-            { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } | Should -Throw '*never replay Apply*'
+            Mock Send-StoreDeployment {
+                Test-Path (Join-Path $script:directory 'intent.json') | Should -BeTrue
+                throw 'simulated submission uncertainty'
+            }
+            $statePath=[WildcardPattern]::Escape($script:directory)
+            { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } |
+                Should -Throw -ExpectedMessage "*Preserve '$statePath'; never replay Apply. Observe that exact state directory;*"
             Test-Path (Join-Path $script:directory 'intent.json') | Should -BeTrue
+            Test-Path (Join-Path $script:directory 'submission.json') | Should -BeFalse
             { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } | Should -Throw
             $result=Invoke-SantaBackupStoreDeployment -Action Observe -StateDirectory $script:directory
             $result.state | Should -BeExactly 'Succeeded';$result.cloudWrite | Should -BeFalse
             Should -Invoke Send-StoreDeployment -Times 1 -Exactly
         }
-        It 'does not create when validation, what-if or final fresh facts fail' -ForEach @(@{fault='validate'},@{fault='what-if'},@{fault='fresh'}) {
+        It 'reports an unsubmitted attempt when <fault> fails' -ForEach @(
+            @{fault='validate'},@{fault='what-if'},@{fault='fresh'},@{fault='token'},@{fault='intent'}
+        ) {
             if($fault -eq 'fresh') {
                 $script:preflights=0
                 Mock Get-StoreCreationPreflight { $script:preflights++;if($script:preflights -eq 2){throw 'drift'};$script:preflight }
+            } elseif($fault -eq 'token') {
+                Mock Get-StoreSubmissionToken { throw 'token unavailable' }
+            } elseif($fault -eq 'intent') {
+                $script:writeStoreRecord=${function:Write-StoreRecord}
+                Mock Write-StoreRecord { & $script:writeStoreRecord $Path $Value }
+                Mock Write-StoreRecord { throw 'intent write failed' } -ParameterFilter { $Path -eq (Join-Path $script:directory 'intent.json') }
             } else { Mock Invoke-StoreAzure { throw 'policy or unsupported change' } -ParameterFilter {$Arguments[2] -eq $fault} }
-            { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } | Should -Throw
+            { Invoke-SantaBackupStoreDeployment @script:selectionArgs -Action Apply -StateDirectory $script:directory } |
+                Should -Throw -ExpectedMessage "Independent backup-store Apply preflight failed. No deployment submission was attempted. Preserve '$script:directory' and inspect prerequisites."
+            Test-Path (Join-Path $script:directory 'plan.json') | Should -BeTrue
             Test-Path (Join-Path $script:directory 'intent.json') | Should -BeFalse
             Should -Invoke Send-StoreDeployment -Times 0 -Exactly
+            Should -Invoke Invoke-StoreAzure -Times 0 -Exactly -ParameterFilter { $Arguments[2] -in @('show','export') }
         }
         It 'reports terminal failure without selecting or deleting storage' {
             $script:status='Failed'
