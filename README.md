@@ -2,7 +2,18 @@
 
 Azure Developer CLI template for preparing and, in later authorized phases, deploying [North Pole Security Santa](https://github.com/northpolesec/santa) to Intune-managed macOS devices.
 
-The project will make the safe path easy: deploy Santa in Monitor mode, install the required macOS profiles before the package, verify health, and optionally add centralized telemetry plus approval-gated rules. It will not require customers to build Santa from source or operate a custom sync server for the minimum deployment.
+## Run the one-device Intune Monitor pilot
+
+If you already have Intune and one enrolled pilot Mac, start with the
+[standalone Intune quickstart](docs/deployment.md#intune-only-monitor-pilot).
+From a local checkout, preview the prerequisite profiles, apply them after
+authorization, collect fresh status for the exact Mac, then publish the pinned
+PKG and verify Monitor mode on the Mac.
+
+This path needs PowerShell 7.6+, the Microsoft Graph Authentication module, and
+approved Intune access. It runs without azd, Azure CLI, an Azure subscription or
+resource group, Defender, Workshop, sync compute, GitHub, or CI at deployment
+time.
 
 ## Proposed product shape
 
