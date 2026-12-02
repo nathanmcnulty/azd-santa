@@ -84,6 +84,25 @@ function Test-SantaPackageHash {
     return $true
 }
 
+function Get-SantaTextSha256 {
+    param([Parameter(Mandatory)][string] $Text)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
+function Get-SantaPackageCheckOutputDigests {
+    param(
+        [Parameter(Mandatory)][string] $PackageSha256,
+        [Parameter(Mandatory)][string] $Identifier,
+        [Parameter(Mandatory)][string] $Version
+    )
+    # Receipt 1.1 hashes the SHA-256 text and identifier|version as UTF-8, with no trailing newline.
+    return [ordered]@{
+        sha256 = Get-SantaTextSha256 -Text $PackageSha256
+        packageMetadata = Get-SantaTextSha256 -Text "$Identifier|$Version"
+    }
+}
+
 function Test-SantaPackageVerificationReceipt {
     [CmdletBinding()]
     param(
@@ -121,6 +140,12 @@ function Test-SantaPackageVerificationReceipt {
     foreach ($key in $expected.Keys) {
         if ($actual[$key] -cne $expected[$key]) {
             throw "Package verification receipt $key does not match the release lock."
+        }
+    }
+    $expectedDigests = Get-SantaPackageCheckOutputDigests -PackageSha256 $expected.sha256 -Identifier $expected.identifier -Version $expected.version
+    foreach ($check in $expectedDigests.Keys) {
+        if ($receipt.checks.$check.outputSha256 -cne $expectedDigests[$check]) {
+            throw "Package verification receipt checks.$check.outputSha256 does not match the expected output digest."
         }
     }
     if ($PackagePath) { Test-SantaPackageHash -Path $PackagePath | Out-Null }
@@ -342,4 +367,4 @@ function Invoke-SyncFixture {
     }
 }
 
-Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture
+Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Get-SantaTextSha256, Get-SantaPackageCheckOutputDigests, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture

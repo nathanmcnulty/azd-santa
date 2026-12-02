@@ -15,10 +15,10 @@
     "installerCertificateCommonName": "Developer ID Installer: North Pole Security, Inc. (ZMCG7MLDV9)"
   },
   "checks": {
-    "sha256": { "status": "succeeded", "outputSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    "sha256": { "status": "succeeded", "outputSha256": "d323144f0d9a708b6d0e53f99a75a56cc7d0df785b6dd885d9fe9535942f1ecb" },
     "packageSignature": { "status": "succeeded", "outputSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
     "gatekeeperAssessment": { "status": "succeeded", "outputSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" },
     "notarization": { "status": "succeeded", "evidence": "stapled-ticket", "outputSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" },
-    "packageMetadata": { "status": "succeeded", "outputSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" }
+    "packageMetadata": { "status": "succeeded", "outputSha256": "c7e786f980f0ce6439d26919d9d42ab26c20e21b1a5debb2029e5a48abdb51e3" }
   }
 }
