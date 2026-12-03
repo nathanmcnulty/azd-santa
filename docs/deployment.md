@@ -1,10 +1,27 @@
 # Santa deployment
 
+## Verify and extract the pilot kit
+
+Get the pilot ZIP from your maintainer. Use the exact filename and SHA-256
+they share separately through a trusted channel. In PowerShell, from the
+folder containing the ZIP, replace both placeholders and run:
+
+```powershell
+$zipName = '<exact ZIP filename from your maintainer>'
+$expected = '<SHA-256 from your maintainer>'
+$actual = (Get-FileHash -LiteralPath (Join-Path . $zipName) -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($actual -ne $expected) { throw 'Pilot ZIP checksum mismatch.' }
+```
+
+Extract that ZIP only after the hashes match, then open `START-HERE.md`
+in the extracted folder.
+
 ## Intune-only Monitor pilot
 
-Use a local checkout with the vendored Santa PKG and verification receipt, a
-supported Intune-enrolled pilot Mac (macOS 14 or later), and a static Entra
-security group whose sole direct member is that Mac's device object. On the
+Use the extracted pilot kit or a reviewed local checkout containing the
+vendored Santa PKG and verification receipt. You need a supported
+Intune-enrolled pilot Mac (macOS 14 or later) and a static Entra security
+group whose sole direct member is that Mac's device object. On the
 management host, use PowerShell 7.6+ with `Microsoft.Graph.Authentication`
 installed. The live steps require separate approval for the exact tenant,
 group, device, and delegated operator account, with the existing Graph consent
@@ -23,8 +40,9 @@ Python at deployment time. Defender, Workshop, and sync services are optional.
 
 ### 1. Preview and apply the prerequisite profiles
 
-From the checkout root, fill in the exact values once. The preview generates
-and validates the local profiles and shows the intended target without signing in.
+From the extracted kit root (or reviewed checkout root), fill in the exact
+values once. The preview generates and validates the local profiles and shows
+the intended target without signing in.
 
 ```powershell
 $target = @{
@@ -96,13 +114,14 @@ Custom input locations are supported through `-PackagePath`,
 `-PackageVerificationReceiptPath`, and `-ProfileStatusPath`. If omitted, the
 script uses `package/vendor/santa-2026.8.pkg`,
 `package/verification/santa-2026.8.json` (both selected by the release lock),
-and the direct collector's default report in this checkout.
+and the direct collector's default report in this kit or checkout.
 
 ### 4. Verify on the Mac
 
 After Intune reports the app installed on the exact pilot Mac, copy only
-`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management checkout to
-that Mac. On the Mac, run this from the directory containing the copy:
+`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management kit or
+reviewed checkout to that Mac. On the Mac, run this from the directory
+containing the copy:
 
 ```zsh
 /bin/zsh ./Test-SantaEndpoint.sh 2026.8 "$HOME/.santa-pilot-evidence"
@@ -312,9 +331,9 @@ checkout's validator to check the ZIP's PKG and receipt against its lock. It
 prints the source commit, ZIP path under `out/`, and SHA-256. An existing ZIP
 is preserved. Use `-Name <name>.zip` if you need a second copy.
 
-Keep the printed source commit and SHA-256 with your handoff record. Share the
-SHA-256 separately from the ZIP so the operator can verify it with
-`Get-FileHash -Algorithm SHA256` before extracting and opening `START-HERE.md`.
+Record the source commit, exact ZIP filename, and SHA-256 from the build
+output. Share the filename and SHA-256 separately from the archive through a
+trusted channel so the operator can [verify and extract the kit](#verify-and-extract-the-pilot-kit).
 Operators can use the extracted ZIP without Git.
 
 On Linux or macOS, run these commands from the same checkout to compare ZIP
