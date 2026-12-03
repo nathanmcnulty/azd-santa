@@ -86,8 +86,41 @@ Proceed when `summary.deliveryReadiness` is `True`. This is the package readines
 in `.azure/azd-santa/intune-profile-status.json`. A required profile must have
 a successful configuration state on the bound Intune device and a matching
 success row reported after the profile's last modification, with no failed
-or error count. While delivery is pending, wait for check-in and rerun only
-the status read. Use a report collected within 30 minutes of package publication.
+or error count. Use a report collected within 30 minutes of package publication.
+
+If readiness is false, use `summary.failures` to choose the next check:
+
+- `profile:<id>:pilot-device-state` means the bound Mac's configuration states
+  lack exactly one entry for the profile's `objectId`.
+  `profile:<id>:fresh-device-status` means there is no single qualifying
+  delivery row. Check `deviceStatuses` for exactly one row whose ID ends in
+  `_<objectId>_<managedDeviceId>` and whose device name matches exactly. Check
+  that its status is `succeeded` or `remediated` and its
+  `lastReportedDateTime` is at or after the profile's `lastModifiedDateTime`.
+  Wait for normal check-in and rerun only the status read when the only
+  remaining issue is an expected missing or stale check-in record.
+- `profile:<id>:<state>` (for example, `profile:tcc:failed`) reports the
+  exact-device configuration state when it is neither `succeeded` nor
+  `remediated`. `profile:<id>:overview` flags a positive `errorCount` or
+  `failedCount` in the profile overview. Inspect the profile's reported
+  status for the bound Mac in Intune, including any matching delivery row
+  with an unsuccessful status. Investigate reported errors before proceeding.
+- For `pilot-device:binding`, compare the group member ID with the Mac's
+  Entra object ID and check its Entra device ID, Intune managed device ID,
+  and macOS identity against the intended pilot Mac. For
+  `profile:<id>:assignment`, check that the receipt's pilot group is the sole
+  target and `assignment.exactPilotOnly` is true. For
+  `profile:<id>:ownership`, check the receipt's profile object and the exact
+  display name `Santa <release> - <id>` and description
+  `[azd-santa:<release>:<id>] Template-owned Intune profile.` For
+  `profiles:exact-set` or `profiles:unique`, compare
+  the receipt and report profile IDs with `profiles/manifests/baseline.json`
+  and check for duplicates. For `release:lock`, compare the receipt and report
+  release with `package/santa.lock.json`. Stop and investigate any mismatch.
+
+Keep publication blocked until a fresh report passes the gate. Never infer
+delivery from assignment, reuse a stale report, widen the pilot group, reapply
+profiles, or change account or device scope to clear a failure.
 
 ### 3. Preview and publish the pinned PKG
 
