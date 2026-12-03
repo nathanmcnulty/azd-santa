@@ -23,6 +23,10 @@ fixture_santactl() {
       awk 'BEGIN {for (i=0; i<20000; i++) print "fixture output padding"}'
       case "$fixture_sync" in
         disabled) printf '%s\n' '[+] Sync is disabled'; return 1 ;;
+        disabled_with_error)
+          printf '%s\n' '[+] Sync is disabled' '=> Checking another prerequisite...[-] Unexpected doctor failure'
+          return 1
+          ;;
         timeout) printf '%s\n' '[-] Failed to retrieve preflight data: Request timed out'; return 1 ;;
         unknown) printf '%s\n' '[-] Unexpected doctor failure'; return 1 ;;
       esac
@@ -43,6 +47,15 @@ run_health() {
   [[ "$status" -eq "$3" ]]
 }
 
+assert_stdout_absent() {
+  local grep_status=0
+  grep -Fxq -- "$1" "$folder/stdout" || grep_status=$?
+  if [[ "$grep_status" -ne 1 ]]; then
+    printf 'Expected stdout to omit %s (grep exit %s)\n' "$1" "$grep_status" >&2
+    return 1
+  fi
+}
+
 run_health connected active 0
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"
 grep -Fxq 'result=passed' "$folder/stdout"
@@ -50,18 +63,23 @@ grep -Fxq 'result=passed' "$folder/stdout"
 run_health disabled active 0
 grep -Fxq 'result=passed' "$folder/stdout"
 
+run_health disabled_with_error active 1
+grep -Fxq 'endpointSecurity=active' "$folder/stdout"
+grep -Fxq 'reason=santactl doctor reported an unexpected failure.' "$folder/stderr"
+assert_stdout_absent 'result=passed'
+
 run_health timeout active 1
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"
 grep -Fxq 'syncPreflight=timed-out' "$folder/stdout"
 grep -Fxq 'result=failed' "$folder/stderr"
-! grep -Fxq 'result=passed' "$folder/stdout"
+assert_stdout_absent 'result=passed'
 
 run_health timeout absent 1
-! grep -Fxq 'endpointSecurity=active' "$folder/stdout"
+assert_stdout_absent 'endpointSecurity=active'
 grep -Fxq 'syncPreflight=timed-out' "$folder/stdout"
 grep -Fxq 'reason=Santa Endpoint Security extension was absent.' "$folder/stderr"
 
 run_health unknown active 1
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"
-! grep -Fxq 'syncPreflight=timed-out' "$folder/stdout"
+assert_stdout_absent 'syncPreflight=timed-out'
 grep -Fxq 'reason=santactl doctor reported an unexpected failure.' "$folder/stderr"
