@@ -569,7 +569,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e65a32263094d550dc40d426d42f3cc72a5c51c365d8d13a8472571e4f618783",
+          "sha256": "f220263d8d702df737601d28c83ba4f22102a969390199a7c3c964c31834bc93",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -588,7 +588,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e65a32263094d550dc40d426d42f3cc72a5c51c365d8d13a8472571e4f618783",
+          "sha256": "f220263d8d702df737601d28c83ba4f22102a969390199a7c3c964c31834bc93",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -607,7 +607,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e65a32263094d550dc40d426d42f3cc72a5c51c365d8d13a8472571e4f618783",
+          "sha256": "f220263d8d702df737601d28c83ba4f22102a969390199a7c3c964c31834bc93",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -626,7 +626,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e65a32263094d550dc40d426d42f3cc72a5c51c365d8d13a8472571e4f618783",
+          "sha256": "f220263d8d702df737601d28c83ba4f22102a969390199a7c3c964c31834bc93",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -645,7 +645,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntuneProfiles.ps1",
-          "sha256": "bf21ef6b2b0f15611e88124eebbcfb29106bddd76f8a6c5257659d185b435034",
+          "sha256": "2b9e6ccb0da5cc251baff4ca504934f7f06a2f0a911281656dd143d4ac14262b",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntuneProfiles.ps1"
         }
       ]
@@ -664,7 +664,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntuneProfiles.ps1",
-          "sha256": "bf21ef6b2b0f15611e88124eebbcfb29106bddd76f8a6c5257659d185b435034",
+          "sha256": "2b9e6ccb0da5cc251baff4ca504934f7f06a2f0a911281656dd143d4ac14262b",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntuneProfiles.ps1"
         }
       ]
@@ -683,7 +683,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "20c14d6d24cbe0b4cd295826d2cb5c76865e705aa601a9c544496a56a4af4ec6"
         }
       ]
     },
@@ -701,7 +701,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "20c14d6d24cbe0b4cd295826d2cb5c76865e705aa601a9c544496a56a4af4ec6"
         }
       ]
     },
@@ -719,7 +719,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "20c14d6d24cbe0b4cd295826d2cb5c76865e705aa601a9c544496a56a4af4ec6"
         }
       ]
     },
@@ -737,7 +737,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "20c14d6d24cbe0b4cd295826d2cb5c76865e705aa601a9c544496a56a4af4ec6"
         }
       ]
     },
