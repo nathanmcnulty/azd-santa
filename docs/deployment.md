@@ -177,19 +177,25 @@ the exact Intune app ID. Verify ownership against the recorded release and
 ownership markers. Stop on missing or mismatched IDs, ownership, or scope.
 Display-name similarity is never sufficient.
 
-- **Independently confirmed never uploaded.** If separate evidence establishes
-  that the pilot PKG was never uploaded, proceed with approved cleanup of the
-  exact owned profiles. The profile receipt's `unknown` status and a missing
-  package receipt do not establish this.
+- **Independently confirmed never uploaded.** There is no pilot app
+  assignment to remove. The profile receipt's `unknown` status, a missing
+  package receipt, and an absent Intune app do not prove the PKG was never
+  uploaded. A separate Santa installation on the Mac is still possible.
 - **Package present or status unknown.** Resolve the package state before
   cleanup. For a present app, first remove only its approved pilot assignment.
-  If Santa needs uninstalling, ensure the approved removal profile has reached
-  the Mac and lifted any non-removable system extension constraint before
-  following Santa's maintained uninstall instructions for the installed release.
-  Retain local evidence from that Mac that **both** the Santa package and
-  system extension are removed before removing any remaining required
-  template-owned profiles. Intune request acceptance or assignment changes
-  cannot substitute for local evidence.
+
+If Santa is installed, verify ownership and obtain the applicable uninstall
+approval, including for a separately installed copy. Confirm that the approved
+removal profile reached the Mac and lifted any non-removable system extension
+constraint before using Santa's maintained uninstall instructions for the
+installed release.
+
+Before removing any remaining required profile in either case, retain local
+evidence from the exact pilot Mac that both the Santa package and system
+extension are absent. Keep the required profiles if either is present or
+unknown. Intune request acceptance, an absent app, and assignment changes do
+not establish local absence. After verification, remove the approved owned
+profiles in reverse deployment order using only the recorded object IDs.
 
 Keep the closeout decision and supporting evidence with the private receipts.
 This guide supplies no automated deletion or app uninstall commands and grants
