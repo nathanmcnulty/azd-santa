@@ -166,6 +166,41 @@ directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
 `SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
 Santa health. Use Intune's exact-device installation status for delivery proof.
 
+### 5. Close out the pilot
+
+If keeping the pilot, retain Monitor mode and the existing assignments scoped
+to the one pilot Mac. Keep the Intune receipts and local evidence private.
+
+For separately approved teardown, match the recorded tenant, pilot group,
+device, and release. Use the exact profile object IDs and, if an app exists,
+the exact Intune app ID. Verify ownership against the recorded release and
+ownership markers. Stop on missing or mismatched IDs, ownership, or scope.
+Display-name similarity is never sufficient.
+
+- **Independently confirmed never uploaded.** There is no pilot app
+  assignment to remove. The profile receipt's `unknown` status, a missing
+  package receipt, and an absent Intune app do not prove the PKG was never
+  uploaded. A separate Santa installation on the Mac is still possible.
+- **Package present or status unknown.** Resolve the package state before
+  cleanup. For a present app, first remove only its approved pilot assignment.
+
+If Santa is installed, verify ownership and obtain the applicable uninstall
+approval, including for a separately installed copy. Confirm that the approved
+removal profile reached the Mac and lifted any non-removable system extension
+constraint before using Santa's maintained uninstall instructions for the
+installed release.
+
+Before removing any remaining required profile in either case, retain local
+evidence from the exact pilot Mac that both the Santa package and system
+extension are absent. Keep the required profiles if either is present or
+unknown. Intune request acceptance, an absent app, and assignment changes do
+not establish local absence. After verification, remove the approved owned
+profiles in reverse deployment order using only the recorded object IDs.
+
+Keep the closeout decision and supporting evidence with the private receipts.
+This guide supplies no automated deletion or app uninstall commands and grants
+no additional authority.
+
 ## Offline preparation and optional azd lifecycle
 
 AZD provisions one tagged, otherwise empty resource group for its subscription
