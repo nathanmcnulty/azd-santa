@@ -166,6 +166,35 @@ directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
 `SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
 Santa health. Use Intune's exact-device installation status for delivery proof.
 
+### 5. Close out the pilot
+
+If keeping the pilot, retain Monitor mode and the existing assignments scoped
+to the one pilot Mac. Keep the Intune receipts and local evidence private.
+
+For separately approved teardown, match the recorded tenant, pilot group,
+device, and release. Use the exact profile object IDs and, if an app exists,
+the exact Intune app ID. Verify ownership against the recorded release and
+ownership markers. Stop on missing or mismatched IDs, ownership, or scope.
+Display-name similarity is never sufficient.
+
+- **Independently confirmed never uploaded.** If separate evidence establishes
+  that the pilot PKG was never uploaded, proceed with approved cleanup of the
+  exact owned profiles. The profile receipt's `unknown` status and a missing
+  package receipt do not establish this.
+- **Package present or status unknown.** Resolve the package state before
+  cleanup. For a present app, first remove only its approved pilot assignment.
+  If Santa needs uninstalling, ensure the approved removal profile has reached
+  the Mac and lifted any non-removable system extension constraint before
+  following Santa's maintained uninstall instructions for the installed release.
+  Retain local evidence from that Mac that **both** the Santa package and
+  system extension are removed before removing any remaining required
+  template-owned profiles. Intune request acceptance or assignment changes
+  cannot substitute for local evidence.
+
+Keep the closeout decision and supporting evidence with the private receipts.
+This guide supplies no automated deletion or app uninstall commands and grants
+no additional authority.
+
 ## Offline preparation and optional azd lifecycle
 
 AZD provisions one tagged, otherwise empty resource group for its subscription
