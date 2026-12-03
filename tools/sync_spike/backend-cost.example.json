@@ -1,0 +1,60 @@
+{
+  "scenario": {
+    "workload": "One Monitor-mode Mac, 24 syncs and 100 events per day, 100 rules, same pinned Santa client, Zentral core, device authentication and operator MFA.",
+    "region": "westus2",
+    "currency": "USD",
+    "operatingDuty": "30-day month, 720 service hours including outside staffed hours, with the same sync availability targets.",
+    "durabilityRetention": "Durable rule, device, revocation and delivery state. Raw events 7 days, logs 30 days, daily backups kept 30 days, 24-hour RPO and 4-hour RTO targets."
+  },
+  "localHourlyLaborRate": {
+    "amount": 40, "kind": "synthetic", "source": "Invented worksheet example",
+    "date": "2026-12-02", "basis": "Fictional USD per staff hour."
+  },
+  "backends": {
+    "vm": {
+      "qualification": "provisional-non-equivalent",
+      "evidence": "Synthetic budget illustration. Earlier VM pilot evidence does not establish coverage of this worksheet scenario.",
+      "monthlyCosts": {
+        "compute": {
+          "amount": 30.10, "kind": "synthetic", "source": "Invented worksheet example",
+          "date": "2026-12-02", "basis": "Fictional 720 service hours at 30.10 USD total."
+        },
+        "persistentStorage": null,
+        "networkIp": {
+          "amount": 3.50, "kind": "synthetic", "source": "Invented worksheet example",
+          "date": "2026-12-02", "basis": "Fictional public IP charge for the month."
+        },
+        "networkEgress": null,
+        "networkOther": {
+          "amount": 0, "kind": "synthetic", "source": "Invented worksheet example",
+          "date": "2026-12-02", "basis": "This fictional budget uses IP and egress only, without other network services."
+        },
+        "backup": null,
+        "logs": null,
+        "licensing": null
+      },
+      "monthlyOperatorHours": {
+        "amount": 3.5, "kind": "synthetic", "source": "Invented worksheet example",
+        "date": "2026-12-02", "basis": "Fictional monthly patching, monitoring, credential upkeep, restore drills and incident allowance."
+      }
+    },
+    "aca": {
+      "qualification": "provisional-non-equivalent",
+      "evidence": "Unqualified for the shared scenario. Equivalent full backend, durable state, failure and native client evidence is absent.",
+      "monthlyCosts": {
+        "compute": {
+          "amount": 22, "kind": "synthetic", "source": "Invented worksheet example",
+          "date": "2026-12-02", "basis": "Fictional engineering allowance for application and dependency compute."
+        },
+        "persistentStorage": null,
+        "networkIp": null,
+        "networkEgress": null,
+        "networkOther": null,
+        "backup": null,
+        "logs": null,
+        "licensing": null
+      },
+      "monthlyOperatorHours": null
+    }
+  }
+}
