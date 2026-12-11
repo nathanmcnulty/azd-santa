@@ -81,6 +81,7 @@ Describe 'Intune pilot exact target enumeration' {
                 deviceName = $member.displayName
                 operatingSystem = 'macOS'
                 serialNumber = $status.pilotDevice.serialNumber
+                managementState = 'managed'
             })
         }
         $target = @{ TenantId = $status.tenantId; ExpectedAccount = $status.account; ExpectedDeviceName = $member.displayName }
@@ -113,6 +114,22 @@ Describe 'Intune pilot exact target enumeration' {
         @{ Path = 'package'; Scenario = 'no managed records'; ManagedCount = 0; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*did not return exactly one record*' }
         @{ Path = 'package'; Scenario = 'duplicate managed records'; ManagedCount = 2; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*did not return exactly one record*' }
         @{ Path = 'package'; Scenario = 'non-array managed response'; ScalarManagedValue = $true; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'missing management state'; ManagedField = 'managementState'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'retiring enrollment'; ManagedField = 'managementState'; ManagedValue = 'retirePending'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'wiping enrollment'; ManagedField = 'managementState'; ManagedValue = 'wipeIssued'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'wrong-case management state'; ManagedField = 'managementState'; ManagedValue = 'Managed'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'array management state'; ManagedField = 'managementState'; ManagedValue = @('managed'); GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'count contradicts single row'; CollectionJson = '{"@odata.count":2}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'string count'; CollectionJson = '{"@odata.count":"1"}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'array count'; CollectionJson = '{"@odata.count":[1]}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'null count'; CollectionJson = '{"@odata.count":null}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'Boolean count'; CollectionJson = '{"@odata.count":true}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'floating point count'; CollectionJson = '{"@odata.count":1.0}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'foreign managed-device type'; RecordJson = '{"@odata.type":"#microsoft.graph.device"}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'wrong-case managed-device type'; RecordJson = '{"@odata.type":"#microsoft.graph.ManagedDevice"}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'array managed-device type'; RecordJson = '{"@odata.type":["#microsoft.graph.managedDevice"]}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'null managed-device type'; RecordJson = '{"@odata.type":null}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'complete target with valid OData metadata'; CollectionJson = '{"@odata.count":1}'; RecordJson = '{"@odata.type":"#microsoft.graph.managedDevice"}'; StopAt = '/mobileApps\?'; Calls = 4; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'package'; Scenario = 'complete target with uppercase live GUIDs'; StopAt = '/mobileApps\?'; Calls = 4; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'collector'; Scenario = 'group continuation'; Link = $null; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
         @{ Path = 'collector'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 4; ErrorText = '*managed-device lookup is incomplete*' }
@@ -128,6 +145,17 @@ Describe 'Intune pilot exact target enumeration' {
             $StopAt = '/managedDevices\?'
             $Calls = 3
             $ErrorText = '*Current Intune enrollment does not match*'
+        }
+        if ($CollectionJson) {
+            $managedDevices | Add-Member NoteProperty '@odata.count' (ConvertFrom-Json $CollectionJson).'@odata.count'
+        }
+        if ($RecordJson) {
+            $managedDevices.value[0] | Add-Member NoteProperty '@odata.type' (ConvertFrom-Json $RecordJson).'@odata.type'
+        }
+        if ($GuardError) {
+            $StopAt = '/managedDevices\?'
+            $Calls = 3
+            $ErrorText = $GuardError
         }
         if ($_.ContainsKey('LiveId')) { $member.$Field = $LiveId }
         elseif ($_.ContainsKey('Field')) { $member.PSObject.Properties.Remove($Field) }
@@ -169,7 +197,7 @@ Describe 'Intune pilot exact target enumeration' {
         $requests[-1] | Should -Match $StopAt
         if ($Path -eq 'package' -and $Calls -ge 3) {
             $registrationId = $status.pilotDevice.aadDeviceId
-            $requests[2] | Should -BeExactly "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber&`$top=2"
+            $requests[2] | Should -BeExactly "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber,managementState&`$top=2"
         }
         $requests | Should -Not -Contain 'https://graph.microsoft.com/next'
         Test-Path $outputPath | Should -BeFalse

@@ -194,10 +194,15 @@ foreach ($field in $expectedIdentity.Keys) {
 }
 
 $registrationId = $pilotMember.deviceId.ToLowerInvariant()
-$managedDevices = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber&`$top=2"
+$managedDevices = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber,managementState&`$top=2"
 if ($managedDevices -isnot [pscustomobject] -or $null -ne $managedDevices.PSObject.Properties['@odata.nextLink'] -or
     $managedDevices.value -isnot [array] -or $managedDevices.value.Count -ne 1) {
     throw 'Pilot managed-device lookup is incomplete or did not return exactly one record.'
+}
+
+$count = $managedDevices.PSObject.Properties['@odata.count']
+if ($null -ne $count -and (($count.Value -isnot [int] -and $count.Value -isnot [long]) -or $count.Value -ne 1)) {
+    throw 'Pilot managed-device lookup returned invalid @odata.count.'
 }
 
 $managedDevice = $managedDevices.value[0]
@@ -211,6 +216,16 @@ if ($managedDevice -isnot [pscustomobject] -or
     $managedDevice.serialNumber -isnot [string] -or [string]::IsNullOrWhiteSpace($managedDevice.serialNumber) -or
     -not [string]::Equals($managedDevice.serialNumber, $profileStatus.pilotDevice.serialNumber, [StringComparison]::Ordinal)) {
     throw 'Current Intune enrollment does not match the validated profile status report and exact pilot target.'
+}
+
+$deviceType = $managedDevice.PSObject.Properties['@odata.type']
+if ($null -ne $deviceType -and ($deviceType.Value -isnot [string] -or
+    -not [string]::Equals($deviceType.Value, '#microsoft.graph.managedDevice', [StringComparison]::Ordinal))) {
+    throw 'Pilot managed-device record returned invalid @odata.type.'
+}
+if ($managedDevice.managementState -isnot [string] -or
+    -not [string]::Equals($managedDevice.managementState, 'managed', [StringComparison]::Ordinal)) {
+    throw "Current Intune enrollment must have managementState 'managed'."
 }
 
 $escapedName = $displayName.Replace("'", "''")
