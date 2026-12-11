@@ -35,6 +35,14 @@ function Invoke-GraphJson {
     }
     Invoke-MgGraphRequest @parameters
 }
+function Test-MatchingCanonicalGuid {
+    param($Actual, $Expected)
+    $parsedId = [guid]::Empty
+    return $Actual -is [string] -and $Expected -is [string] -and
+        [guid]::TryParseExact($Actual, 'D', [ref] $parsedId) -and $parsedId -ne [guid]::Empty -and
+        [string]::Equals($Actual, $parsedId.ToString('D'), [StringComparison]::OrdinalIgnoreCase) -and
+        [string]::Equals($Actual, $Expected, [StringComparison]::OrdinalIgnoreCase)
+}
 function Test-ExactRequiredAssignment {
     param([Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
     $target = $Assignment.target
@@ -180,14 +188,29 @@ $expectedIdentity = @{
     deviceId = $profileStatus.pilotDevice.aadDeviceId
 }
 foreach ($field in $expectedIdentity.Keys) {
-    $liveId = $pilotMember.$field
-    $parsedId = [guid]::Empty
-    if ($liveId -isnot [string] -or -not [guid]::TryParseExact($liveId, 'D', [ref] $parsedId) -or
-        $parsedId -eq [guid]::Empty -or
-        -not [string]::Equals($liveId, $parsedId.ToString('D'), [StringComparison]::OrdinalIgnoreCase) -or
-        -not [string]::Equals($liveId, $expectedIdentity[$field], [StringComparison]::OrdinalIgnoreCase)) {
+    if (-not (Test-MatchingCanonicalGuid -Actual $pilotMember.$field -Expected $expectedIdentity[$field])) {
         throw 'Pilot device identity does not match the validated profile status report.'
     }
+}
+
+$registrationId = $pilotMember.deviceId.ToLowerInvariant()
+$managedDevices = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber&`$top=2"
+if ($managedDevices -isnot [pscustomobject] -or $null -ne $managedDevices.PSObject.Properties['@odata.nextLink'] -or
+    $managedDevices.value -isnot [array] -or $managedDevices.value.Count -ne 1) {
+    throw 'Pilot managed-device lookup is incomplete or did not return exactly one record.'
+}
+
+$managedDevice = $managedDevices.value[0]
+if ($managedDevice -isnot [pscustomobject] -or
+    -not (Test-MatchingCanonicalGuid -Actual $managedDevice.id -Expected $profileStatus.pilotDevice.managedDeviceId) -or
+    -not (Test-MatchingCanonicalGuid -Actual $managedDevice.azureADDeviceId -Expected $registrationId) -or
+    $managedDevice.deviceName -isnot [string] -or
+    -not [string]::Equals($managedDevice.deviceName, $ExpectedDeviceName, [StringComparison]::Ordinal) -or
+    $managedDevice.operatingSystem -isnot [string] -or
+    -not [string]::Equals($managedDevice.operatingSystem, 'macOS', [StringComparison]::OrdinalIgnoreCase) -or
+    $managedDevice.serialNumber -isnot [string] -or [string]::IsNullOrWhiteSpace($managedDevice.serialNumber) -or
+    -not [string]::Equals($managedDevice.serialNumber, $profileStatus.pilotDevice.serialNumber, [StringComparison]::Ordinal)) {
+    throw 'Current Intune enrollment does not match the validated profile status report and exact pilot target.'
 }
 
 $escapedName = $displayName.Replace("'", "''")

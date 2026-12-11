@@ -75,7 +75,13 @@ Describe 'Intune pilot exact target enumeration' {
         }
         $members = [pscustomobject]@{ value = @($member) }
         $managedDevices = [pscustomobject]@{
-            value = @([pscustomobject]@{ id = $status.pilotDevice.managedDeviceId; deviceName = $member.displayName; operatingSystem = 'macOS' })
+            value = @([pscustomobject]@{
+                id = $status.pilotDevice.managedDeviceId
+                azureADDeviceId = $member.deviceId
+                deviceName = $member.displayName
+                operatingSystem = 'macOS'
+                serialNumber = $status.pilotDevice.serialNumber
+            })
         }
         $target = @{ TenantId = $status.tenantId; ExpectedAccount = $status.account; ExpectedDeviceName = $member.displayName }
         $publish = @{ PilotGroupId = $status.pilotGroup.id; ReceiptPath = $outputPath; Apply = $true; Confirm = $false }
@@ -91,13 +97,38 @@ Describe 'Intune pilot exact target enumeration' {
         @{ Path = 'package'; Scenario = 'missing ID'; Field = 'id'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
         @{ Path = 'package'; Scenario = 'space-padded Entra object ID in both responses'; PaddedField = 'id'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
         @{ Path = 'package'; Scenario = 'space-padded AAD device ID in both responses'; PaddedField = 'deviceId'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
-        @{ Path = 'package'; Scenario = 'complete target with uppercase live GUIDs'; StopAt = '/mobileApps\?'; Calls = 3; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'package'; Scenario = 'same serial and Entra IDs after re-enrollment'; ManagedField = 'id'; ManagedValue = '88888888-8888-4888-8888-888888888888' }
+        @{ Path = 'package'; Scenario = 'foreign Entra registration'; ManagedField = 'azureADDeviceId'; ManagedValue = '88888888-8888-4888-8888-888888888888' }
+        @{ Path = 'package'; Scenario = 'noncanonical managed ID'; ManagedField = 'id'; ManagedValue = ' 77777777-7777-4777-8777-777777777777 ' }
+        @{ Path = 'package'; Scenario = 'zero managed ID'; ManagedField = 'id'; ManagedValue = '00000000-0000-0000-0000-000000000000' }
+        @{ Path = 'package'; Scenario = 'nonscalar Entra registration'; ManagedField = 'azureADDeviceId'; ManagedValue = @('66666666-6666-4666-8666-66666666666b') }
+        @{ Path = 'package'; Scenario = 'wrong-case device name'; ManagedField = 'deviceName'; ManagedValue = 'pilot-mac' }
+        @{ Path = 'package'; Scenario = 'foreign operating system'; ManagedField = 'operatingSystem'; ManagedValue = 'Windows' }
+        @{ Path = 'package'; Scenario = 'wrong-case serial'; ManagedField = 'serialNumber'; ManagedValue = 'c00000000000' }
+        @{ Path = 'package'; Scenario = 'serial with an extra Unicode character'; ManagedField = 'serialNumber'; ManagedValue = ('C' + [char]0x00ad + '00000000000') }
+        @{ Path = 'package'; Scenario = 'blank serial'; ManagedField = 'serialNumber'; ManagedValue = ' ' }
+        @{ Path = 'package'; Scenario = 'missing serial'; ManagedField = 'serialNumber' }
+        @{ Path = 'package'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'null managed-device continuation'; ManagedLink = $null; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'no managed records'; ManagedCount = 0; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*did not return exactly one record*' }
+        @{ Path = 'package'; Scenario = 'duplicate managed records'; ManagedCount = 2; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*did not return exactly one record*' }
+        @{ Path = 'package'; Scenario = 'non-array managed response'; ScalarManagedValue = $true; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'complete target with uppercase live GUIDs'; StopAt = '/mobileApps\?'; Calls = 4; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'collector'; Scenario = 'group continuation'; Link = $null; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
         @{ Path = 'collector'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 4; ErrorText = '*managed-device lookup is incomplete*' }
         @{ Path = 'collector'; Scenario = 'complete target'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*Reached downstream inventory*' }
     ) {
         if ($_.ContainsKey('Link')) { $members | Add-Member NoteProperty '@odata.nextLink' $Link }
         if ($_.ContainsKey('ManagedLink')) { $managedDevices | Add-Member NoteProperty '@odata.nextLink' $ManagedLink }
+        if ($_.ContainsKey('ManagedCount')) { $managedDevices.value *= $ManagedCount }
+        if ($ScalarManagedValue) { $managedDevices.value = $managedDevices.value[0] }
+        if ($ManagedField) {
+            if ($_.ContainsKey('ManagedValue')) { $managedDevices.value[0].$ManagedField = $ManagedValue }
+            else { $managedDevices.value[0].PSObject.Properties.Remove($ManagedField) }
+            $StopAt = '/managedDevices\?'
+            $Calls = 3
+            $ErrorText = '*Current Intune enrollment does not match*'
+        }
         if ($_.ContainsKey('LiveId')) { $member.$Field = $LiveId }
         elseif ($_.ContainsKey('Field')) { $member.PSObject.Properties.Remove($Field) }
 
@@ -124,6 +155,7 @@ Describe 'Intune pilot exact target enumeration' {
                     if ($Scenario -like '*uppercase*') {
                         $member.id = $member.id.ToUpperInvariant()
                         $member.deviceId = $member.deviceId.ToUpperInvariant()
+                        $managedDevices.value[0].azureADDeviceId = $member.deviceId
                     }
                     & (Join-Path $pilot 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName -ProfileStatusPath $candidateStatusPath -PackagePath (Join-Path $root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $root 'package/verification/santa-2026.8.json')
                 }
@@ -135,6 +167,10 @@ Describe 'Intune pilot exact target enumeration' {
 
         $requests.Count | Should -Be $Calls
         $requests[-1] | Should -Match $StopAt
+        if ($Path -eq 'package' -and $Calls -ge 3) {
+            $registrationId = $status.pilotDevice.aadDeviceId
+            $requests[2] | Should -BeExactly "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber&`$top=2"
+        }
         $requests | Should -Not -Contain 'https://graph.microsoft.com/next'
         Test-Path $outputPath | Should -BeFalse
     }
