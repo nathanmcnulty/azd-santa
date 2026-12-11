@@ -58,7 +58,8 @@ Describe 'Intune pilot exact target enumeration' {
                 }
                 '/managedDevices\?' { return $managedDevices }
                 '/deviceConfigurationStates$' { throw 'Unexpected URI without query' }
-                '/deviceConfigurationStates\?|/deviceConfigurations\?|/mobileApps\?' { throw 'Reached downstream inventory' }
+                '/deviceConfigurationStates\?' { return $deviceStates }
+                '/deviceConfigurations(?:/[^/?]+)?\?|/mobileApps\?' { throw 'Reached downstream inventory' }
                 default { throw "Unexpected Graph URI $Uri" }
             }
         }
@@ -82,8 +83,12 @@ Describe 'Intune pilot exact target enumeration' {
                 operatingSystem = 'macOS'
                 serialNumber = $status.pilotDevice.serialNumber
                 managementState = 'managed'
+                osVersion = $status.pilotDevice.osVersion
+                complianceState = $status.pilotDevice.complianceState
+                lastSyncDateTime = $status.pilotDevice.lastSyncDateTime
             })
         }
+        $deviceStates = [pscustomobject]@{ value = @() }
         $target = @{ TenantId = $status.tenantId; ExpectedAccount = $status.account; ExpectedDeviceName = $member.displayName }
         $publish = @{ PilotGroupId = $status.pilotGroup.id; ReceiptPath = $outputPath; Apply = $true; Confirm = $false }
     }
@@ -133,11 +138,26 @@ Describe 'Intune pilot exact target enumeration' {
         @{ Path = 'package'; Scenario = 'complete target with uppercase live GUIDs'; StopAt = '/mobileApps\?'; Calls = 4; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'collector'; Scenario = 'group continuation'; Link = $null; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
         @{ Path = 'collector'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 4; ErrorText = '*managed-device lookup is incomplete*' }
-        @{ Path = 'collector'; Scenario = 'complete target'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'collector'; Scenario = 'device state continuation'; StateJson = '{"value":[],"@odata.nextLink":"https://graph.microsoft.com/next"}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'null device state continuation'; StateJson = '{"value":[],"@odata.nextLink":null}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'missing device state page'; StateJson = '{}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'device state object instead of array'; StateJson = '{"value":{}}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'contradictory device state count'; StateJson = '{"value":[],"@odata.count":1}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid @odata.count*' }
+        @{ Path = 'collector'; Scenario = 'string device state count'; StateJson = '{"value":[],"@odata.count":"0"}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid @odata.count*' }
+        @{ Path = 'collector'; Scenario = 'null device state row'; StateJson = '{"value":[null]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*returned a malformed row*' }
+        @{ Path = 'collector'; Scenario = 'array device state label'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":["Example"],"state":"succeeded","version":1}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *displayName*' }
+        @{ Path = 'collector'; Scenario = 'missing device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded"}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'null device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":null}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'string device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":"1"}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'floating point device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":1.0}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'negative device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":-1}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'complete target'; StopAt = '/deviceConfigurations/[^/?]+\?'; Calls = 6; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'collector'; Scenario = 'complete device states with matching count'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":1}],"@odata.count":1}'; StopAt = '/deviceConfigurations/[^/?]+\?'; Calls = 6; ErrorText = '*Reached downstream inventory*' }
     ) {
         if ($_.ContainsKey('Link')) { $members | Add-Member NoteProperty '@odata.nextLink' $Link }
         if ($_.ContainsKey('ManagedLink')) { $managedDevices | Add-Member NoteProperty '@odata.nextLink' $ManagedLink }
         if ($_.ContainsKey('ManagedCount')) { $managedDevices.value *= $ManagedCount }
+        if ($StateJson) { $deviceStates = ConvertFrom-Json $StateJson }
         if ($ScalarManagedValue) { $managedDevices.value = $managedDevices.value[0] }
         if ($ManagedField) {
             if ($_.ContainsKey('ManagedValue')) { $managedDevices.value[0].$ManagedField = $ManagedValue }
