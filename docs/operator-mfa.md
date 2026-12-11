@@ -63,6 +63,9 @@ private setup-link delivery flow remain separate implementation work.
 
 ## Evidence for an optional Entra browser rehearsal
 
+See the [Entra operator sign-in roadmap](entra-operator-auth-roadmap.md) for the
+separate VM and Container Apps designs and their approval gates.
+
 For an authorized rehearsal of an Entra candidate, record the exact source SHA,
 runtime binding, selected HTTPS origin, UTC window and redacted case outcomes.
 Use the [fresh selected origin](fresh-https-origin.md) and the separate certificate
