@@ -35,6 +35,14 @@ function Invoke-GraphJson {
     }
     Invoke-MgGraphRequest @parameters
 }
+function Test-MatchingCanonicalGuid {
+    param($Actual, $Expected)
+    $parsedId = [guid]::Empty
+    return $Actual -is [string] -and $Expected -is [string] -and
+        [guid]::TryParseExact($Actual, 'D', [ref] $parsedId) -and $parsedId -ne [guid]::Empty -and
+        [string]::Equals($Actual, $parsedId.ToString('D'), [StringComparison]::OrdinalIgnoreCase) -and
+        [string]::Equals($Actual, $Expected, [StringComparison]::OrdinalIgnoreCase)
+}
 function Test-ExactRequiredAssignment {
     param([Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
     $target = $Assignment.target
@@ -171,7 +179,54 @@ $group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/gro
 if ($group.displayName -ne $ExpectedPilotGroupName) { throw "Pilot group display name mismatch: $($group.displayName)" }
 if (-not $group.securityEnabled -or $group.mailEnabled -or 'DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must be a static security group.' }
 $members = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem"
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1 -or $members.value[0].'@odata.type' -ne '#microsoft.graph.device' -or $members.value[0].displayName -ne $ExpectedDeviceName -or $members.value[0].operatingSystem -notin @('macOS', 'MacMDM')) { throw 'Pilot group is not the exact one-device macOS target.' }
+
+$pilotMember = $members.value[0]
+$expectedIdentity = @{
+    id = $profileStatus.pilotGroup.memberId
+    deviceId = $profileStatus.pilotDevice.aadDeviceId
+}
+foreach ($field in $expectedIdentity.Keys) {
+    if (-not (Test-MatchingCanonicalGuid -Actual $pilotMember.$field -Expected $expectedIdentity[$field])) {
+        throw 'Pilot device identity does not match the validated profile status report.'
+    }
+}
+
+$registrationId = $pilotMember.deviceId.ToLowerInvariant()
+$managedDevices = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber,managementState&`$top=2"
+if ($managedDevices -isnot [pscustomobject] -or $null -ne $managedDevices.PSObject.Properties['@odata.nextLink'] -or
+    $managedDevices.value -isnot [array] -or $managedDevices.value.Count -ne 1) {
+    throw 'Pilot managed-device lookup is incomplete or did not return exactly one record.'
+}
+
+$count = $managedDevices.PSObject.Properties['@odata.count']
+if ($null -ne $count -and (($count.Value -isnot [int] -and $count.Value -isnot [long]) -or $count.Value -ne 1)) {
+    throw 'Pilot managed-device lookup returned invalid @odata.count.'
+}
+
+$managedDevice = $managedDevices.value[0]
+if ($managedDevice -isnot [pscustomobject] -or
+    -not (Test-MatchingCanonicalGuid -Actual $managedDevice.id -Expected $profileStatus.pilotDevice.managedDeviceId) -or
+    -not (Test-MatchingCanonicalGuid -Actual $managedDevice.azureADDeviceId -Expected $registrationId) -or
+    $managedDevice.deviceName -isnot [string] -or
+    -not [string]::Equals($managedDevice.deviceName, $ExpectedDeviceName, [StringComparison]::Ordinal) -or
+    $managedDevice.operatingSystem -isnot [string] -or
+    -not [string]::Equals($managedDevice.operatingSystem, 'macOS', [StringComparison]::OrdinalIgnoreCase) -or
+    $managedDevice.serialNumber -isnot [string] -or [string]::IsNullOrWhiteSpace($managedDevice.serialNumber) -or
+    -not [string]::Equals($managedDevice.serialNumber, $profileStatus.pilotDevice.serialNumber, [StringComparison]::Ordinal)) {
+    throw 'Current Intune enrollment does not match the validated profile status report and exact pilot target.'
+}
+
+$deviceType = $managedDevice.PSObject.Properties['@odata.type']
+if ($null -ne $deviceType -and ($deviceType.Value -isnot [string] -or
+    -not [string]::Equals($deviceType.Value, '#microsoft.graph.managedDevice', [StringComparison]::Ordinal))) {
+    throw 'Pilot managed-device record returned invalid @odata.type.'
+}
+if ($managedDevice.managementState -isnot [string] -or
+    -not [string]::Equals($managedDevice.managementState, 'managed', [StringComparison]::Ordinal)) {
+    throw "Current Intune enrollment must have managementState 'managed'."
+}
 
 $escapedName = $displayName.Replace("'", "''")
 $existing = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=displayName eq '$escapedName'"

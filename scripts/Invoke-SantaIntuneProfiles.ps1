@@ -107,6 +107,7 @@ if ($group.displayName -ne $ExpectedGroupDisplayName) { throw "Pilot group name 
 if (-not $group.securityEnabled -or $group.mailEnabled) { throw 'Pilot target must be a security-enabled, non-mail-enabled group.' }
 if ('DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must have static membership.' }
 $members = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem,operatingSystemVersion,userPrincipalName&`$top=100" -Body $null
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1) { throw "Pilot group must contain exactly one member; found $(@($members.value).Count)." }
 $pilotMember = @($members.value)[0]
 if ($pilotMember.'@odata.type' -ne '#microsoft.graph.device' -or $pilotMember.displayName -cne $ExpectedDeviceName -or $pilotMember.operatingSystem -notmatch '^Mac') {

@@ -111,6 +111,7 @@ if ([string] $group.id -cne [string] $receipt.pilotGroup.id -or [string] $group.
     throw 'Pilot group no longer matches its receipt identity.'
 }
 $members = Invoke-GraphRead -Uri "/v1.0/groups/$($receipt.pilotGroup.id)/members?`$select=id,displayName,deviceId,operatingSystem,operatingSystemVersion&`$top=100"
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1) { throw "Pilot group must still contain exactly one member; found $(@($members.value).Count)." }
 $groupMember = @($members.value)[0]
 if ([string] $groupMember.id -cne [string] $receipt.pilotGroup.memberId -or [string] $groupMember.'@odata.type' -cne '#microsoft.graph.device') {
@@ -121,6 +122,7 @@ if (-not [bool] $entraDevice.accountEnabled -or [string] $entraDevice.displayNam
     throw "Entra pilot device does not match enabled device '$ExpectedDeviceName'."
 }
 $managedDevices = Invoke-GraphRead -Uri "/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$($entraDevice.deviceId)'&`$top=100"
+if ($null -ne $managedDevices.PSObject.Properties['@odata.nextLink']) { throw 'Pilot managed-device lookup is incomplete: Graph returned @odata.nextLink.' }
 if (@($managedDevices.value).Count -ne 1) { throw "Expected one Intune managed-device match for the pilot; found $(@($managedDevices.value).Count)." }
 $managedDevice = @($managedDevices.value)[0]
 if ([string] $managedDevice.deviceName -cne $ExpectedDeviceName -or [string] $managedDevice.operatingSystem -ine 'macOS') {
