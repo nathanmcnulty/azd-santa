@@ -130,6 +130,17 @@ if ([string] $managedDevice.deviceName -cne $ExpectedDeviceName -or [string] $ma
 }
 $deviceConfigurationStates = Invoke-GraphRead -Uri "/beta/deviceManagement/managedDevices/$($managedDevice.id)/deviceConfigurationStates?`$top=200"
 
+if ($null -eq $deviceConfigurationStates -or $null -eq $deviceConfigurationStates.PSObject.Properties['value'] -or
+    $deviceConfigurationStates.value -isnot [array] -or
+    $null -ne $deviceConfigurationStates.PSObject.Properties['@odata.nextLink']) {
+    throw 'Pilot device configuration-state lookup did not return a complete Graph collection.'
+}
+$stateCount = $deviceConfigurationStates.PSObject.Properties['@odata.count']
+if ($null -ne $stateCount -and (($stateCount.Value -isnot [int] -and $stateCount.Value -isnot [long]) -or
+        $stateCount.Value -ne $deviceConfigurationStates.value.Count)) {
+    throw 'Pilot device configuration-state lookup returned invalid @odata.count.'
+}
+
 $report = [ordered]@{
     schemaVersion = '1.2'
     collectedAt = [DateTimeOffset]::UtcNow.ToString('o')
