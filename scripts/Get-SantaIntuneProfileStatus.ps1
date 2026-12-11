@@ -141,6 +141,23 @@ if ($null -ne $stateCount -and (($stateCount.Value -isnot [int] -and $stateCount
     throw 'Pilot device configuration-state lookup returned invalid @odata.count.'
 }
 
+foreach ($configurationState in $deviceConfigurationStates.value) {
+    if ($configurationState -isnot [pscustomobject]) {
+        throw 'Pilot device configuration-state lookup returned a malformed row.'
+    }
+    foreach ($field in 'id', 'displayName', 'state') {
+        $property = $configurationState.PSObject.Properties[$field]
+        if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
+            throw "Pilot device configuration-state row has an invalid '$field'."
+        }
+    }
+    $version = $configurationState.PSObject.Properties['version']
+    if ($null -eq $version -or ($version.Value -isnot [int] -and $version.Value -isnot [long]) -or
+        $version.Value -lt 0 -or $version.Value -gt [int]::MaxValue) {
+        throw "Pilot device configuration-state row has an invalid 'version'."
+    }
+}
+
 $report = [ordered]@{
     schemaVersion = '1.2'
     collectedAt = [DateTimeOffset]::UtcNow.ToString('o')
