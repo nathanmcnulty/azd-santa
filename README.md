@@ -109,6 +109,8 @@ Maintained PowerShell management scripts and modules require PowerShell **7.6 or
 later** on a supported management host. Development tests require **Pester 6.2 or
 later**; CI installs and imports exactly Pester 6.2.0 and selects hash-verified
 64-bit PowerShell 7.6.6. Import the intended Pester version before running tests.
+Install Python 3 on the management host for profile validation. The postprovision
+hook accepts either `python3` or `python` on PATH.
 
 The Mac endpoint evidence collector remains a native zsh script, and the
 self-contained Intune/Defender scripts remain native Bash. They do not require
