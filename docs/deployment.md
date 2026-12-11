@@ -233,12 +233,35 @@ working receipt at `.azure/azd-santa/package-verification-receipt.json` binds th
 release, package hash and metadata, Team ID, and installer certificate. An
 online-only notarization ticket establishes only online validation.
 
-For readback when interactive sign-in is unavailable, `-UseExistingSession`
-requires an approved delegated Graph session for the selected tenant and
-account with `DeviceManagementConfiguration.Read.All`,
-`DeviceManagementManagedDevices.Read.All`, `Device.Read.All`, and
-`Group.Read.All`. The collector stops without prompting if the session or
-any read scope is missing. Check the context with `Get-MgContext`.
+### Microsoft Graph session for Intune commands
+
+Run Intune publication and readback in the PowerShell process that already has
+the approved delegated browser or broker Graph context. Check the active
+context with `Get-MgContext`. Santa validates the selected tenant, operator,
+application, delegated scopes, and session lifetime before making Graph
+requests. The default application is Microsoft Graph PowerShell. Pass
+`-GraphClientId` to select a different, already approved application.
+
+Profile publication and readback expect `CurrentUser` by default. Package
+publication and health-script publication and readback require `Process`. For
+a sequence that includes either of the latter, select `-GraphContextScope
+Process` on both profile commands and use one approved process context with
+the scopes required for every selected operation. The profile status
+collector's `-UseExistingSession` option continues to use the cloud of the
+operator's existing SDK environment. Health readback accepts the switch for
+compatibility and always validates the Global cloud.
+
+Santa does not start a Graph sign-in. Graph PowerShell 2.41.2 and 2.42.0 can
+retry a failed browser launch with device-code authentication, and their
+connection API has no setting that disables that retry. An expired context
+can require the SDK to reauthenticate its existing browser or broker
+credential during a Graph request.
+[Graph SDK sign-in implementation](https://github.com/microsoftgraph/msgraph-sdk-powershell/blob/v2.41.2/src/Authentication/Authentication.Core/Utilities/AuthenticationHelpers.cs)
+
+A new `azd` hook process generally has no active Graph context, even if the
+SDK has cached tokens for the current user. In that case, use the standalone
+Intune commands in the approved PowerShell process. Leave optional Intune
+hook operations disabled when the hook cannot see that context.
 
 An interrupted package publication resumes an uncommitted app only when its
 ownership marker, release, hash, and unassigned state match exactly. Graph
@@ -262,28 +285,21 @@ organization-specific settings.
 ### Remote verification with Defender Live Response
 
 For remote verification, `azd up` can publish the self-contained
-`scripts/live-response/Get-SantaHealth.sh` to both Intune and the Defender Live
-Response library, and can execute it through Live Response against one exact
-MDE machine. Configure the explicit bindings before deployment:
+`scripts/live-response/Get-SantaHealth.sh` to the Defender Live Response library
+and execute it against one exact MDE machine. For Intune, run the standalone
+commands using the [approved Graph session](#microsoft-graph-session-for-intune-commands).
+Configure the Defender bindings before deployment:
 
 ```powershell
-azd env set AZD_SANTA_DEPLOY_INTUNE_HEALTH_SCRIPT true
-azd env set AZD_SANTA_DEPLOY_INTUNE_PROFILES true
-azd env set AZD_SANTA_DEPLOY_INTUNE_PACKAGE true
-azd env set AZD_SANTA_ORGANIZATION '<organization-for-profile-payloads>'
 azd env set AZD_SANTA_PUBLISH_LIVE_RESPONSE_LIBRARY true
 azd env set AZD_SANTA_RUN_LIVE_RESPONSE_HEALTH true
-azd env set AZD_SANTA_PILOT_GROUP_ID '<entra-device-group-guid>'
-azd env set AZD_SANTA_PILOT_GROUP_NAME '<exact-group-name>'
-azd env set AZD_SANTA_INTUNE_DEVICE_NAME '<exact-intune-device-name>'
-azd env set AZD_SANTA_INTUNE_ACCOUNT '<intune-admin-upn>'
 azd env set AZD_SANTA_MDE_MACHINE_ID '<40-character-mde-machine-id>'
 azd env set AZD_SANTA_MDE_MACHINE_NAME '<exact-mde-machine-name>'
 azd env set AZD_SANTA_MDE_ACCOUNT '<mde-admin-upn>'
 azd up
 ```
 
-The profile flag makes `azd up` create or update the five pilot-only profiles,
+When the hook runs with an approved Graph context, the profile flag creates or updates the five pilot-only profiles,
 then collect their exact-device status. It is opt-in and requires the named
 organization and pilot bindings above. To permit reviewed profile changes, set
 `AZD_SANTA_ALLOW_PROFILE_UPDATE=true`; leave it unset for a new deployment or

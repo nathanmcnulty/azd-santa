@@ -64,11 +64,11 @@ Describe 'Current permission evidence inventory' {
         $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $path), [ref]$tokens, [ref]$errors)
         $errors | Should -BeNullOrEmpty
-        $connect = @($ast.FindAll({ param($node)
-            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Connect-MgGraph'
+        $sessionCheck = @($ast.FindAll({ param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Get-SantaGraphSession'
         }, $true))
-        $connect.Count | Should -Be 1
-        $elements = $connect[0].CommandElements
+        $sessionCheck.Count | Should -Be 1
+        $elements = $sessionCheck[0].CommandElements
         $scopeParameters = @($elements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Scopes' })
         $scopeParameters.Count | Should -Be 1
         $index = $elements.IndexOf($scopeParameters[0])
@@ -83,10 +83,10 @@ Describe 'Current permission evidence inventory' {
             $assignment.Count | Should -Be 1
             $value = $assignment[0].Right.Expression
         }
-        $requested = @($value.SafeGetValue() | Sort-Object -Unique)
-        $requested.Count | Should -BeGreaterThan 0
+        $required = @($value.SafeGetValue() | Sort-Object -Unique)
+        $required.Count | Should -BeGreaterThan 0
         $inventoried = @($manifest.requirements | Where-Object { $_.feature -eq $feature -and $_.resource -eq 'Microsoft Graph' -and $_.kind -eq 'delegated' })
-        (($inventoried.permission | Sort-Object -Unique) -join '|') | Should -BeExactly ($requested -join '|')
+        (($inventoried.permission | Sort-Object -Unique) -join '|') | Should -BeExactly ($required -join '|')
         foreach ($entry in $inventoried) { $entry.evidence.path | Should -Contain $path }
     }
 }

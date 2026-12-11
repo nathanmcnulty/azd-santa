@@ -10,7 +10,8 @@ param(
     [Parameter(Mandatory)][string] $ExpectedDeviceName,
     [Parameter(Mandatory)][string] $ExpectedAccount,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-package-receipt.json'),
-    [switch] $Apply
+    [switch] $Apply,
+    [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -171,9 +172,10 @@ if (-not $Apply) {
 }
 if (-not $PSCmdlet.ShouldProcess("Intune tenant $TenantId, group $PilotGroupId", "Upload and require $displayName")) { return }
 
-Connect-MgGraph -TenantId $TenantId -Scopes @('DeviceManagementApps.ReadWrite.All','Group.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All') -ContextScope Process -NoWelcome
-$context = Get-MgContext
-if ($context.TenantId -ne $TenantId -or $context.Account -ne $ExpectedAccount) { throw "Authenticated context does not match the authorized tenant/account: $($context.Account) / $($context.TenantId)" }
+$scopes = @('DeviceManagementApps.ReadWrite.All','Group.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All')
+Import-Module (Join-Path $PSScriptRoot 'Santa.GraphReadContext.psm1')
+$context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $scopes `
+    -ContextScope Process -GraphClientId $GraphClientId
 
 $group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/${PilotGroupId}?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule"
 if ($group.displayName -ne $ExpectedPilotGroupName) { throw "Pilot group display name mismatch: $($group.displayName)" }

@@ -12,17 +12,23 @@ function Assert-SantaGraphReadContext {
     )
 
     if ($null -eq $Context) {
-        throw 'SantaGraph.NoSession: Run this collector in the PowerShell session that already has the approved Microsoft Graph sign-in.'
+        throw 'SantaGraph.NoSession: Run this command in the PowerShell session that already has the approved Microsoft Graph browser or broker context. Santa cannot open a new session because the SDK can fall back to device-code authentication.'
     }
     foreach ($property in @('TenantId', 'Account', 'AuthType', 'Environment', 'TokenCredentialType', 'Scopes')) {
         if (-not $Context.PSObject.Properties[$property]) {
             throw 'SantaGraph.IncompatibleSession: The session does not report the delegated Graph context required for this read.'
         }
     }
-    if ($Context.TenantId -ine $TenantId) { throw 'SantaGraph.WrongTenant: Use the session for the selected tenant.' }
-    if ($Context.Account -ine $ExpectedAccount) { throw 'SantaGraph.WrongAccount: Use the session for the selected account.' }
-    if ([string]$Context.AuthType -cne 'Delegated' -or [string]$Context.TokenCredentialType -cne 'InteractiveBrowser' -or
-        [string]::IsNullOrWhiteSpace([string]$Context.Environment) -or ($Environment -and $Context.Environment -cne $Environment)) {
+    if ($Context.TenantId -isnot [string] -or $Context.TenantId -ine $TenantId) {
+        throw 'SantaGraph.WrongTenant: Use the session for the selected tenant.'
+    }
+    if ($Context.Account -isnot [string] -or $Context.Account -ine $ExpectedAccount) {
+        throw 'SantaGraph.WrongAccount: Use the session for the selected account.'
+    }
+    if ($Context.AuthType -is [array] -or [string]$Context.AuthType -cne 'Delegated' -or
+        $Context.TokenCredentialType -is [array] -or [string]$Context.TokenCredentialType -cne 'InteractiveBrowser' -or
+        $Context.Environment -isnot [string] -or [string]::IsNullOrWhiteSpace($Context.Environment) -or
+        ($Environment -and $Context.Environment -cne $Environment)) {
         throw 'SantaGraph.IncompatibleSession: Use a delegated browser or broker Graph session for the selected cloud.'
     }
     foreach ($scope in $Scopes) {
@@ -32,4 +38,36 @@ function Assert-SantaGraphReadContext {
     }
 }
 
-Export-ModuleMember -Function Assert-SantaGraphReadContext
+function Get-SantaGraphSession {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][guid] $TenantId,
+        [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@[^@\s]+$')][string] $ExpectedAccount,
+        [Parameter(Mandatory)][string[]] $Scopes,
+        [Parameter(Mandatory)][ValidateSet('Process', 'CurrentUser')][string] $ContextScope,
+        [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e',
+        [string] $Environment = 'Global'
+    )
+
+    if ($TenantId -eq [guid]::Empty -or $GraphClientId -eq [guid]::Empty) {
+        throw 'SantaGraph.InvalidTarget: Select the approved tenant and Graph application.'
+    }
+    try { $context = Get-MgContext -ErrorAction Stop -Verbose:$false -Debug:$false }
+    catch { throw 'SantaGraph.ContextUnavailable: Inspect the installed Microsoft.Graph.Authentication module in the approved PowerShell session.' }
+
+    Assert-SantaGraphReadContext -Context $context -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $Scopes -Environment $Environment
+    $clientProperty = $context.PSObject.Properties['ClientId']
+    $observedClientId = [guid]::Empty
+    if (-not $clientProperty -or $clientProperty.Value -isnot [string] -or
+        -not [guid]::TryParse($clientProperty.Value, [ref]$observedClientId) -or
+        $observedClientId -ne $GraphClientId) {
+        throw 'SantaGraph.WrongClient: Use the context for the approved Microsoft Graph application.'
+    }
+    $scopeProperty = $context.PSObject.Properties['ContextScope']
+    if (-not $scopeProperty -or $scopeProperty.Value -is [array] -or [string]$scopeProperty.Value -cne $ContextScope) {
+        throw "SantaGraph.WrongContextScope: Use an approved Graph context with the '$ContextScope' session lifetime."
+    }
+    return $context
+}
+
+Export-ModuleMember -Function Assert-SantaGraphReadContext, Get-SantaGraphSession

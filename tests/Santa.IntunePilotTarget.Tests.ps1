@@ -23,21 +23,9 @@ Describe 'Intune pilot exact target enumeration' {
         $inputReceipt | ConvertTo-Json -Depth 10 | Set-Content $inputReceiptPath
         $outputPath = Join-Path $TestDrive 'output.json'
 
-        function Get-MgContext {
-            [CmdletBinding()]
-            param()
-            [pscustomobject]@{
-                TenantId = $status.tenantId
-                Account = $status.account
-                Environment = 'Global'
-                Scopes = @('DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementConfiguration.Read.All',
-                    'DeviceManagementManagedDevices.Read.All', 'Device.Read.All', 'Group.Read.All')
-            }
-        }
-        function Connect-MgGraph {
-            param($TenantId, $Scopes, $ContextScope, [switch] $NoWelcome)
-            if ($ContextScope -ne 'Process') { throw 'Unexpected authentication' }
-        }
+        function Get-MgContext { throw 'Unmocked Graph context' }
+        function Connect-MgGraph { throw 'Graph sign-in must not start' }
+        $contextModule = Import-Module (Join-Path $pilot 'scripts/Santa.GraphReadContext.psm1') -Force -PassThru
         function Get-MgEnvironment {
             [pscustomobject]@{ Name = 'Global'; GraphEndpoint = 'https://graph.microsoft.com' }
         }
@@ -63,6 +51,10 @@ Describe 'Intune pilot exact target enumeration' {
                 default { throw "Unexpected Graph URI $Uri" }
             }
         }
+    }
+
+    AfterAll {
+        if ($contextModule) { Remove-Module -ModuleInfo $contextModule -Force }
     }
 
     BeforeEach {
@@ -91,6 +83,19 @@ Describe 'Intune pilot exact target enumeration' {
         $deviceStates = [pscustomobject]@{ value = @() }
         $target = @{ TenantId = $status.tenantId; ExpectedAccount = $status.account; ExpectedDeviceName = $member.displayName }
         $publish = @{ PilotGroupId = $status.pilotGroup.id; ReceiptPath = $outputPath; Apply = $true; Confirm = $false }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext {
+            [pscustomobject]@{
+                TenantId = $status.tenantId
+                Account = $status.account
+                Environment = 'Global'
+                AuthType = 'Delegated'
+                TokenCredentialType = 'InteractiveBrowser'
+                ClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
+                ContextScope = $expectedScope
+                Scopes = @('DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementConfiguration.Read.All',
+                    'DeviceManagementApps.ReadWrite.All', 'DeviceManagementManagedDevices.Read.All', 'Device.Read.All', 'Group.Read.All')
+            }
+        }
     }
 
     It '<Path> handles the exact target boundary for <Scenario>' -ForEach @(
@@ -154,6 +159,7 @@ Describe 'Intune pilot exact target enumeration' {
         @{ Path = 'collector'; Scenario = 'complete target'; StopAt = '/deviceConfigurations/[^/?]+\?'; Calls = 6; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'collector'; Scenario = 'complete device states with matching count'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":1}],"@odata.count":1}'; StopAt = '/deviceConfigurations/[^/?]+\?'; Calls = 6; ErrorText = '*Reached downstream inventory*' }
     ) {
+        $expectedScope = if ($Path -eq 'package') { 'Process' } else { 'CurrentUser' }
         if ($_.ContainsKey('Link')) { $members | Add-Member NoteProperty '@odata.nextLink' $Link }
         if ($_.ContainsKey('ManagedLink')) { $managedDevices | Add-Member NoteProperty '@odata.nextLink' $ManagedLink }
         if ($_.ContainsKey('ManagedCount')) { $managedDevices.value *= $ManagedCount }
