@@ -569,8 +569,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "35253a1e972ebe90c885d9fefbf14283b44f37743162d39872cbb9879b94ae1f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "143bb15d7184ceabf12ddaf84bd22c643f643279e11e6205fc0c73d8d416afa0",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -588,8 +588,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "35253a1e972ebe90c885d9fefbf14283b44f37743162d39872cbb9879b94ae1f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "143bb15d7184ceabf12ddaf84bd22c643f643279e11e6205fc0c73d8d416afa0",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -607,8 +607,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "35253a1e972ebe90c885d9fefbf14283b44f37743162d39872cbb9879b94ae1f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "143bb15d7184ceabf12ddaf84bd22c643f643279e11e6205fc0c73d8d416afa0",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -626,8 +626,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "35253a1e972ebe90c885d9fefbf14283b44f37743162d39872cbb9879b94ae1f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "143bb15d7184ceabf12ddaf84bd22c643f643279e11e6205fc0c73d8d416afa0",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
