@@ -1,10 +1,27 @@
 # Santa deployment
 
+## Verify and extract the pilot kit
+
+Get the pilot ZIP from your maintainer. Use the exact filename and SHA-256
+they share separately through a trusted channel. In PowerShell, from the
+folder containing the ZIP, replace both placeholders and run:
+
+```powershell
+$zipName = '<exact ZIP filename from your maintainer>'
+$expected = '<SHA-256 from your maintainer>'
+$actual = (Get-FileHash -LiteralPath (Join-Path . $zipName) -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($actual -ne $expected) { throw 'Pilot ZIP checksum mismatch.' }
+```
+
+Extract that ZIP only after the hashes match, then open `START-HERE.md`
+in the extracted folder.
+
 ## Intune-only Monitor pilot
 
-Use a local checkout with the vendored Santa PKG and verification receipt, a
-supported Intune-enrolled pilot Mac (macOS 14 or later), and a static Entra
-security group whose sole direct member is that Mac's device object. On the
+Use the extracted pilot kit or a reviewed local checkout containing the
+vendored Santa PKG and verification receipt. You need a supported
+Intune-enrolled pilot Mac (macOS 14 or later) and a static Entra security
+group whose sole direct member is that Mac's device object. On the
 management host, use PowerShell 7.6+ with `Microsoft.Graph.Authentication`
 installed. The live steps require separate approval for the exact tenant,
 group, device, and delegated operator account, with the existing Graph consent
@@ -23,8 +40,9 @@ Python at deployment time. Defender, Workshop, and sync services are optional.
 
 ### 1. Preview and apply the prerequisite profiles
 
-From the checkout root, fill in the exact values once. The preview generates
-and validates the local profiles and shows the intended target without signing in.
+From the extracted kit root (or reviewed checkout root), fill in the exact
+values once. The preview generates and validates the local profiles and shows
+the intended target without signing in.
 
 ```powershell
 $target = @{
@@ -68,8 +86,41 @@ Proceed when `summary.deliveryReadiness` is `True`. This is the package readines
 in `.azure/azd-santa/intune-profile-status.json`. A required profile must have
 a successful configuration state on the bound Intune device and a matching
 success row reported after the profile's last modification, with no failed
-or error count. While delivery is pending, wait for check-in and rerun only
-the status read. Use a report collected within 30 minutes of package publication.
+or error count. Use a report collected within 30 minutes of package publication.
+
+If readiness is false, use `summary.failures` to choose the next check:
+
+- `profile:<id>:pilot-device-state` means the bound Mac's configuration states
+  lack exactly one entry for the profile's `objectId`.
+  `profile:<id>:fresh-device-status` means there is no single qualifying
+  delivery row. Check `deviceStatuses` for exactly one row whose ID ends in
+  `_<objectId>_<managedDeviceId>` and whose device name matches exactly. Check
+  that its status is `succeeded` or `remediated` and its
+  `lastReportedDateTime` is at or after the profile's `lastModifiedDateTime`.
+  Wait for normal check-in and rerun only the status read when the only
+  remaining issue is an expected missing or stale check-in record.
+- `profile:<id>:<state>` (for example, `profile:tcc:failed`) reports the
+  exact-device configuration state when it is neither `succeeded` nor
+  `remediated`. `profile:<id>:overview` flags a positive `errorCount` or
+  `failedCount` in the profile overview. Inspect the profile's reported
+  status for the bound Mac in Intune, including any matching delivery row
+  with an unsuccessful status. Investigate reported errors before proceeding.
+- For `pilot-device:binding`, compare the group member ID with the Mac's
+  Entra object ID and check its Entra device ID, Intune managed device ID,
+  and macOS identity against the intended pilot Mac. For
+  `profile:<id>:assignment`, check that the receipt's pilot group is the sole
+  target and `assignment.exactPilotOnly` is true. For
+  `profile:<id>:ownership`, check the receipt's profile object and the exact
+  display name `Santa <release> - <id>` and description
+  `[azd-santa:<release>:<id>] Template-owned Intune profile.` For
+  `profiles:exact-set` or `profiles:unique`, compare
+  the receipt and report profile IDs with `profiles/manifests/baseline.json`
+  and check for duplicates. For `release:lock`, compare the receipt and report
+  release with `package/santa.lock.json`. Stop and investigate any mismatch.
+
+Keep publication blocked until a fresh report passes the gate. Never infer
+delivery from assignment, reuse a stale report, widen the pilot group, reapply
+profiles, or change account or device scope to clear a failure.
 
 ### 3. Preview and publish the pinned PKG
 
@@ -96,13 +147,14 @@ Custom input locations are supported through `-PackagePath`,
 `-PackageVerificationReceiptPath`, and `-ProfileStatusPath`. If omitted, the
 script uses `package/vendor/santa-2026.8.pkg`,
 `package/verification/santa-2026.8.json` (both selected by the release lock),
-and the direct collector's default report in this checkout.
+and the direct collector's default report in this kit or checkout.
 
 ### 4. Verify on the Mac
 
 After Intune reports the app installed on the exact pilot Mac, copy only
-`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management checkout to
-that Mac. On the Mac, run this from the directory containing the copy:
+`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management kit or
+reviewed checkout to that Mac. On the Mac, run this from the directory
+containing the copy:
 
 ```zsh
 /bin/zsh ./Test-SantaEndpoint.sh 2026.8 "$HOME/.santa-pilot-evidence"
@@ -113,6 +165,41 @@ extension. It may ask for administrator approval. Keep the private timestamped
 directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
 `SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
 Santa health. Use Intune's exact-device installation status for delivery proof.
+
+### 5. Close out the pilot
+
+If keeping the pilot, retain Monitor mode and the existing assignments scoped
+to the one pilot Mac. Keep the Intune receipts and local evidence private.
+
+For separately approved teardown, match the recorded tenant, pilot group,
+device, and release. Use the exact profile object IDs and, if an app exists,
+the exact Intune app ID. Verify ownership against the recorded release and
+ownership markers. Stop on missing or mismatched IDs, ownership, or scope.
+Display-name similarity is never sufficient.
+
+- **Independently confirmed never uploaded.** There is no pilot app
+  assignment to remove. The profile receipt's `unknown` status, a missing
+  package receipt, and an absent Intune app do not prove the PKG was never
+  uploaded. A separate Santa installation on the Mac is still possible.
+- **Package present or status unknown.** Resolve the package state before
+  cleanup. For a present app, first remove only its approved pilot assignment.
+
+If Santa is installed, verify ownership and obtain the applicable uninstall
+approval, including for a separately installed copy. Confirm that the approved
+removal profile reached the Mac and lifted any non-removable system extension
+constraint before using Santa's maintained uninstall instructions for the
+installed release.
+
+Before removing any remaining required profile in either case, retain local
+evidence from the exact pilot Mac that both the Santa package and system
+extension are absent. Keep the required profiles if either is present or
+unknown. Intune request acceptance, an absent app, and assignment changes do
+not establish local absence. After verification, remove the approved owned
+profiles in reverse deployment order using only the recorded object IDs.
+
+Keep the closeout decision and supporting evidence with the private receipts.
+This guide supplies no automated deletion or app uninstall commands and grants
+no additional authority.
 
 ## Offline preparation and optional azd lifecycle
 
@@ -312,9 +399,9 @@ checkout's validator to check the ZIP's PKG and receipt against its lock. It
 prints the source commit, ZIP path under `out/`, and SHA-256. An existing ZIP
 is preserved. Use `-Name <name>.zip` if you need a second copy.
 
-Keep the printed source commit and SHA-256 with your handoff record. Share the
-SHA-256 separately from the ZIP so the operator can verify it with
-`Get-FileHash -Algorithm SHA256` before extracting and opening `START-HERE.md`.
+Record the source commit, exact ZIP filename, and SHA-256 from the build
+output. Share the filename and SHA-256 separately from the archive through a
+trusted channel so the operator can [verify and extract the kit](#verify-and-extract-the-pilot-kit).
 Operators can use the extracted ZIP without Git.
 
 On Linux or macOS, run these commands from the same checkout to compare ZIP
