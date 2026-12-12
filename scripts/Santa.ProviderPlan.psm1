@@ -35,14 +35,22 @@ function ConvertFrom-SantaPlanPlist {
                 if ($children.Count % 2 -ne 0) { throw 'SantaPlan.MalformedDictionary' }
                 $result = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
                 for ($i = 0; $i -lt $children.Count; $i += 2) {
-                    if ($children[$i].Name -cne 'key' -or $result.ContainsKey($children[$i].InnerText)) { throw 'SantaPlan.DuplicateOrInvalidKey' }
-                    $result.Add($children[$i].InnerText, (Read-Value $children[$i + 1] ($Depth + 1)))
+                    $key = $children[$i]
+                    if ($key.Name -cne 'key' -or $key.SelectSingleNode('*') -or $result.ContainsKey($key.InnerText)) {
+                        throw 'SantaPlan.DuplicateOrInvalidKey'
+                    }
+                    $result.Add($key.InnerText, (Read-Value $children[$i + 1] ($Depth + 1)))
                 }
                 return ,$result
             }
             'array' { $values = @($children | ForEach-Object { Read-Value $_ ($Depth + 1) }); return ,$values }
             'string' { if ($children.Count) { throw 'SantaPlan.MalformedScalar' }; return [string]$Node.InnerText }
-            'integer' { if ($children.Count) { throw 'SantaPlan.MalformedScalar' }; return [long]::Parse($Node.InnerText, [Globalization.CultureInfo]::InvariantCulture) }
+            'integer' {
+                $integer = 0L
+                if ($children.Count -or -not [long]::TryParse($Node.InnerText, [Globalization.NumberStyles]::Integer,
+                        [Globalization.CultureInfo]::InvariantCulture, [ref]$integer)) { throw 'SantaPlan.MalformedScalar' }
+                return $integer
+            }
             'true' { if ($Node.InnerText.Trim() -or $children.Count) { throw 'SantaPlan.MalformedScalar' }; return $true }
             'false' { if ($Node.InnerText.Trim() -or $children.Count) { throw 'SantaPlan.MalformedScalar' }; return $false }
             default { throw 'SantaPlan.UnsupportedPlistValue' }
@@ -267,4 +275,4 @@ function Get-SantaWorkshopProfileInspection {
     }
 }
 
-Export-ModuleMember -Function Get-SantaProviderProfilePlan,Get-SantaWorkshopProfileInspection
+Export-ModuleMember -Function Get-SantaProviderProfilePlan

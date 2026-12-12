@@ -40,11 +40,28 @@ Describe 'Workshop profile inspection' {
         @{Scenario='a URL credential'; Old='https://synthetic-school.workshop.cloud/santa'; New='https://synthetic-school.workshop.cloud/santa?token=private'; Error='*SyncTargetMismatch*'}
         @{Scenario='a different path case'; Old='https://synthetic-school.workshop.cloud/santa'; New='https://synthetic-school.workshop.cloud/Santa'; Error='*SyncTargetMismatch*'}
         @{Scenario='a certificate URL with a bearer header'; Old='https://synthetic-school.workshop.cloud/santa'; New='https://mtls.synthetic-school.workshop.cloud/santa'; Error='*CertificateAndHeadersRequireReview*'}
+        @{Scenario='malformed destination key'; Old='<key>SyncBaseURL</key>'; New='<key>Sync<unexpected/>BaseURL</key>'; Error='*ProfileUnreadableOrMalformed*'}
         @{Scenario='Lockdown'; Old='<key>ClientMode</key><integer>1</integer>'; New='<key>ClientMode</key><integer>2</integer>'; Error='*MonitorRequired*'}
         @{Scenario='unrecognized authentication'; Old='<key>Authorization</key>'; New='<key>Other-Authorization</key>'; Error='*TokenEnvelopeRequiresReview*'}
         @{Scenario='duplicate credential fields'; Old='<key>Authorization</key>'; New='<key>Authorization</key><string>Bearer other</string><key>Authorization</key>'; Error='*ProfileUnreadableOrMalformed*'}
     ) {
         [IO.File]::WriteAllText($profilePath, $base.Replace($Old,$New))
         { & $command -ProfilePath $profilePath -ExpectedTenantHost $fixtureHost } | Should -Throw $Error
+    }
+
+    It 'does not retain credential-shaped values in caller error history for <Scenario>' -ForEach @(
+        @{ Scenario='malformed integer'; BadValue='<key>ClientMode</key><integer>PRIVATE-WORKSHOP-CANARY</integer>' }
+        @{ Scenario='invalid XML'; BadValue='<key>ClientMode</key><PRIVATE-WORKSHOP-CANARY>' }
+    ) {
+        [IO.File]::WriteAllText($profilePath, $base.Replace('<key>ClientMode</key><integer>1</integer>', $BadValue))
+        $before = @($Error)
+        $message = try { & $command -ProfilePath $profilePath -ExpectedTenantHost $fixtureHost }
+            catch { $_.Exception.Message }
+        $message | Should -BeExactly 'SantaWorkshop.ProfileUnreadableOrMalformed'
+        $newErrors = @($Error | Where-Object { $before -notcontains $_ })
+        ($newErrors | Out-String) | Should -Not -Match 'PRIVATE-WORKSHOP-CANARY'
+        foreach ($record in $newErrors) {
+            $record.Exception.ToString() | Should -Not -Match 'PRIVATE-WORKSHOP-CANARY'
+        }
     }
 }
