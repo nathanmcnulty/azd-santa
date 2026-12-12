@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string] $Organization,
-    [string] $PilotGroupId = $(if ($env:SANTA_PILOT_GROUP_ID) { $env:SANTA_PILOT_GROUP_ID } else { '00000000-0000-0000-0000-000000000000' }),
+    [string] $PilotGroupId,
     [string] $PackagePath,
     [string] $PackageVerificationReceiptPath,
     [string] $OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'out/deployment-plan.json')
@@ -10,6 +10,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
 if (-not $PSBoundParameters.ContainsKey('Organization')) { $Organization = Get-SantaDefaultOrganization }
+if (-not $PSBoundParameters.ContainsKey('PilotGroupId')) {
+    $PilotGroupId = if (-not [string]::IsNullOrWhiteSpace($env:AZD_SANTA_PILOT_GROUP_ID)) { $env:AZD_SANTA_PILOT_GROUP_ID }
+        elseif ($env:SANTA_PILOT_GROUP_ID) { $env:SANTA_PILOT_GROUP_ID }
+        else { '00000000-0000-0000-0000-000000000000' }
+}
 $lock = Get-SantaLock
 if (-not $PackagePath) { $PackagePath = Join-Path (Split-Path -Parent $PSScriptRoot) ('package/vendor/' + $lock.package.assetName) }
 if (-not $PackageVerificationReceiptPath) { $PackageVerificationReceiptPath = Join-Path (Split-Path -Parent $PSScriptRoot) ('package/verification/santa-' + $lock.release.tag + '.json') }
@@ -45,8 +50,8 @@ foreach ($profilePath in $profilePaths) {
             permission = 'DeviceManagementConfiguration.ReadWrite.All'
             body = [ordered]@{
                 '@odata.type' = '#microsoft.graph.macOSCustomConfiguration'
-                displayName = "Santa 2026.8 - $id"
-                description = "azd-santa owned profile; release 2026.8; order $($name.Substring(0,2))"
+                displayName = "Santa $($lock.release.tag) - $id"
+                description = "[azd-santa:$($lock.release.tag):$id] Template-owned Intune profile."
                 payloadName = $name
                 payloadFileName = $name
                 payload = [Convert]::ToBase64String([IO.File]::ReadAllBytes($profilePath))
