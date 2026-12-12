@@ -76,6 +76,28 @@ Describe 'Optional nested VM status' {
             $result | ConvertTo-Json | Should -Not -Match 'never-print-this|/subscriptions|synthetic'
         }
 
+        It 'accepts az deployment sub show output casing and stops before instance view on ambiguous names' {
+            $outputs = ConvertFrom-PrivateVmStatusJson '{}'
+            foreach ($key in @('azurE_RESOURCE_GROUP', 'santA_VM_DEPLOYMENT_ID', 'santA_VM_INSTANCE_ID', 'santA_VM_NAME', 'santA_VM_RESOURCE_ID')) {
+                $outputs.Add($key, @{ value = $values[$key.ToUpperInvariant()] })
+            }
+            $deployment.properties.outputs = $outputs
+            (Get-PrivateVmStatus synthetic).Check | Should -BeExactly 'verified'
+            $reads.Count | Should -Be 5
+            $reads[4] | Should -BeExactly "vm get-instance-view --subscription $subscription --resource-group $group --name vm-santa-lab"
+
+            foreach ($alternate in @('SANTA_VM_NAME', 'santa_vm_name', "santA_VM_NAME`n", "santA_VM_$([char]0xAD)NAME")) {
+                $outputs.Add($alternate, @{ value = 'vm-santa-lab' })
+                $reads.Clear()
+                $result = Get-PrivateVmStatus synthetic
+                $result.Check | Should -BeExactly 'azure-deployment'
+                $result.Allocation | Should -BeExactly 'unknown'
+                $reads.Count | Should -Be 4
+                $reads[3] | Should -BeExactly "deployment sub show --subscription $subscription --name synthetic"
+                $outputs.Remove($alternate)
+            }
+        }
+
         It 'binds a group-scoped deployment only within the selected group' {
             $id = "$arm/resourceGroups/$group/providers/Microsoft.Resources/deployments/synthetic"
             $values.SANTA_VM_DEPLOYMENT_ID = $id.Replace('/resourceGroups/', '/RESOURCEGROUPS/')

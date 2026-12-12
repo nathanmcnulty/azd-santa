@@ -221,9 +221,19 @@ function Get-PrivateVmStatus {
         if ($properties['provisioningState'] -isnot [string] -or
             -not [string]::Equals($properties['provisioningState'], 'Succeeded', [StringComparison]::Ordinal)) { return $result }
         $outputs = $properties['outputs']
-        Assert-SantaStatusKeys $outputs $outputKeys
+        # Azure CLI can recase ARM output names. Resolve all five before reading any values.
+        if ($outputs -isnot [hashtable]) { return $result }
+        $required = [Collections.Generic.HashSet[string]]::new([string[]]$outputKeys, [StringComparer]::OrdinalIgnoreCase)
+        $names = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($entry in $outputs.GetEnumerator()) {
+            $name = $entry.Key
+            $ascii = $name -creplace '[^\x21-\x7e]', ''
+            if (-not $required.Contains($ascii)) { continue }
+            if ($ascii.Length -ne $name.Length -or -not $names.TryAdd($name, $name)) { return $result }
+        }
+        if ($names.Count -ne $outputKeys.Count) { return $result }
         foreach ($key in $outputKeys) {
-            $output = $outputs[$key]
+            $output = $outputs[$names[$key]]
             Assert-SantaStatusKeys $output @('value')
             if (-not (Test-SantaStatusAzureId $output['value'] $values[$key])) { return $result }
         }

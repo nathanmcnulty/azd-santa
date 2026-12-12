@@ -416,7 +416,7 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "b8f4b513d40214ebac4bcd4b93f64477b7801750d5588ade9c5b8a0882977b3d" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "da76fdb29c6d8923c7f71d5f423b9fe84ca96e8198454a8dde8ef20ae469bbb3" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
         { "path": "experiments/server/held_https_readiness.py", "sha256": "566c608869634be643d8e8597e729e4aa45f947b68913d8d3ace39b2729bdd93" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
@@ -458,7 +458,7 @@
       "evidenceState": "code",
       "evidence": [
         {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
-        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "b8f4b513d40214ebac4bcd4b93f64477b7801750d5588ade9c5b8a0882977b3d"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "da76fdb29c6d8923c7f71d5f423b9fe84ca96e8198454a8dde8ef20ae469bbb3"},
         {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}
       ]
     },
