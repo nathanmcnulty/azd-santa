@@ -119,13 +119,37 @@ contains the GPL version 2 text. The
 contains a three-clause BSD-style notice. Verify the installed binaries and
 retain their applicable notices with the image inventory.
 
+### Installed packages in the pinned dependency images
+
+Offline inspection verified all 39 Linux amd64 layers against the pinned
+manifest blob digests and the corresponding uncompressed layer digests in the
+image configs. The inventory applies layer deletions and replacements before
+reading the final package databases. No containers were started.
+
+| Dependency | Verified layers | Installed OS package records | Records with a matched packaged notice path |
+|---|---:|---:|---:|
+| PostgreSQL | 13 | 145 | 145 |
+| Redis | 7 | 89 | 89 |
+| RabbitMQ | 9 | 97 | 96 |
+| Elasticsearch | 10 | 114 | 85 |
+
+The first three counts come from installed records in `dpkg` status. Notice
+matching checks the standard package copyright path. The Elasticsearch count
+comes from RPM headers and excludes two signing-key records. Each of the
+114 package headers has a license declaration. The Elasticsearch notice count
+covers package-named directories under `/usr/share/licenses` and `/usr/share/doc`.
+A missing match means the search did not resolve a notice path. The readback
+also records hashes for the package databases and selected files, including
+application notices shipped with RabbitMQ and Elasticsearch. Components inside
+application archives remain outside this inventory.
+
 The core Dockerfile still starts from the movable `python:3.14-trixie` and
 `python:3.14-slim-trixie` tags and resolves OS packages during the build. The
-source archive hash alone cannot reproduce the historical image. Complete the
-inventory from the retained evaluation image and the four pinned dependency
-images. Record the actual base-image digests, installed OS and Python package
-versions and hashes, built browser assets, copied native tools and their
-license and NOTICE files. Production and redistribution clearance remain open.
+source archive hash alone cannot reproduce the historical image. Use the
+retained Zentral evaluation image to verify its actual base-image digests,
+installed OS and Python packages, browser assets, copied native tools and
+applicable notices. Complete the component and notice inventory for the
+dependency images as well. Production and redistribution clearance remain open.
 
 The current canonical backlog validator caught an older in-progress item with
 no owner claim; a new truthful coordinator claim is now recorded, without
