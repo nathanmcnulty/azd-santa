@@ -29,8 +29,9 @@ fixture_santactl() {
         disabled_nonzero) printf '%s\n' '[+] Sync is disabled'; return 1 ;;
         disabled_bad_exit) printf '%s\n' '[+] Sync is disabled'; return 42 ;;
         disabled_warning) printf '%s\n' '[+] Sync is disabled' '[?] Unable to determine prerequisite'; return 1 ;;
-        disabled_with_error)
+        disabled_with_error|disabled_with_error_nonzero)
           printf '%s\n' '[+] Sync is disabled' '=> Checking another prerequisite...[-] Unexpected doctor failure'
+          if [[ "$fixture_sync" == disabled_with_error_nonzero ]]; then return 1; fi
           ;;
         timeout) printf '%s\n' '[-] Failed to retrieve preflight data: Request timed out'; return 1 ;;
         unknown) printf '%s\n' '[-] Unexpected doctor failure'; return 1 ;;
@@ -96,10 +97,12 @@ for scenario in disabled_bad_exit disabled_warning; do
   assert_stdout_absent 'result=passed'
 done
 
-run_health disabled_with_error active 1
-grep -Fxq 'endpointSecurity=active' "$folder/stdout"
-grep -Fxq 'reason=santactl doctor reported an unexpected failure.' "$folder/stderr"
-assert_stdout_absent 'result=passed'
+for scenario in disabled_with_error disabled_with_error_nonzero; do
+  run_health "$scenario" active 1
+  grep -Fxq 'endpointSecurity=active' "$folder/stdout"
+  grep -Fxq 'reason=santactl doctor reported an unexpected failure.' "$folder/stderr"
+  assert_stdout_absent 'result=passed'
+done
 
 run_health timeout active 1
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"
