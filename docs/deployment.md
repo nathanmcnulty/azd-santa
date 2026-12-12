@@ -184,6 +184,12 @@ directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
 `SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
 Santa health. Use Intune's exact-device installation status for delivery proof.
 
+Santa 2026.8 build 244 can return doctor exit `1` with sync disabled and
+no reported errors. For the pinned build, the script records that exit and
+`doctorDisposition=known-sync-disabled-exit` in the receipt directory after
+verifying the version, system integrity and configuration. Monitor mode
+and the active Santa extension are still required.
+
 ### 5. Close out the pilot
 
 If keeping the pilot, retain Monitor mode and the existing assignments scoped
