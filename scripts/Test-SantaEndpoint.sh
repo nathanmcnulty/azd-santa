@@ -52,12 +52,25 @@ echo "== host =="
 echo "== enrollment =="
 /usr/bin/profiles status -type enrollment 2>&1 | /usr/bin/tee "${evidence_dir}/enrollment.txt"
 
-echo "== installed profiles =="
-/usr/bin/profiles show -type configuration 2>&1 | /usr/bin/tee "${evidence_dir}/profiles.txt"
-
 echo "== version =="
 /usr/local/bin/santactl version 2>&1 | /usr/bin/tee "${evidence_dir}/santactl-version.txt"
-/usr/bin/grep -Fq -- "$expected_version" "${evidence_dir}/santactl-version.txt"
+if ! /usr/bin/awk -F '|' -v expected="$expected_version" '
+  {
+    component = $1
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", component)
+    if (component == "santad" || component == "santactl") {
+      seen[component]++
+      value = $2
+      sub(/^[[:space:]]+/, "", value)
+      split(value, fields, /[[:space:]]+/)
+      if ("v" fields[1] != "v" expected) wrong = 1
+    }
+  }
+  END { exit !(seen["santad"] == 1 && seen["santactl"] == 1 && !wrong) }
+' "${evidence_dir}/santactl-version.txt"; then
+  print -ru2 -- 'Expected one santad and one santactl version row for the selected Santa release.'
+  exit 1
+fi
 
 echo "== status =="
 /usr/local/bin/santactl status 2>&1 | /usr/bin/tee "${evidence_dir}/santactl-status.txt"

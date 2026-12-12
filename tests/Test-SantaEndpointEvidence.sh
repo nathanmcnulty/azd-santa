@@ -1,0 +1,61 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+sed -e 's|/usr/sbin/scutil|fixture_scutil|g' \
+    -e 's|/usr/bin/sw_vers|fixture_sw_vers|g' \
+    -e 's|/usr/bin/profiles|fixture_profiles|g' \
+    -e 's|/usr/bin/sudo /usr/local/bin/santactl|fixture_santactl|g' \
+    -e 's|/usr/local/bin/santactl|fixture_santactl|g' \
+    -e 's|/usr/bin/systemextensionsctl|fixture_extension|g' \
+    scripts/Test-SantaEndpoint.sh > "$scratch/endpoint.sh"
+
+cat > "$scratch/mocks.zsh" <<'MOCKS'
+fixture_scutil() { print -r -- 'Fixture Mac'; }
+fixture_sw_vers() { print -r -- 'macOS fixture'; }
+fixture_profiles() {
+  if [[ "$*" == 'status -type enrollment' ]]; then
+    print -r -- 'MDM enrollment: Yes'
+  else
+    print -r -- 'unrelated-profile-fixture-sentinel'
+  fi
+}
+fixture_santactl() {
+  case "$1" in
+    version)
+      printf '%-20s | %s (build 244, commit fixture)\n' santad "$daemon_release"
+      printf '%-20s | %s (build 244, commit fixture)\n' santactl "$cli_release"
+      ;;
+    status) print -r -- 'Mode | Monitor' ;;
+    doctor) print -r -- '[+] No configuration errors detected' ;;
+    *) return 1 ;;
+  esac
+}
+fixture_extension() {
+  print -r -- '* * ZMCG7MLDV9 com.northpolesec.santa.daemon (2026.8/2026.8) Santa [activated enabled]'
+}
+MOCKS
+
+run_fixture() {
+  local name="$1" daemon="$2" cli="$3" expected_result="$4"
+  local result=passed
+  daemon_release="$daemon" cli_release="$cli" zsh -fc 'source "$1"; shift; source "$@"' fixture \
+    "$scratch/mocks.zsh" "$scratch/endpoint.sh" 2026.8 "$scratch/$name" \
+    > "$scratch/$name.stdout" 2> "$scratch/$name.stderr" || result=failed
+  [[ "$result" == "$expected_result" ]]
+  local evidence=("$scratch/$name/"*/)
+  grep -Fxq "result=$expected_result" "${evidence[0]}receipt.txt"
+  grep -Fxq 'MDM enrollment: Yes' "${evidence[0]}enrollment.txt"
+  [[ ! -e "${evidence[0]}profiles.txt" ]]
+  if grep -Frq 'unrelated-profile-fixture-sentinel' "$scratch/$name" "$scratch/$name.stdout" "$scratch/$name.stderr"; then
+    echo 'Unexpected unrelated profile data in health evidence.' >&2
+    return 1
+  fi
+  (cd "${evidence[0]}" && shasum -a 256 -c SHA256SUMS)
+}
+
+run_fixture expected_release 2026.8 2026.8 passed
+run_fixture similar_daemon_release 2026.80 2026.8 failed
+run_fixture similar_cli_release 12026.8 2026.8 failed

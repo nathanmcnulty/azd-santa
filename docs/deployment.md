@@ -27,6 +27,15 @@ installed. The live steps require separate approval for the exact tenant,
 group, device, and delegated operator account, with the existing Graph consent
 and Intune permissions for each operation.
 
+The three deployment steps below check these existing delegated Graph
+scopes. Local previews need no Graph access.
+
+| Operation | Delegated Graph scopes |
+| --- | --- |
+| Apply prerequisite profiles | `DeviceManagementConfiguration.ReadWrite.All`, `Group.Read.All` |
+| Read exact-device profile status | `DeviceManagementConfiguration.Read.All`, `DeviceManagementManagedDevices.Read.All`, `Device.Read.All`, `Group.Read.All` |
+| Publish the PKG | `DeviceManagementApps.ReadWrite.All`, `DeviceManagementManagedDevices.Read.All`, `Device.Read.All`, `Group.Read.All` |
+
 If the Graph module is missing, install it from PowerShell:
 
 ```powershell
@@ -37,6 +46,36 @@ The profile and status scripts use Microsoft Graph. Package publication uploads
 through the Intune-provided content storage URL. This path requires no customer
 Azure subscription or resource group, Azure CLI, azd, GitHub, CI, Pester, or
 Python at deployment time. Defender, Workshop, and sync services are optional.
+
+### Microsoft Graph session for Intune commands
+
+Run Intune publication and readback in the PowerShell process that already has
+the approved delegated browser or broker Graph context. Check the active
+context with `Get-MgContext`. Santa validates the selected tenant, operator,
+application, delegated scopes, and session lifetime before making Graph
+requests. The default application is Microsoft Graph PowerShell. Pass
+`-GraphClientId` to select a different, already approved application.
+
+Profile publication and readback expect `CurrentUser` by default. Package
+publication and health-script publication and readback require `Process`. For
+a sequence that includes either of the latter, select `-GraphContextScope
+Process` on both profile commands and use one approved process context with
+the scopes required for every selected operation. The profile status
+collector's `-UseExistingSession` option continues to use the cloud of the
+operator's existing SDK environment. Health readback accepts the switch for
+compatibility and always validates the Global cloud.
+
+Santa does not start a Graph sign-in. Graph PowerShell 2.41.2 and 2.42.0 can
+retry a failed browser launch with device-code authentication, and their
+connection API has no setting that disables that retry. An expired context
+can require the SDK to reauthenticate its existing browser or broker
+credential during a Graph request.
+[Graph SDK sign-in implementation](https://github.com/microsoftgraph/msgraph-sdk-powershell/blob/v2.41.2/src/Authentication/Authentication.Core/Utilities/AuthenticationHelpers.cs)
+
+A new `azd` hook process generally has no active Graph context, even if the
+SDK has cached tokens for the current user. In that case, use the standalone
+Intune commands in the approved PowerShell process. Leave optional Intune
+hook operations disabled when the hook cannot see that context.
 
 ### 1. Preview and apply the prerequisite profiles
 
@@ -56,13 +95,15 @@ $organization = '<organization-for-profile-payloads>'
 ./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization
 ```
 
-After live authorization, run the apply command and confirm the target.
+After live authorization, use an approved `Process` session with the scopes
+for all three steps above so the package publisher can reuse it. Run the
+apply command and confirm the target.
 System Extension, TCC/PPPC, Service Management, and Monitor configuration are
 required for the package gate. The publisher also assigns the optional
 notifications profile.
 
 ```powershell
-./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization -Apply -Confirm
+./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization -GraphContextScope Process -Apply -Confirm
 ```
 
 The publisher checks the tenant, account, group, and sole macOS member and
@@ -73,12 +114,12 @@ separate reviewed `-AllowProfileUpdate`. The receipt records package status as
 
 ### 2. Read exact-device status
 
-Allow the Mac to check in. Use the collector's ordinary sign-in flow with the
-same tenant and account. It reads the group and device identities and the exact
+Allow the Mac to check in. Reuse the same approved Graph session.
+The collector reads the group and device identities and the exact
 profiles from the apply receipt. It does not request a device sync.
 
 ```powershell
-$status = ./scripts/Get-SantaIntuneProfileStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount -ExpectedDeviceName $target.ExpectedDeviceName
+$status = ./scripts/Get-SantaIntuneProfileStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount -ExpectedDeviceName $target.ExpectedDeviceName -GraphContextScope Process
 $status.summary | Format-List deliveryReadiness, failures
 ```
 
@@ -148,6 +189,15 @@ Custom input locations are supported through `-PackagePath`,
 script uses `package/vendor/santa-2026.8.pkg`,
 `package/verification/santa-2026.8.json` (both selected by the release lock),
 and the direct collector's default report in this kit or checkout.
+
+If package publication was interrupted, confirm the exact pilot target and
+refresh the read-only profile report if its 30-minute window has expired. A
+rerun under the same approval can verify an already published app when its
+ownership, package metadata, and assignment match. It can resume an exact
+owned, unassigned app with no content versions or one content version with no
+staged file. If there is already a staged file, more than one content version,
+or an ownership or assignment mismatch, stop and review the recorded app
+object. Leave it in place for review.
 
 ### 4. Verify on the Mac
 
@@ -233,36 +283,6 @@ working receipt at `.azure/azd-santa/package-verification-receipt.json` binds th
 release, package hash and metadata, Team ID, and installer certificate. An
 online-only notarization ticket establishes only online validation.
 
-### Microsoft Graph session for Intune commands
-
-Run Intune publication and readback in the PowerShell process that already has
-the approved delegated browser or broker Graph context. Check the active
-context with `Get-MgContext`. Santa validates the selected tenant, operator,
-application, delegated scopes, and session lifetime before making Graph
-requests. The default application is Microsoft Graph PowerShell. Pass
-`-GraphClientId` to select a different, already approved application.
-
-Profile publication and readback expect `CurrentUser` by default. Package
-publication and health-script publication and readback require `Process`. For
-a sequence that includes either of the latter, select `-GraphContextScope
-Process` on both profile commands and use one approved process context with
-the scopes required for every selected operation. The profile status
-collector's `-UseExistingSession` option continues to use the cloud of the
-operator's existing SDK environment. Health readback accepts the switch for
-compatibility and always validates the Global cloud.
-
-Santa does not start a Graph sign-in. Graph PowerShell 2.41.2 and 2.42.0 can
-retry a failed browser launch with device-code authentication, and their
-connection API has no setting that disables that retry. An expired context
-can require the SDK to reauthenticate its existing browser or broker
-credential during a Graph request.
-[Graph SDK sign-in implementation](https://github.com/microsoftgraph/msgraph-sdk-powershell/blob/v2.41.2/src/Authentication/Authentication.Core/Utilities/AuthenticationHelpers.cs)
-
-A new `azd` hook process generally has no active Graph context, even if the
-SDK has cached tokens for the current user. In that case, use the standalone
-Intune commands in the approved PowerShell process. Leave optional Intune
-hook operations disabled when the hook cannot see that context.
-
 An interrupted package publication resumes an uncommitted app only when its
 ownership marker, release, hash, and unassigned state match exactly. Graph
 exposes the committed file name, size, and upload state. The
@@ -278,43 +298,61 @@ Generate a non-mutating cleanup plan from the exact profile object IDs recorded 
 The cleanup planner works only with a separately established `not-uploaded` package status. The profile publisher now records `unknown` and cannot supply that proof. The planner rejects missing or duplicate profile IDs, assignment-group drift, release drift, and package-present teardown. Package or endpoint removal requires separate evidence before profile cleanup can safely proceed.
 
 The local endpoint collector accepts an optional expected version and evidence
-root. Failed runs retain partial evidence and a failed receipt. Review the
-bundle before sharing it because profile output can contain
-organization-specific settings.
+root. Failed runs retain partial evidence and a failed receipt. The collector
+keeps the enrollment status and Santa health checks. It omits the full Mac
+configuration-profile inventory. Review the evidence before sharing it.
 
-### Remote verification with Defender Live Response
+### Optional remote health verification
 
-For remote verification, `azd up` can publish the self-contained
-`scripts/live-response/Get-SantaHealth.sh` to the Defender Live Response library
-and execute it against one exact MDE machine. For Intune, run the standalone
-commands using the [approved Graph session](#microsoft-graph-session-for-intune-commands).
-Configure the Defender bindings before deployment:
+Start with the [local Mac check](#4-verify-on-the-mac) when you can reach the
+pilot Mac. If the Intune health script is already assigned, use the readback
+command below. Both options reuse the existing pilot setup.
+
+For remote health collection, choose one approved channel on an already
+configured pilot. Run its commands directly from the reviewed checkout.
+These commands leave the Santa profiles and package assignments in place.
+
+**Intune health script.** With separate approval to publish and assign the
+health script, use the exact one-member group and Mac in the
+[approved Graph session](#microsoft-graph-session-for-intune-commands).
 
 ```powershell
-azd env set AZD_SANTA_PUBLISH_LIVE_RESPONSE_LIBRARY true
-azd env set AZD_SANTA_RUN_LIVE_RESPONSE_HEALTH true
-azd env set AZD_SANTA_MDE_MACHINE_ID '<40-character-mde-machine-id>'
-azd env set AZD_SANTA_MDE_MACHINE_NAME '<exact-mde-machine-name>'
-azd env set AZD_SANTA_MDE_ACCOUNT '<mde-admin-upn>'
-azd up
+./scripts/Publish-SantaIntuneHealthScript.ps1 `
+  -TenantId '<tenant-id>' -PilotGroupId '<entra-device-group-guid>' `
+  -ExpectedGroupDisplayName '<exact-group-name>' `
+  -ExpectedDeviceName '<exact-intune-device-name>' `
+  -ExpectedAccount '<intune-admin-upn>' `
+  -EnvironmentName '<evidence-label>' -Apply -Confirm
 ```
 
-When the hook runs with an approved Graph context, the profile flag creates or updates the five pilot-only profiles,
-then collect their exact-device status. It is opt-in and requires the named
-organization and pilot bindings above. To permit reviewed profile changes, set
-`AZD_SANTA_ALLOW_PROFILE_UPDATE=true`; leave it unset for a new deployment or
-an unchanged rerun. The package flag requires the profile flag: the same hook
-collects fresh exact-device status, verifies the vendored package and receipt,
-and only uploads when required profiles report ready. On a new device, Intune
-delivery may still be pending; `azd up` fails closed before PKG upload and can
-be rerun after the next check-in. The hook also automates the health channels.
-The pilot configuration profile was updated on 2026-09-26 to add the stable
-inner payload UUID; the other four were verified unchanged.
+**Defender Live Response.** With separate approval for the library upload
+and the exact machine action, use the existing approved Azure CLI session.
+
+```powershell
+./scripts/Publish-SantaLiveResponseScript.ps1 `
+  -ExpectedTenantId '<tenant-id>' -ExpectedAccount '<mde-admin-upn>' `
+  -EnvironmentName '<evidence-label>' -Apply -Confirm
+./scripts/Invoke-SantaLiveResponseHealth.ps1 `
+  -ExpectedTenantId '<tenant-id>' -ExpectedAccount '<mde-admin-upn>' `
+  -MachineId '<40-character-mde-machine-id>' `
+  -ExpectedMachineName '<exact-mde-machine-name>' `
+  -EnvironmentName '<evidence-label>' -ReuseReceipt -Apply -Confirm
+```
+
+The label groups the private receipts. Use the same label when publishing
+and reading results. In an existing azd environment, previously enabled
+hook flags persist. Use the direct commands for health-only work.
 
 The Intune publisher uses the beta `deviceShellScripts` API, runs the script as
 System, assigns it only to the verified one-member macOS pilot group, and
-requires `DeviceManagementScripts.ReadWrite.All` plus the documented assignment
-permissions. The Defender publisher uses Azure CLI's cached browser/WAM session,
+requires the existing delegated scopes `DeviceManagementScripts.ReadWrite.All`,
+`DeviceManagementConfiguration.ReadWrite.All`,
+`DeviceManagementManagedDevices.ReadWrite.All`, `Group.Read.All`, and
+`Device.Read.All`. Readback uses `DeviceManagementScripts.Read.All`,
+`DeviceManagementManagedDevices.Read.All`, `Group.Read.All`, and
+`Device.Read.All`.
+
+Defender Live Response uses Azure CLI's cached browser/WAM session,
 the legacy `https://api.securitycenter.microsoft.com` token audience required by
 the current API, and the `https://api.security.microsoft.com` REST endpoint. It
 requires `Library.Manage`; automatic execution requires `Machine.LiveResponse`.
@@ -334,7 +372,7 @@ command refreshes the result after a later check-in:
 ./scripts/Get-SantaIntuneHealthStatus.ps1 `
   -TenantId '<tenant-id>' `
   -ExpectedAccount '<intune-reader-upn>' `
-  -EnvironmentName '<azd-environment-name>' -UseExistingSession
+  -EnvironmentName '<evidence-label>' -UseExistingSession
 ```
 
 The collector verifies the publication hash, the one-member pilot group, the
