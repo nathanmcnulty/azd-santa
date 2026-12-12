@@ -208,6 +208,36 @@ function Get-SantaProfileCleanupPlan {
     }
 }
 
+function Assert-SantaAssignmentCollection {
+    param([object] $Response)
+    if ($Response -isnot [pscustomobject] -or $null -ne $Response.PSObject.Properties['@odata.nextLink'] -or
+        $null -eq $Response.PSObject.Properties['value'] -or $Response.value -isnot [array]) {
+        throw 'Assignment inventory is incomplete or malformed.'
+    }
+    $count = $Response.PSObject.Properties['@odata.count']
+    if ($null -ne $count -and (($count.Value -isnot [int] -and $count.Value -isnot [long]) -or
+        $count.Value -ne $Response.value.Count)) {
+        throw 'Assignment inventory returned invalid @odata.count.'
+    }
+}
+
+function Test-SantaPilotAssignment {
+    param([object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
+    if ($Assignment -isnot [pscustomobject] -or $null -eq $Assignment.PSObject.Properties['target'] -or
+        $Assignment.target -isnot [pscustomobject]) { return $false }
+    $target = $Assignment.target
+    $type = $target.PSObject.Properties['@odata.type']
+    $group = $target.PSObject.Properties['groupId']
+    if (-not $type -or $type.Value -isnot [string] -or
+        -not $type.Value.Equals('#microsoft.graph.groupAssignmentTarget', [StringComparison]::OrdinalIgnoreCase) -or
+        -not $group -or $group.Value -isnot [string] -or
+        -not $group.Value.Equals($GroupId, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $filterId = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterId']
+    $filterType = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterType']
+    return (-not $filterId -or $null -eq $filterId.Value -or ($filterId.Value -is [string] -and $filterId.Value.Length -eq 0)) -and
+        (-not $filterType -or $null -eq $filterType.Value -or ($filterType.Value -is [string] -and $filterType.Value.Equals('none', [StringComparison]::OrdinalIgnoreCase)))
+}
+
 function Test-SantaIntuneProfileReport {
     [CmdletBinding()]
     param([Parameter(Mandatory)][psobject] $State)
@@ -367,4 +397,4 @@ function Invoke-SyncFixture {
     }
 }
 
-Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Get-SantaTextSha256, Get-SantaPackageCheckOutputDigests, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture
+Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Get-SantaTextSha256, Get-SantaPackageCheckOutputDigests, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Assert-SantaAssignmentCollection, Test-SantaPilotAssignment, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture

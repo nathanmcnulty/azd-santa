@@ -109,6 +109,23 @@ application counter once. Event-store indexing remains a separate gate.
 
 ## Coordinator-only private live-run contract
 
+The example uses these reviewed source files from `experiments/server/` at
+`73b4eb06d7fd02ab3f46aae64266f6a25955af6b` (SHA-256).
+
+- Rotation harness `test_credential_rotation_live.py` checks the exact observation
+  inventory added in `f0050b3`. Verify its hash separately before invocation
+  (`29239b370a472b2d6a9e7eb572d9ac5fd6c9a53941eebc2d96262f691a93a73c`).
+- Live helper `test_live_zentral.py` supplies the HTTP transport
+  (`--expected-helper-sha256`).
+- Generator `prepare_zentral_eval.py` supplies the Redis command
+  (`--expected-generator-sha256`).
+
+Offline fixture tests cover the reviewed source only. They do not verify the
+current guest files or qualify this revision. A live run requires separate
+authorization. Verify all three guest files against these pins and stop on any
+mismatch. Do not substitute observed hashes or skip the owner's manifest,
+installer and supervisor rebind described below.
+
 Execute later only on the explicitly selected initialized private Linux host,
 as root, with cached deployment/source/readiness evidence already accepted. Do
 not upload or run this through an azd production hook. Copy the reviewed new
@@ -124,7 +141,7 @@ python3 -I /var/lib/azd-santa-qualification/<reviewed-source>/test_credential_ro
   --destination /var/lib/azd-santa-qualification/<absent-private-evidence> \
   --expected-image sha256:<selected-reviewed-image-id> \
   --expected-helper-sha256 49f6bf61f11563cc0bc69701b3529c6ce39569a1301a20fe965e9b2cfb8fec8e \
-  --expected-generator-sha256 facf4584ce9e7dfe6fb67685b9618d33f89b816fae48234334360f055c318e01 \
+  --expected-generator-sha256 879290e2a7e74e0a43e0f2e66f5d537a64a69a069f1021c94403cdcc38384451 \
   --expected-view-sha256 55efd66eb2f7a281d7182a6aaa392f54fb449e5035213a22ce28253b9635ef32
 ```
 
