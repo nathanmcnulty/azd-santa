@@ -57,7 +57,7 @@
         },
         {
           "path": "experiments/server/SetupTransport.psm1",
-          "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa"
+          "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
@@ -416,7 +416,7 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "144b21ce9efc13ffd1eff2f3b0f7e206fa410ff3f259f63baf15485e22898f3a" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "b8f4b513d40214ebac4bcd4b93f64477b7801750d5588ade9c5b8a0882977b3d" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
         { "path": "experiments/server/held_https_readiness.py", "sha256": "566c608869634be643d8e8597e729e4aa45f947b68913d8d3ace39b2729bdd93" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
@@ -448,6 +448,23 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Resources/deployments/read; Microsoft.Compute/virtualMachines/instanceView/read",
+      "principal": "Selected optional VM lab status operator (existing rights only)",
+      "phase": "deployment",
+      "feature": "optional-private-vm-status",
+      "defaultEnabled": false,
+      "scope": "Explicit nested azd environment, selected subscription, tagged group and VM, and bound ARM deployment only",
+      "rationale": "The standalone status command reads the selected azd values and Azure CLI account selection, then reads the exact resource group, VM, deployment and one VM instance view. It reports management state and validated local evidence. This inventory describes read operations from source and does not grant access or verify effective RBAC.",
+      "evidenceState": "code",
+      "evidence": [
+        {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "b8f4b513d40214ebac4bcd4b93f64477b7801750d5588ade9c5b8a0882977b3d"},
+        {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
       "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/resources/read; Microsoft.Resources/subscriptions/resourceGroups/delete; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/instanceView/read; Microsoft.Network/networkInterfaces/read; Microsoft.Authorization/locks/read; Microsoft.Storage/storageAccounts/read",
       "principal": "Selected disposable VM lab operator (existing rights only)",
       "phase": "deployment",
@@ -472,7 +489,7 @@
       "rationale": "Source-pinned read-only host observer verifies selected initialized runtime and machine-produces a nonsecret installation receipt and local operator binding. No setup mutation, cloud deployment, service restart, marker initialization, grant or authentication flow is performed by finalization; the actual installer/hook remains a separate gate.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" },
         { "path": "experiments/server/installation_readback.py", "sha256": "78ee746115226404f1239febf5cc2c9a90dc0de0ffff3a93484779161bb887dd" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
       ]
@@ -488,7 +505,7 @@
       "scope": "Exact selected tenant/subscription, environment and tagged private pilot RG/VM only",
       "rationale": "Generate a local operator binding from a trusted checksum-pinned selected installation receipt after reusing read-only account/group/immutable-VM preflight. This function does not invoke Run Command, authenticate, mutate azd state or grant permissions; receipt producer and live qualification remain separate gates.",
       "evidenceState": "code",
-      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" }]
+      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" }]
     },
     {
       "resource": "Azure Resource Manager",
@@ -502,7 +519,7 @@
       "rationale": "Optional operator setup checks cached selected account/group/VM, then sends a hash-pinned stdlib host program to verify private runtime bindings and invoke the installed sealed operator command or ciphertext-only readback. The VM operator command reads its binding from the selected azd environment and verifies trusted HTTPS reachability before reserving a local attempt. Setup remains separate from provisioning; no grants are created.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" },
         { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "cf7d4e36a2dea3a44e5342deb1bbd5b6402250a7495e8165fbf2f9cc09b25e49" },
         { "path": "experiments/vm/Invoke-PrivateBackendOperatorSetup.ps1", "sha256": "4c9e7aca9d8269d00660ef339fd5bd23480da85360100f75c83f1c93aa68437f" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
