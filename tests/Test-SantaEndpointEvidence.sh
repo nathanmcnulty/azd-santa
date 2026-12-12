@@ -25,13 +25,13 @@ fixture_profiles() {
 fixture_santactl() {
   case "$1" in
     version)
-      printf '%-20s | %s (build 244, commit fixture)\n' santad "$daemon_release"
-      printf '%-20s | %s (build 244, commit fixture)\n' santactl "$cli_release"
+      printf '%-20s | %s (build %s, commit dbe97b0a)\n' santad "$daemon_release" "${fixture_build:-244}"
+      printf '%-20s | %s (build %s, commit dbe97b0a)\n' santactl "$cli_release" "${fixture_build:-244}"
       ;;
     status) print -r -- 'Mode | Monitor' ;;
     doctor)
-      print -r -- '[+] No configuration errors detected' '[+] Sync is disabled'
-      return "$doctor_exit"
+      print -r -- '[+] System Integrity Protection is enabled' '[+] No configuration errors detected' '[+] Sync is disabled'
+      return "$fixture_doctor_exit"
       ;;
     *) return 1 ;;
   esac
@@ -48,7 +48,7 @@ unrelated='* * OTHERTEAM1 com.example.agent (1.0/1.0) Other Agent [activated ena
 run_fixture() {
   local name="$1" daemon="$2" cli="$3" expected_result="$4"
   local result=passed exit_code=0
-  fixture_rows="${5-$active}" doctor_exit="${6:-0}" \
+  fixture_rows="${5-$active}" fixture_doctor_exit="${6:-0}" \
   daemon_release="$daemon" cli_release="$cli" zsh -fc 'source "$1"; shift; source "$@"' fixture \
     "$scratch/mocks.zsh" "$scratch/endpoint.sh" 2026.8 "$scratch/$name" \
     > "$scratch/$name.stdout" 2> "$scratch/$name.stderr" || exit_code=$?
@@ -73,4 +73,8 @@ run_fixture unrelated_active 2026.8 2026.8 failed "$inactive"$'\n'"$unrelated"
 run_fixture wrong_team 2026.8 2026.8 failed "${active/ZMCG7MLDV9/OTHERTEAM1}"
 run_fixture duplicate 2026.8 2026.8 failed "$active"$'\n'"$inactive"
 run_fixture valid_with_other 2026.8 2026.8 passed "$active"$'\n'"$unrelated"
-run_fixture doctor_failure 2026.8 2026.8 failed "$active" 1
+run_fixture known_doctor_exit 2026.8 2026.8 passed "$active" 1
+grep -Fxq 'doctorExit=1' "$scratch/known_doctor_exit/"*/santactl-doctor-disposition.txt
+grep -Fxq 'doctorDisposition=known-sync-disabled-exit' "$scratch/known_doctor_exit/"*/santactl-doctor-disposition.txt
+fixture_build=245 run_fixture doctor_wrong_build 2026.8 2026.8 failed "$active" 1
+run_fixture doctor_failure 2026.8 2026.8 failed "$active" 42

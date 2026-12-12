@@ -14,7 +14,10 @@ fixture_scutil() { printf '%s\n' 'Fixture Mac'; }
 fixture_profiles() { printf '%s\n' 'MDM enrollment: Yes'; }
 fixture_santactl() {
   case "$1" in
-    version) printf '%s\n' 'Santa version 2026.8' ;;
+    version)
+      printf '%s\n' "santad | 2026.8 (build ${fixture_build:-244, commit dbe97b0a})"
+      printf '%s\n' "santactl | 2026.8 (build ${fixture_build:-244, commit dbe97b0a})"
+      ;;
     status) printf '%s\n' 'Mode | Monitor' ;;
     doctor)
       printf '%s\n' '=> Validating processes...[+] No issues detected'
@@ -24,6 +27,8 @@ fixture_santactl() {
       case "$fixture_sync" in
         disabled) printf '%s\n' '[+] Sync is disabled' ;;
         disabled_nonzero) printf '%s\n' '[+] Sync is disabled'; return 1 ;;
+        disabled_bad_exit) printf '%s\n' '[+] Sync is disabled'; return 42 ;;
+        disabled_warning) printf '%s\n' '[+] Sync is disabled' '[?] Unable to determine prerequisite'; return 1 ;;
         disabled_with_error)
           printf '%s\n' '[+] Sync is disabled' '=> Checking another prerequisite...[-] Unexpected doctor failure'
           ;;
@@ -78,9 +83,18 @@ done
 run_health disabled active 0
 grep -Fxq 'result=passed' "$folder/stdout"
 
-run_health disabled_nonzero active 1
+run_health disabled_nonzero active 0
+grep -Fxq 'doctorDisposition=known-sync-disabled-exit' "$folder/stdout"
+grep -Fxq 'result=passed' "$folder/stdout"
+
+fixture_build='245, commit dbe97b0a' run_health disabled_nonzero active 1
 grep -Fxq 'reason=santactl doctor reported an unexpected failure.' "$folder/stderr"
 assert_stdout_absent 'result=passed'
+
+for scenario in disabled_bad_exit disabled_warning; do
+  run_health "$scenario" active 1
+  assert_stdout_absent 'result=passed'
+done
 
 run_health disabled_with_error active 1
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"

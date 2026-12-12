@@ -10,6 +10,25 @@ fail() {
   exit 1
 }
 
+# Santa 2026.8 build 244 counts a missing sync service as a process error even
+# with sync disabled. Restrict the exception to those exact binaries.
+# https://github.com/northpolesec/santa/blob/dbe97b0aa0f5929feece5f4cbd2c69362c271abc/Source/santactl/Commands/SNTCommandDoctor.mm#L176-L211
+pinned_doctor_version() {
+  /usr/bin/awk -F '|' '
+    {
+      component = $1
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", component)
+      if (component == "santad" || component == "santactl") {
+        seen[component]++
+        value = $2
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+        if (value != "2026.8 (build 244, commit dbe97b0a)") wrong = 1
+      }
+    }
+    END { exit !(seen["santad"] == 1 && seen["santactl"] == 1 && !wrong) }
+  '
+}
+
 printf 'schemaVersion=1\n'
 printf 'capturedAtUtc=%s\n' "$captured_at"
 printf 'computerName=%s\n' "$computer_name"
@@ -73,9 +92,17 @@ printf 'endpointSecurity=active\n'
 
 # Preserve local extension evidence even when the separate sync probe fails.
 [[ "$sync_timed_out" == false ]] || fail 'Santa sync preflight timed out.'
-# Santa 2026.8 reports [+] Sync is disabled as success. It cannot excuse a failed check.
-if [[ $doctor_exit -ne 0 ]] || /usr/bin/grep -Fq '[-]' <<< "$doctor_output"; then
+if /usr/bin/grep -Fq '[-]' <<< "$doctor_output"; then
   fail 'santactl doctor reported an unexpected failure.'
+fi
+if [[ $doctor_exit -ne 0 ]]; then
+  if [[ $doctor_exit -ne 1 || $expected_version != 2026.8 ]] ||
+    ! pinned_doctor_version <<< "$version_output" ||
+    ! /usr/bin/grep -Fq '[+] Sync is disabled' <<< "$doctor_output" ||
+    /usr/bin/grep -Fq '[?]' <<< "$doctor_output"; then
+    fail 'santactl doctor reported an unexpected failure.'
+  fi
+  printf 'doctorExit=1\ndoctorDisposition=known-sync-disabled-exit\n'
 fi
 
 printf '\nresult=passed\n'

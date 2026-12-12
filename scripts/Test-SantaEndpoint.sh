@@ -41,6 +41,25 @@ finalize() {
 }
 trap finalize EXIT
 
+# Santa 2026.8 build 244 counts a missing sync service as a process error even
+# with sync disabled. Restrict the exception to those exact binaries.
+# https://github.com/northpolesec/santa/blob/dbe97b0aa0f5929feece5f4cbd2c69362c271abc/Source/santactl/Commands/SNTCommandDoctor.mm#L176-L211
+pinned_doctor_version() {
+  /usr/bin/awk -F '|' '
+    {
+      component = $1
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", component)
+      if (component == "santad" || component == "santactl") {
+        seen[component]++
+        value = $2
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+        if (value != "2026.8 (build 244, commit dbe97b0a)") wrong = 1
+      }
+    }
+    END { exit !(seen["santad"] == 1 && seen["santactl"] == 1 && !wrong) }
+  '
+}
+
 computer_name="$(/usr/sbin/scutil --get ComputerName 2>/dev/null || /bin/hostname)"
 
 echo "== host =="
@@ -77,7 +96,25 @@ echo "== status =="
 /usr/bin/grep -Eiq 'Mode[[:space:]]*\|[[:space:]]*Monitor' "${evidence_dir}/santactl-status.txt"
 
 echo "== doctor =="
-/usr/bin/sudo /usr/local/bin/santactl doctor 2>&1 | /usr/bin/tee "${evidence_dir}/santactl-doctor.txt"
+doctor_exit=0
+doctor_output="$(/usr/bin/sudo /usr/local/bin/santactl doctor 2>&1)" || doctor_exit=$?
+printf '%s\n' "$doctor_output" | /usr/bin/tee "${evidence_dir}/santactl-doctor.txt"
+if /usr/bin/grep -Fq '[-]' <<< "$doctor_output"; then
+  print -ru2 -- 'santactl doctor reported an unexpected failure.'
+  exit 1
+fi
+if [[ $doctor_exit -ne 0 ]]; then
+  if [[ $doctor_exit -ne 1 || $expected_version != 2026.8 ]] ||
+    ! pinned_doctor_version < "${evidence_dir}/santactl-version.txt" ||
+    ! /usr/bin/grep -Fq '[+] System Integrity Protection is enabled' <<< "$doctor_output" ||
+    ! /usr/bin/grep -Fq '[+] No configuration errors detected' <<< "$doctor_output" ||
+    ! /usr/bin/grep -Fq '[+] Sync is disabled' <<< "$doctor_output" ||
+    /usr/bin/grep -Fq '[?]' <<< "$doctor_output"; then
+    print -ru2 -- 'santactl doctor reported an unexpected failure.'
+    exit 1
+  fi
+  printf 'doctorExit=1\ndoctorDisposition=known-sync-disabled-exit\n' | /usr/bin/tee "${evidence_dir}/santactl-doctor-disposition.txt"
+fi
 
 echo "== endpoint security extension =="
 /usr/bin/systemextensionsctl list com.apple.system_extension.endpoint_security 2>&1 | /usr/bin/tee "${evidence_dir}/system-extension.txt"
