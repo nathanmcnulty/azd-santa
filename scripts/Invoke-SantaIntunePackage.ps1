@@ -278,7 +278,8 @@ if ($existingApps.Count -eq 1) {
     }
     if ($readback.value.Count -ne 0 -or $app.isAssigned) { throw "Uncommitted app '$($app.id)' already has assignments." }
 }
-else {
+$protected = Protect-IntuneContent -Path $PackagePath
+if ($existingApps.Count -eq 0) {
     $app = Invoke-GraphJson -Method POST -Uri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Body $appBody
 }
 $base = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)/microsoft.graph.macOSPkgApp/contentVersions"
@@ -294,7 +295,6 @@ elseif (@($existingContent.value).Count -eq 1) {
 else {
     throw 'The uncommitted template-owned app has multiple content versions; refusing an ambiguous retry.'
 }
-$protected = Protect-IntuneContent -Path $PackagePath
 $fileBody = [ordered]@{
     '@odata.type' = '#microsoft.graph.mobileAppContentFile'
     name = $lock.package.assetName

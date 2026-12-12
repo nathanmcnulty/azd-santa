@@ -360,6 +360,7 @@ Describe 'Intune pilot exact target enumeration' {
                     param($Method, $Uri, $Body)
                     switch -Regex ("$Method $Uri") {
                         '^GET .*/mobileApps\?' {
+                            if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
                             if ($Stage -eq 'new') { return [pscustomobject]@{ value = @() } }
                             return [pscustomobject]@{ value = @($ownedApp) }
                         }
@@ -367,7 +368,6 @@ Describe 'Intune pilot exact target enumeration' {
                         '^GET .*/mobileApps/app$' { return $ownedApp }
                         '^GET .*/contentVersions$' { return [pscustomobject]@{ value = @() } }
                         '^POST .*/contentVersions$' {
-                            if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
                             return [pscustomobject]@{ id = '1' }
                         }
                         '^GET .*/1/files$' { return [pscustomobject]@{ value = @($uploaded) } }
@@ -396,7 +396,10 @@ Describe 'Intune pilot exact target enumeration' {
                         { & $run } | Should -Throw ($Failure ?? '*Assignment inventory*')
                         Test-Path $publish.ReceiptPath | Should -BeFalse
                         if ($Stage -ne 'new') { $requests[-1] | Should -Match '/assignments$' }
-                        if ($Scenario -eq 'replaced bytes') { $capture.file | Should -BeNullOrEmpty }
+                        if ($Scenario -eq 'replaced bytes') {
+                            $requests[-1] | Should -Match '/mobileApps\?'
+                            $capture.Count | Should -Be 0
+                        }
                         return
                     }
                     (& $run | ConvertFrom-Json).action | Should -BeExactly $Action
