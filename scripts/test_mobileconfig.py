@@ -9,6 +9,13 @@ import sys
 from pathlib import Path
 
 
+class UniqueKeyDict(dict):
+    def __setitem__(self, key, value):
+        if key in self:
+            raise ValueError(f"duplicate plist dictionary key: {key!r}")
+        super().__setitem__(key, value)
+
+
 def validate_bootstrap_rules(rules: object) -> None:
     lock_path = Path(__file__).resolve().parents[1] / "package" / "santa.lock.json"
     identity = json.loads(lock_path.read_text(encoding="utf-8"))["identity"]
@@ -51,7 +58,7 @@ def main() -> int:
     identifiers: set[str] = set()
     for path in files:
         with path.open("rb") as stream:
-            profile = plistlib.load(stream)
+            profile = plistlib.load(stream, dict_type=UniqueKeyDict)
         if profile.get("PayloadType") != "Configuration":
             raise ValueError(f"{path.name}: top-level PayloadType must be Configuration")
         for required in ("PayloadUUID", "PayloadIdentifier", "PayloadContent"):
@@ -81,7 +88,8 @@ def main() -> int:
             f"located in {config_path.name}"
         )
     _, config = santa_payloads[0]
-    if config.get("ClientMode") != 1:
+    mode = config.get("ClientMode")
+    if type(mode) is not int or mode != 1:
         raise ValueError("Santa configuration must use ClientMode 1 (MONITOR)")
     if "SyncBaseURL" in config:
         raise ValueError("deployment-only baseline must not require a sync server")
