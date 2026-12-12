@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 [CmdletBinding()]
-param()
+param([switch] $UseExistingSession)
 
 $ErrorActionPreference = 'Stop'
 
@@ -72,7 +72,7 @@ try {
             & (Join-Path $PSScriptRoot 'Invoke-SantaIntunePackage.ps1') `
                 -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
                 -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
-                -ReceiptPath $stagedPackageReceipt -StageOnly -Apply -Confirm:$false
+                -ReceiptPath $stagedPackageReceipt -StageOnly -UseExistingSession:$UseExistingSession -Apply -Confirm:$false
             Write-Host 'Santa profiles and app are staged without assignments.'
             return
         }
@@ -80,7 +80,7 @@ try {
             & (Join-Path $PSScriptRoot 'Invoke-SantaIntunePackage.ps1') `
                 -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
                 -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
-                -StagedReceiptPath $stagedPackageReceipt -GroupScoped -VerifyStaged -Apply
+                -StagedReceiptPath $stagedPackageReceipt -GroupScoped -VerifyStaged -UseExistingSession:$UseExistingSession -Apply
         }
         $allowProfileUpdate = Test-Enabled (Get-AzdSetting 'AZD_SANTA_ALLOW_PROFILE_UPDATE')
         $profileReceipt = Join-Path (Split-Path -Parent $PSScriptRoot) ".azure/$environmentName/santa-intune-profiles-receipt.json"
@@ -108,7 +108,7 @@ try {
             -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
             -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
             -ReceiptPath (Join-Path $root ".azure/$environmentName/santa-intune-package-receipt.json") `
-            -StagedReceiptPath $stagedPackageReceipt -GroupScoped:$deployStagedPilot -Apply -Confirm:$false
+            -StagedReceiptPath $stagedPackageReceipt -GroupScoped:$deployStagedPilot -UseExistingSession:$UseExistingSession -Apply -Confirm:$false
     }
 } finally {
     if ($lockHeld) { $pilotLock.ReleaseMutex() }

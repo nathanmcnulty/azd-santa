@@ -30,8 +30,9 @@ Describe 'Intune pilot exact target enumeration' {
                 TenantId = $status.tenantId
                 Account = $status.account
                 Environment = 'Global'
+                AuthType = 'UserProvidedAccessToken'
                 Scopes = @('DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementConfiguration.Read.All',
-                    'DeviceManagementManagedDevices.Read.All', 'Device.Read.All', 'Group.Read.All')
+                    'DeviceManagementManagedDevices.Read.All', 'Device.Read.All', 'Group.Read.All', 'DeviceManagementApps.ReadWrite.All')
             }
         }
         function Connect-MgGraph {
@@ -411,6 +412,7 @@ Describe 'Intune pilot exact target enumeration' {
                 @{ Stage = 'new'; Scenario = 'valid'; Action = 'uploaded' }
                 @{ Stage = 'new'; Scenario = 'stage'; Action = 'staged-unassigned' }
                 @{ Stage = 'published'; Scenario = 'stage'; Action = 'verified-unassigned' }
+                @{ Stage = 'published'; Scenario = 'stage-existing-session'; Action = 'verified-unassigned' }
                 @{ Stage = 'published'; Scenario = 'attach'; Action = 'assigned-staged' }
                 @{ Stage = 'published'; Scenario = 'wrong staged group'; Failure = '*stage receipt does not match*' }
                 @{ Stage = 'published'; Scenario = 'missing staged app'; Failure = '*exact staged Intune app is missing*' }
@@ -429,7 +431,7 @@ Describe 'Intune pilot exact target enumeration' {
                     primaryBundleId = $testLock.package.bundleIdentifier; primaryBundleVersion = $testLock.package.bundleShortVersion
                     committedContentVersion = '1'; publishingState = 'published'; isAssigned = $false
                 }
-                $staging = $Scenario -in @('stage','interrupted stage')
+                $staging = $Scenario -in @('stage','stage-existing-session','interrupted stage')
                 $verify = $Scenario -eq 'verify'
                 $deploy = $Scenario -in @('attach','wrong staged group','missing staged app','changed membership')
                 $scoped = $staging -or $deploy -or $verify
@@ -515,7 +517,8 @@ Describe 'Intune pilot exact target enumeration' {
                 $run = {
                     & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName `
                         -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath `
-                        -StageOnly:$staging -GroupScoped:($deploy -or $verify) -VerifyStaged:$verify -StagedReceiptPath $stagedPath
+                        -StageOnly:$staging -GroupScoped:($deploy -or $verify) -VerifyStaged:$verify -StagedReceiptPath $stagedPath `
+                        -UseExistingSession:($Scenario -eq 'stage-existing-session')
                 }
                 Push-Location $sandbox
                 try {
@@ -538,7 +541,8 @@ Describe 'Intune pilot exact target enumeration' {
                         $receipt = & $run | ConvertFrom-Json
                         $receipt.action | Should -Be $Action
                         if ($staging) {
-                            $authScopes[0] | Should -BeExactly 'DeviceManagementApps.ReadWrite.All|Group.Read.All'
+                            if ($Scenario -eq 'stage-existing-session') { $authScopes.Count | Should -Be 0 }
+                            else { $authScopes[0] | Should -BeExactly 'DeviceManagementApps.ReadWrite.All|Group.Read.All' }
                             $receipt.assignment | Should -BeNullOrEmpty
                             $capture.assigned | Should -BeNullOrEmpty
                             ($requests -join ' ') | Should -Not -Match '/members|/managedDevices'
@@ -603,7 +607,7 @@ $trace.Add($(if ($StageOnly) { 'profiles:stage' } else { 'profiles:deploy' }))
         @'
 [CmdletBinding(SupportsShouldProcess)]
 param($TenantId,$PilotGroupId,$ExpectedPilotGroupName,$ExpectedDeviceName,$ExpectedAccount,$ReceiptPath,
-    $PackagePath,$PackageVerificationReceiptPath,$ProfileStatusPath,$StagedReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$VerifyStaged,[switch]$Apply)
+    $PackagePath,$PackageVerificationReceiptPath,$ProfileStatusPath,$StagedReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$VerifyStaged,[switch]$UseExistingSession,[switch]$Apply)
 if (-not $Apply -or ($StageOnly -eq $GroupScoped)) { throw 'Incorrect package invocation.' }
 $trace.Add($(if ($StageOnly) { 'package:stage' } elseif ($VerifyStaged) { 'package:verify' } else { 'package:deploy' }))
 '@ | Set-Content (Join-Path $hooks 'Invoke-SantaIntunePackage.ps1')

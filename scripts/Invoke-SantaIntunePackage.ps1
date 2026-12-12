@@ -13,6 +13,7 @@ param(
     [switch] $StageOnly,
     [switch] $GroupScoped,
     [switch] $VerifyStaged,
+    [switch] $UseExistingSession,
     [string] $StagedReceiptPath,
     [switch] $Apply
 )
@@ -206,7 +207,16 @@ if (-not $Apply) {
 $operation = if ($StageOnly) { "Stage unassigned $displayName" } else { "Upload and require $displayName" }
 if (-not $VerifyStaged -and -not $PSCmdlet.ShouldProcess("Intune tenant $TenantId, group $PilotGroupId", $operation)) { return }
 
-if ($StageOnly -or $VerifyStaged) {
+if ($UseExistingSession) {
+    $session = Get-MgContext -ErrorAction Stop
+    $requiredScopes = @('DeviceManagementApps.ReadWrite.All','Group.Read.All')
+    if (-not ($StageOnly -or $VerifyStaged)) { $requiredScopes += @('DeviceManagementManagedDevices.Read.All','Device.Read.All') }
+    if (-not $session -or $session.Environment -cne 'Global' -or
+        [string]$session.AuthType -cnotin @('Delegated','UserProvidedAccessToken') -or
+        @($requiredScopes | Where-Object { $_ -notin $session.Scopes }).Count -gt 0) {
+        throw 'The existing Graph session is not a compatible Global session with the required delegated scopes.'
+    }
+} elseif ($StageOnly -or $VerifyStaged) {
     Connect-MgGraph -TenantId $TenantId -Scopes @('DeviceManagementApps.ReadWrite.All','Group.Read.All') -ContextScope Process -NoWelcome
 } else {
     Connect-MgGraph -TenantId $TenantId -Scopes @('DeviceManagementApps.ReadWrite.All','Group.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All') -ContextScope Process -NoWelcome

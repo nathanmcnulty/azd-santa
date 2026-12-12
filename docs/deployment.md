@@ -252,6 +252,13 @@ publication flags disabled in this phase. Stage receipts in
 deployment and readiness receipts. Staging creates the root resource group
 and provisions Intune objects without assigning anything to devices.
 
+For the Intune phase in an already authenticated PowerShell process, the
+same hook accepts `./scripts/Post-Provision.ps1 -UseExistingSession` with the
+selected azd settings. Use an approved delegated Graph session for the selected
+account, tenant and required scopes. The app publisher checks that session
+before making requests. Running the hook directly does not provision ARM
+resources. Keep access tokens in the authenticated process.
+
 After enrollment, add only the selected Mac to the group. Switch the same
 azd environment to deployment and run it again.
 
