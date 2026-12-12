@@ -41,6 +41,10 @@ class DockerCommandRejected(ReadbackRejected):
         super().__init__('Docker rejected the retained image operation')
 
 
+class DockerCliUnavailable(ReadbackRejected):
+    diagnostic = 'Docker CLI unavailable at /usr/bin/docker. Preserve the attempt journal.'
+
+
 class IncompatibleImageStore(ReadbackRejected):
     pass
 
@@ -63,10 +67,15 @@ class RecoveryDocker:
         self.assert_current()
         command = ['/usr/bin/docker', '--host', 'unix://' + self.path.as_posix(), *arguments]
         with TemporaryFile() as errors:
-            result = subprocess.run(command, stdin=archive if archive is not None else subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL if archive is not None else subprocess.PIPE,
-                                    stderr=errors, timeout=remaining_seconds(deadline),
-                                    env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+            try:
+                result = subprocess.run(command, stdin=archive if archive is not None else subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL if archive is not None else subprocess.PIPE,
+                                        stderr=errors, timeout=remaining_seconds(deadline),
+                                        env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})
+            except FileNotFoundError as error:
+                if error.filename != command[0]:
+                    raise
+                raise DockerCliUnavailable(DockerCliUnavailable.diagnostic) from None
             remaining_seconds(deadline)
             if result.returncode != 0:
                 errors.seek(0)
@@ -120,6 +129,9 @@ def verify_or_load(source, completion, key, staging, *, completion_sha256, inven
             except (subprocess.TimeoutExpired, TimeoutError):
                 journal.write('failure.json', dict(scope=SCOPE, phase=phase, reason='deadline'))
                 raise
+            except DockerCliUnavailable:
+                journal.write('failure.json', dict(scope=SCOPE, phase=phase, reason='docker-cli-unavailable'))
+                raise
             except DockerCommandRejected as error:
                 journal.write('failure.json', dict(scope=SCOPE, phase=phase, reason=error.reason,
                                                   exit_code=error.returncode))
@@ -163,6 +175,8 @@ def main():
                                 image_name=args.image, image_id=args.image_id, maximum=args.maximum,
                                 seconds=args.seconds, socket=args.docker_socket, attempt=args.attempt)
         print(blob.encoded(result).decode('ascii'))
+    except DockerCliUnavailable:
+        parser.exit(1, DockerCliUnavailable.diagnostic + '\n')
     except Exception:
         parser.exit(1, 'Santa retained image operation failed or is unknown. Preserve the attempt.\n')
 
