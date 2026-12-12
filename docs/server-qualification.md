@@ -161,7 +161,25 @@ records can include bundled dependencies and do not
 map one-to-one to JARs. Notice entry names and hashes do not establish license
 coverage. The RabbitMQ inventory describes shipped applications without
 identifying which plug-ins were enabled. Java class contents, compiled Erlang
-modules, management web assets and the bundled JDK remain outside this readback.
+modules and management web assets remain outside this readback.
+
+### Bundled JDK in the pinned Elasticsearch image
+
+A separate readback of the same ten verified layers found that
+`usr/share/elasticsearch/jdk/release` declares Oracle Corporation, Java
+25.0.1, runtime build `25.0.1+8-27` and 69 Java modules. The final image
+contains 462 regular-file or link paths under the JDK directory. Its
+`legal` tree contains 251 paths resolving to 46 distinct SHA-256 digests
+across the same 69 module directories. Some modules ship identical notice bytes
+at separate paths.
+
+The readback hashes the Java launcher, the `lib/modules` archive and the
+resolved notice files. It also confirms a later image layer replaces the
+bundled `lib/security/cacerts` file with a link to the image's
+`/etc/pki/ca-trust/extracted/java/cacerts`. No JDK executable was run.
+The inventory records shipped files and notices. Attribution of individual
+components inside the runtime archive and redistribution clearance remain
+open.
 
 The core Dockerfile still starts from the movable `python:3.14-trixie` and
 `python:3.14-slim-trixie` tags and resolves OS packages during the build. The
