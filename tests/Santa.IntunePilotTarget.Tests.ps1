@@ -46,7 +46,7 @@ Describe 'Intune pilot exact target enumeration' {
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $OutputType, $Body, $ContentType)
             $requests.Add($Uri)
-            if ($publisherGraph -and $Uri -match '/(mobileApps|deviceConfigurations)') {
+            if ($publisherGraph -and $Uri -match '/(mobileApps|deviceConfigurations)(?:[/?]|$)') {
                 return & $publisherGraph $Method $Uri $Body
             }
             if ($Method -ne 'GET' -or $OutputType -ne 'PSObject') { throw "Unexpected Graph request $Method $Uri" }
@@ -392,6 +392,146 @@ Describe 'Intune pilot exact target enumeration' {
                     param($Method, $Uri, $Body, $Headers, $ContentType)
                     if ($Method -ne 'PUT' -or $Uri -notlike 'https://storage.invalid/*') { throw 'Unexpected storage request' }
                     if ($Body -is [byte[]]) { $capture.block = $Body }
+                }
+            }
+
+            It 'reuses the staged pilot across pending deploy and one ready rerun' {
+                Copy-Item (Join-Path $root 'scripts/Post-Provision.ps1') (Join-Path $sandbox 'scripts')
+                $verificationDir = New-Item -ItemType Directory (Join-Path $sandbox 'package/verification')
+                Copy-Item $testReceiptPath (Join-Path $verificationDir "santa-$($testLock.release.tag).json")
+                $vendorDir = New-Item -ItemType Directory (Join-Path $sandbox 'package/vendor')
+                [IO.File]::WriteAllBytes((Join-Path $vendorDir $testLock.package.assetName), $testBytes)
+                $member | Add-Member NoteProperty operatingSystemVersion $status.pilotDevice.osVersion
+                function azd { throw 'Unexpected azd call' }
+                function Connect-MgGraph { throw 'Unexpected authentication' }
+                function Invoke-WebRequest { throw 'Unexpected package upload' }
+
+                $statusFixture = $status
+                $groupId = $status.pilotGroup.id
+                $stagedApp = [pscustomobject]@{
+                    id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+                    '@odata.type' = '#microsoft.graph.macOSPkgApp'
+                    owner = 'azd-santa'
+                    displayName = "Santa $($testLock.release.tag) (azd-santa pilot) [$groupId]"
+                    notes = "azd-santa; release=$($testLock.release.tag); sha256=$($testLock.package.sha256); group=$groupId"
+                    primaryBundleId = $testLock.package.bundleIdentifier
+                    primaryBundleVersion = $testLock.package.bundleShortVersion
+                    committedContentVersion = '1'
+                    publishingState = 'published'
+                    isAssigned = $false
+                }
+                $committedFile = [pscustomobject]@{ id = 'file'; name = $testLock.package.assetName; size = $testBytes.Length; uploadState = 'commitFileSuccess' }
+                $remoteProfiles = @{}
+                $profileAssignments = @{}
+                $appAssignments = [System.Collections.Generic.List[object]]::new()
+                $graphWrites = [System.Collections.Generic.List[string]]::new()
+                $publisherGraph = {
+                    param($Method, $Uri, $Body)
+                    if ($Method -ne 'GET') { $graphWrites.Add("$Method $Uri") }
+                    switch -Regex ("$Method $Uri") {
+                        '^GET .*/deviceConfigurations\?' { return [pscustomobject]@{ value = @($remoteProfiles.Values) } }
+                        '^POST .*/deviceConfigurations$' {
+                            $profile = ConvertFrom-Json $Body
+                            $fixture = $statusFixture.profiles | Where-Object { $profile.displayName -ceq "$($_.displayName) [$groupId]" }
+                            $profile | Add-Member NoteProperty id $fixture.objectId
+                            $profile | Add-Member NoteProperty lastModifiedDateTime $fixture.lastModifiedDateTime
+                            $remoteProfiles[$profile.id] = $profile
+                            return $profile
+                        }
+                        '^GET .*/deviceConfigurations/([^/?]+)(?:\?|$)' { return $remoteProfiles[$Matches[1]] }
+                        '^POST .*/deviceConfigurations/([^/]+)/assign$' {
+                            $profileAssignments[$Matches[1]] = (ConvertFrom-Json $Body).assignments
+                            return
+                        }
+                        '^GET .*/deviceConfigurations/([^/]+)/assignments(?:\?|$)' {
+                            return [pscustomobject]@{ value = $profileAssignments[$Matches[1]] ?? @() }
+                        }
+                        '^GET .*/deviceConfigurations/([^/]+)/(deviceStatusOverview|deviceStatuses)' {
+                            $objectId = $Matches[1]
+                            $fixture = $statusFixture.profiles | Where-Object objectId -EQ $objectId
+                            if ($Uri -like '*/deviceStatusOverview') {
+                                if ($ready -or -not $fixture.required) { return $fixture.overview }
+                                return [pscustomobject]@{ successCount = 0; pendingCount = 1; errorCount = 0; failedCount = 0; notApplicableCount = 0 }
+                            }
+                            if ($ready) { return [pscustomobject]@{ value = $fixture.deviceStatuses } }
+                            return [pscustomobject]@{ value = @() }
+                        }
+                        '^GET .*/mobileApps\?' { return [pscustomobject]@{ value = @($stagedApp) } }
+                        "^GET .*/mobileApps/$($stagedApp.id)$" { return $stagedApp }
+                        "^GET .*/mobileApps/$($stagedApp.id)/.*/contentVersions/1/files$" { return [pscustomobject]@{ value = @($committedFile) } }
+                        "^GET .*/mobileApps/$($stagedApp.id)/assignments$" { return [pscustomobject]@{ value = $appAssignments.ToArray() } }
+                        "^POST .*/mobileApps/$($stagedApp.id)/assignments$" {
+                            $assignment = ConvertFrom-Json $Body
+                            $assignment | Add-Member NoteProperty id 'assignment'
+                            $appAssignments.Add($assignment)
+                            $stagedApp.isAssigned = $true
+                            return $assignment
+                        }
+                        default { throw "Unexpected request $Method $Uri" }
+                    }
+                }
+                $settings = @{
+                    AZD_SANTA_PILOT_PHASE = 'stage'
+                    AZURE_TENANT_ID = $status.tenantId
+                    AZURE_ENV_NAME = 'rehearsal'
+                    AZD_SANTA_PILOT_GROUP_ID = $groupId
+                    AZD_SANTA_PILOT_GROUP_NAME = $status.pilotGroup.displayName
+                    AZD_SANTA_INTUNE_DEVICE_NAME = $status.pilotDevice.deviceName
+                    AZD_SANTA_INTUNE_ACCOUNT = $status.account
+                    AZD_SANTA_ORGANIZATION = 'Fixture'
+                    AZD_SANTA_DEPLOY_INTUNE_PROFILES = 'false'
+                    AZD_SANTA_DEPLOY_INTUNE_PACKAGE = 'false'
+                    AZD_SANTA_DEPLOY_INTUNE_HEALTH_SCRIPT = 'false'
+                    AZD_SANTA_PUBLISH_LIVE_RESPONSE_LIBRARY = 'false'
+                    AZD_SANTA_RUN_LIVE_RESPONSE_HEALTH = 'false'
+                    AZD_SANTA_ALLOW_PROFILE_UPDATE = 'false'
+                }
+                $saved = @{}
+                $hook = Join-Path $sandbox 'scripts/Post-Provision.ps1'
+                $receipts = Join-Path $sandbox '.azure/rehearsal'
+                $appReceiptPath = Join-Path $receipts 'santa-intune-package-receipt.json'
+                $profileStatusPath = Join-Path $receipts 'santa-intune-profile-status.json'
+                try {
+                    foreach ($key in $settings.Keys) {
+                        $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+                        [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process')
+                    }
+                    $ready = $false
+                    & $hook -UseExistingSession | Out-Null
+                    $stageApp = Get-Content -Raw (Join-Path $receipts 'santa-intune-package-stage.json') | ConvertFrom-Json
+                    $stageApp.action | Should -BeExactly 'verified-unassigned'
+                    $stageApp.app.id | Should -BeExactly $stagedApp.id
+                    $stageApp.assignment | Should -BeNullOrEmpty
+                    $remoteProfiles.Count | Should -Be 5
+                    $profileAssignments.Count | Should -Be 0
+                    $appAssignments.Count | Should -Be 0
+                    $graphWrites.Count | Should -Be 5
+                    $graphWrites.Clear()
+
+                    $env:AZD_SANTA_PILOT_PHASE = 'deploy'
+                    & $hook -UseExistingSession -WarningAction SilentlyContinue | Out-Null
+                    (Get-Content -Raw $profileStatusPath | ConvertFrom-Json).summary.deliveryReadiness | Should -BeFalse
+                    $profileAssignments.Count | Should -Be 5
+                    $appAssignments.Count | Should -Be 0
+                    Test-Path $appReceiptPath | Should -BeFalse
+                    $graphWrites.Count | Should -Be 5
+                    $graphWrites.Clear()
+
+                    $ready = $true
+                    $deviceStates.value = $status.pilotDevice.configurationStates
+                    & $hook -UseExistingSession | Out-Null
+                    (Get-Content -Raw $profileStatusPath | ConvertFrom-Json).summary.deliveryReadiness | Should -BeTrue
+                    $graphWrites.Count | Should -Be 1
+                    $graphWrites[0] | Should -BeExactly "POST https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($stageApp.app.id)/assignments"
+                    $appAssignments.Count | Should -Be 1
+                    $appAssignments[0].intent | Should -BeExactly 'required'
+                    $appAssignments[0].target.'@odata.type' | Should -BeExactly '#microsoft.graph.groupAssignmentTarget'
+                    $appAssignments[0].target.groupId | Should -BeExactly $groupId
+                    $receipt = Get-Content -Raw $appReceiptPath | ConvertFrom-Json
+                    $receipt.action | Should -BeExactly 'assigned-staged'
+                    $receipt.assignment.memberId | Should -BeExactly $member.id
+                } finally {
+                    foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
                 }
             }
 
