@@ -274,6 +274,26 @@ The publisher rechecks current enrollment and the fresh report before
 assigning the already uploaded app. Keep the standalone quickstart for
 operators using Intune without an azd environment.
 
+After app assignment, check the exact Mac's Intune app report from an
+approved delegated Graph session. The command reads the two receipts from
+the selected environment and verifies the current group, enrollment, app,
+and required assignment before requesting the inline report.
+
+```powershell
+./scripts/Get-SantaIntuneAppStatus.ps1 -TenantId '<tenant-guid>' `
+    -ExpectedAccount '<delegated-reader-upn>' -EnvironmentName '<azd-environment>'
+```
+
+Use the existing Intune app and managed-device read scopes plus group and
+device reads. The command does not sign in or create an export job.
+`awaiting-report` means Intune has no row for that exact enrollment. A
+`reported` result includes Intune's numeric install state, version and raw
+timestamp. A row is recent after the assignment receipt only when its
+explicit-offset timestamp falls within 24 hours and follows a receipt for
+a newly written assignment. A timestamp without an offset or a receipt
+from verification alone leaves freshness unknown. Use the native Mac
+health check separately.
+
 For a sync pilot, select one provider. Workshop supplies the hosted backend
 and requires a qualified tenant-generated configuration. The separately
 provisioned Azure Zentral project is the self-hosted alternative. See the

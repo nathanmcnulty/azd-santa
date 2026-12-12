@@ -689,6 +689,78 @@
     {
       "resource": "Microsoft Graph",
       "kind": "delegated",
+      "permission": "DeviceManagementApps.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "DeviceManagementManagedDevices.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "Group.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "Device.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
       "permission": "DeviceManagementConfiguration.Read.All",
       "principal": "Selected interactive operator",
       "phase": "discovery",
