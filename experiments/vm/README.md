@@ -189,15 +189,26 @@ backup/monitoring service is enabled.
 [disk-rate]: https://prices.azure.com/api/retail/prices?currencyCode=USD&%24filter=armRegionName%20eq%20%27westus2%27%20and%20priceType%20eq%20%27Consumption%27%20and%20meterId%20eq%20%271bcf6709-ac44-4e25-bd1f-9573da80dca4%27
 [ip-rate]: https://prices.azure.com/api/retail/prices?currencyCode=USD&%24filter=armRegionName%20eq%20%27westus2%27%20and%20priceType%20eq%20%27Consumption%27%20and%20meterId%20eq%20%279c150bf9-2bad-430e-a53c-c213804f49ef%27
 
-After tests, deallocate this exact VM and verify `PowerState/deallocated`:
+After tests, deallocate this exact VM:
 
 ```powershell
 az vm deallocate --subscription $subscription --resource-group $group --name vm-santa-lab
-az vm get-instance-view --subscription $subscription --resource-group $group --name vm-santa-lab
 ```
 
-Disks and public IPs can still incur charges while the VM is deallocated. For a
-disposable test, save the receipts you need and retire the exact lab group. Group
+Run the status command from `experiments/vm` with the explicit nested azd
+environment to verify deallocation or inspect an interrupted `azd up`.
+
+```powershell
+./Get-SantaPrivateVmStatus.ps1 -EnvironmentName $environment
+```
+
+It reads the selected azd values, Azure CLI account selection, resource group,
+VM, deployment and one VM instance view. Missing or mismatched deployment outputs produce unknown power and
+allocation. Saved evidence describes a prior installation only. A stopped VM
+can still be allocated, and retained disks and public IPs may incur charges
+after deallocation. See [Azure VM states and billing](https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing).
+
+For a disposable test, save the receipts you need and retire the exact lab group. Group
 deletion permanently removes its OS disk, public IP, and synthetic state. Check
 that no Intune profile, external integration, or planned recovery uses this lab.
 

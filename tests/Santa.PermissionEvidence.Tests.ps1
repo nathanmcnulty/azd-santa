@@ -47,6 +47,28 @@ Describe 'Current permission evidence inventory' {
         $rootProvision[0].permission | Should -BeExactly ($actions -join '; ') -Because 'the root template requires no compute, Graph, or role assignment permissions'
     }
 
+    It 'inventories only selected management reads for the optional private VM status command' {
+        $requirement = @($manifest.requirements | Where-Object { $_.feature -ceq 'optional-private-vm-status' })
+        $requirement.Count | Should -Be 1
+        $requirement[0].defaultEnabled | Should -BeFalse
+        $requirement[0].kind | Should -BeExactly 'azure-rbac'
+        $requirement[0].evidenceState | Should -BeExactly 'code'
+        $actions = @(
+            'Microsoft.Resources/subscriptions/read'
+            'Microsoft.Resources/subscriptions/resourceGroups/read'
+            'Microsoft.Compute/virtualMachines/read'
+            'Microsoft.Resources/deployments/read'
+            'Microsoft.Compute/virtualMachines/instanceView/read'
+        )
+        $requirement[0].permission | Should -BeExactly ($actions -join '; ')
+        $paths = @(
+            'experiments/vm/Get-SantaPrivateVmStatus.ps1'
+            'experiments/vm/PrivateVmInstall.psm1'
+            'experiments/server/SetupTransport.psm1'
+        )
+        ($requirement[0].evidence.path -join '|') | Should -BeExactly ($paths -join '|')
+    }
+
     It 'documents the backup-store history export permission without granting it' {
         $requirement = @($manifest.requirements | Where-Object { $_.feature -ceq 'independent-backup-store-creation' })
         $requirement.Count | Should -BeExactly 1
