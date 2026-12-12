@@ -81,7 +81,19 @@ echo "== doctor =="
 
 echo "== endpoint security extension =="
 /usr/bin/systemextensionsctl list com.apple.system_extension.endpoint_security 2>&1 | /usr/bin/tee "${evidence_dir}/system-extension.txt"
-/usr/bin/grep -q 'com.northpolesec.santa.daemon' "${evidence_dir}/system-extension.txt"
-/usr/bin/grep -q 'activated enabled' "${evidence_dir}/system-extension.txt"
+if ! /usr/bin/awk '
+  {
+    team = 1
+    while ($team == "*") team++
+    if ($(team + 1) == "com.northpolesec.santa.daemon") {
+      rows++
+      if ($team == "ZMCG7MLDV9" && $0 ~ /\[activated enabled\][[:space:]]*$/) active++
+    }
+  }
+  END { exit !(rows == 1 && active == 1) }
+' "${evidence_dir}/system-extension.txt"; then
+  print -ru2 -- 'Expected exactly one Santa Endpoint Security extension row with Team ID ZMCG7MLDV9 and state [activated enabled].'
+  exit 1
+fi
 
 echo "Endpoint checks passed. This proves local health, not Intune delivery, sync receipt, or rule behavior."

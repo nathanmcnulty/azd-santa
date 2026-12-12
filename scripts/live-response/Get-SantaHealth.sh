@@ -55,16 +55,27 @@ extension_output="$(/usr/bin/systemextensionsctl list com.apple.system_extension
   fail 'Unable to read Endpoint Security extension state.'
 }
 printf '%s\n' "$extension_output"
-santa_extension_line="$(printf '%s\n' "$extension_output" | /usr/bin/grep -F 'com.northpolesec.santa.daemon' || true)"
-[[ -n "$santa_extension_line" ]] || fail 'Santa Endpoint Security extension was absent.'
-[[ "$santa_extension_line" != *$'\n'* ]] || fail 'Multiple Santa Endpoint Security extension rows were found.'
-[[ "$santa_extension_line" == *'ZMCG7MLDV9'* && "$santa_extension_line" == *'[activated enabled]'* ]] || fail 'Santa Endpoint Security extension did not have the expected Team ID and active state.'
+# Keep one verdict per exact bundle row, including inactive and wrong-team rows.
+santa_extension_line_states="$(/usr/bin/awk '
+  {
+    team = 1
+    while ($team == "*") team++
+    if ($(team + 1) == "com.northpolesec.santa.daemon") {
+      if ($team == "ZMCG7MLDV9" && $0 ~ /\[activated enabled\][[:space:]]*$/) print "active"
+      else print "invalid"
+    }
+  }
+' <<< "$extension_output")" || fail 'Unable to parse Endpoint Security extension state.'
+[[ -n "$santa_extension_line_states" ]] || fail 'Santa Endpoint Security extension was absent.'
+[[ "$santa_extension_line_states" != *$'\n'* ]] || fail 'Multiple Santa Endpoint Security extension rows were found.'
+[[ "$santa_extension_line_states" == active ]] || fail 'Santa Endpoint Security extension did not have the expected Team ID and active state.'
 printf 'endpointSecurity=active\n'
 
 # Preserve local extension evidence even when the separate sync probe fails.
-if [[ $doctor_exit -ne 0 ]]; then
-  [[ "$sync_timed_out" == false ]] || fail 'Santa sync preflight timed out.'
-  /usr/bin/grep -Fq '[+] Sync is disabled' <<< "$doctor_output" || fail 'santactl doctor reported an unexpected failure.'
+[[ "$sync_timed_out" == false ]] || fail 'Santa sync preflight timed out.'
+# Santa 2026.8 reports [+] Sync is disabled as success. It cannot excuse a failed check.
+if [[ $doctor_exit -ne 0 ]] || /usr/bin/grep -Fq '[-]' <<< "$doctor_output"; then
+  fail 'santactl doctor reported an unexpected failure.'
 fi
 
 printf '\nresult=passed\n'
