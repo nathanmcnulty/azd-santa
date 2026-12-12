@@ -36,15 +36,17 @@ def render(request, edge):
     server['routes'][0]['match'][0]['remote_ip'] = {'ranges': [network]}
     server['automatic_https']['disable_certificates'] = True
     data['apps']['tls'] = {'certificates': {'load_files': [{
-        'certificate': str(cert), 'key': str(cert.with_suffix('.key'))}]}}
+        'certificate': cert.as_posix(), 'key': cert.with_suffix('.key').as_posix()}]}}
     config = Path('/etc/azd-santa-https/pilot') / ('application-' + attempt + '.json')
     # Include systemd's maximum termination grace inside the requested deadline.
     unit = edge.unit_text(request['binary'], config, state, port=443, runtime_max_seconds=seconds-15)
     expiry = request['expires_unix']
     held.require(type(expiry) is int and 0 < expiry < 4102444800, 'Invalid application expiration.')
     unit = unit.replace('Type=exec', 'Type=exec\nTimeoutStartSec=15\nExecCondition=/usr/bin/test ! -e '
-                        + str(cancellation(attempt)), 1)
-    command = request['binary'] + ' run --config ' + str(config)
+                        + cancellation(attempt).as_posix(), 1)
+    command = request['binary'] + ' run --config ' + config.as_posix()
+    held.require([line for line in unit.splitlines() if line.startswith('ExecStart=')] == ['ExecStart=' + command],
+                 'Unexpected application start command; cannot enforce deadline.')
     # systemd requires doubled dollars for literal shell expansion.
     deadline = (f"""/bin/sh -ec 'remain=$$(({expiry}-$$("/usr/bin/date" +%%s)-5)); """
                 f"""test "$$remain" -gt 0; exec /usr/bin/timeout --kill-after=5s "$$remain" {command}'""")
