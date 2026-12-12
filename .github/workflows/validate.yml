@@ -176,7 +176,12 @@ jobs:
           Get-Module Pester | Select-Object Name, Version, Path
           ./scripts/New-DeploymentPlan.ps1 -Organization 'Contoso'
           ./scripts/Test-SantaTemplate.ps1
-          Invoke-Pester ./tests -CI
+          $result = Invoke-Pester ./tests -CI -PassThru
+          if ($null -eq $result -or $result.Result -ne 'Passed' -or $result.PassedCount -eq 0 -or
+              $result.FailedCount -gt 0 -or $result.FailedBlocksCount -gt 0 -or $result.FailedContainersCount -gt 0 -or
+              $result.InconclusiveCount -gt 0 -or $result.NotRunCount -gt 0) {
+            throw 'Santa validation requires passing tests and no failed, inconclusive, or unexecuted tests.'
+          }
 
       - name: Confirm committed generated profiles are reproducible
         run: git diff --exit-code -- profiles/generated
