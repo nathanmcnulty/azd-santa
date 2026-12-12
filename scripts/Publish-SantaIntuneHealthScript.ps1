@@ -17,13 +17,14 @@ $root = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
 $lock = Get-SantaLock
 if (-not $ReceiptPath) { $ReceiptPath = Join-Path $root ".azure/$EnvironmentName/azd-santa-intune-health-script-state.json" }
-if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) { throw "Intune health script not found: $ScriptPath" }
+$scriptFile = Get-Item -LiteralPath $ScriptPath -ErrorAction SilentlyContinue
+if ($scriptFile -isnot [IO.FileInfo]) { throw "Intune health script not found: $ScriptPath" }
 if ($TenantId -notmatch '^[0-9a-fA-F-]{36}$' -or $PilotGroupId -notmatch '^[0-9a-fA-F-]{36}$') { throw 'TenantId and PilotGroupId must be GUIDs.' }
 if ($ExpectedAccount -notmatch '^[^@\s]+@[^@\s]+$') { throw 'ExpectedAccount must be the intended Intune administrator UPN.' }
 
-$fileName = [IO.Path]::GetFileName($ScriptPath)
-$bytes = [IO.File]::ReadAllBytes($ScriptPath)
-$sha256 = (Get-FileHash -LiteralPath $ScriptPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$fileName = $scriptFile.Name
+$bytes = [IO.File]::ReadAllBytes($scriptFile.FullName)
+$sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
 $displayName = "Santa $($lock.release.tag) health verification (azd-santa)"
 $description = "[azd-santa:health:$($lock.release.tag):$sha256] Template-owned macOS verification script."
 if (-not $Apply) {

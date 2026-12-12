@@ -131,6 +131,41 @@ Describe 'Intune Santa health freshness' {
         $caseOutput | Should -Not -Exist
     }
 
+    It 'previews the script relative to the current PowerShell location' {
+        $scriptFile = Join-Path $TestDrive 'pilot health.sh'
+        [IO.File]::WriteAllBytes($scriptFile, $healthBytes)
+        $parameters = @{
+            TenantId=$tenant; PilotGroupId=$groupId; ExpectedGroupDisplayName='Pilot'
+            ExpectedDeviceName='Pilot Mac'; ExpectedAccount=$account; ReceiptPath=$caseOutput
+        }
+        Push-Location -LiteralPath $TestDrive
+        try {
+            $result = & "$root/scripts/Publish-SantaIntuneHealthScript.ps1" @parameters -ScriptPath './pilot health.sh' | ConvertFrom-Json
+        } finally { Pop-Location }
+        $result.mode | Should -BeExactly 'what-if'
+        $result.fileName | Should -BeExactly 'pilot health.sh'
+        $result.sha256 | Should -BeExactly ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($healthBytes)))
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        $caseOutput | Should -Not -Exist
+    }
+
+    It 'hashes the script snapshot without reopening the path' {
+        $scriptFile = Join-Path $TestDrive 'snapshot.sh'
+        [IO.File]::WriteAllBytes($scriptFile, $healthBytes)
+        Mock Get-FileHash { [pscustomobject]@{Hash=('0' * 64)} }
+        $parameters = @{
+            TenantId=$tenant; PilotGroupId=$groupId; ExpectedGroupDisplayName='Pilot'
+            ExpectedDeviceName='Pilot Mac'; ExpectedAccount=$account; ReceiptPath=$caseOutput
+        }
+        $result = & "$root/scripts/Publish-SantaIntuneHealthScript.ps1" @parameters -ScriptPath $scriptFile | ConvertFrom-Json
+        $result.sha256 | Should -BeExactly ([Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($healthBytes)))
+        Should -Invoke Get-FileHash -Times 0 -Exactly
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        $caseOutput | Should -Not -Exist
+    }
+
     It 'reports <label> as <expected>' -ForEach @(
         @{label='fresh success with CRLF'; hours=-1; marker='normal'; state='success'; expected='passed'}
         @{label='fresh success through the existing hook sign-in'; hours=-1; marker='normal'; state='success'; expected='passed'; legacy=$true}
