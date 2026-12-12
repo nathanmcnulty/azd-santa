@@ -133,6 +133,7 @@
         "docs/",
         "scripts/Santa.Candidates.psm1",
         "scripts/New-SantaRuleCandidate.ps1",
+        "scripts/Test-SantaRuleCandidate.ps1",
         "schemas/candidate-1.1.schema.json",
         "tests/"
       ],
@@ -154,6 +155,7 @@
         "README.md",
         "docs/candidate-drafts.md",
         "scripts/New-SantaRuleCandidate.ps1",
+        "scripts/Test-SantaRuleCandidate.ps1",
         "scripts/Santa.Candidates.psm1",
         "schemas/event.schema.json",
         "schemas/candidate-1.1.schema.json",
@@ -162,7 +164,10 @@
       "evidence": [
         "Source implementation adds a local-only deterministic 1.1 draft generator with an explicit binary policy, bounded normalized input, evidence/identity/output digests, review expiry, aggregate-only output and unperformed-counterfactual null. The existing 1.0 candidate/rule contracts remain unchanged. docs/candidate-drafts.md defines evidence, approval, conflict, publication and rollback boundaries.",
         "Partial progress only: normalization/provenance, performed counterfactuals against effective rules, bound human approval, optional GitHub/Azure DevOps transports, authorized publisher and real endpoint/rollback/Monitor-to-Lockdown gates remain open. A generated draft is not approval, rule delivery, effective enforcement or a live rule expiry mechanism.",
-        "PowerShell 7.6.6/Pester 6.2.0 required offline validation passed all 111 repository tests (14 candidate cases), with zero parser/analyzer findings. Independent review recomputed all three digest stages and exact output bytes outside the production implementation. Existing generated Monitor profiles, package and 1.0 contracts remain unchanged; no service, Graph, assignment, rule publication or endpoint operation occurred."
+        "PowerShell 7.6.6/Pester 6.2.0 required offline validation passed all 111 repository tests (14 candidate cases), with zero parser/analyzer findings. Independent review recomputed all three digest stages and exact output bytes outside the production implementation. Existing generated Monitor profiles, package and 1.0 contracts remain unchanged; no service, Graph, assignment, rule publication or endpoint operation occurred.",
+        "PR #345 merged as 94644865430ee5fc941acc7fb643b4918edea1be from reviewed head 801cb746d698e90f8c86401395aa964f92794ffb. Test-SantaRuleCandidate.ps1 checks internal consistency by default. With -EvidencePath it rebuilds the 1.1 draft in memory from private normalized events using the recorded policy, evaluation time and review expiry. Only a byte-for-byte match, including the evidence digest, observation times and counts, returns evidenceMatched = true. A mismatch throws.",
+        "Replay proves only that the selected event projection reproduces the draft. Reviewers must still verify raw evidence provenance and normalization, check current expiry, resolve conflicts and run a counterfactual against the exact effective rules and configuration. Human approval must bind the reviewed commit, exact draft, evidence, policy, provider configuration and one-device target.",
+        "Publication requires separate authorization and an expiry recheck. Optional GitHub or Azure DevOps transport grants no publish authority. Server acceptance, actual client application and rollback of the owned rule on the pilot Mac each need separate proof. The pilot remains in Monitor pending independent Lockdown approval."
       ],
       "blocker": null,
       "claim": {

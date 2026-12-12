@@ -595,6 +595,9 @@ that the daemon has no containers. Keep the attempt after a timeout or
 unverified reply. Docker may have received the archive, so inspect the same
 isolated daemon before taking further action. When the loader observes a
 failure, `failure.json` records the last Docker step and a bounded reason.
+If the host cannot find `/usr/bin/docker`, the reason is `docker-cli-unavailable`.
+Preserve the attempt journal. The loader does not retry or replay the load.
+Verify-only mode does not require Docker.
 When the backup pins the OCI manifest or index ID, the loader requires a containerd
 image store before sending the archive to Docker. Legacy stores register
 that archive under its configuration digest.
@@ -660,32 +663,61 @@ file. It reads exact Git blobs for a fixed inventory covering image readback,
 native archive quarantine, restore census, offline rewrap, and their local
 dependencies, locks, documentation, and license notices. Git working-tree
 configuration, untracked files, and other committed paths are outside that
-inventory. Retain the build command's JSON summary with the recovery inventory.
-Give the receiver the full reviewed commit and bundle SHA-256 through a
-separate trusted channel. Keep the bundle bytes in the independent recovery
-store and transfer those bytes to the receiver.
+inventory.
 
-Use `build --version 2` to include the Windows recipient exporter, restore
-authority planner and transaction adapter, and their reviewed design.
-Use `build --version 3` to include the database secret rewrap transaction and
-its documentation. Verification and staging accept each version's exact
-inventory. Historical bundles retain their original commit and digest pins.
+On Linux, start in a fresh private directory. Set `repo` to the absolute path
+of the trusted local repository and `commit` to the full reviewed commit ID
+for the bundle contents. Set `builder_rev` to the full commit ID from the
+separate builder source review. Extract that exact script before running it.
+Both bundle and JSON paths must be new. Select v27 because `build` defaults to v1.
 
-On a separate recovery machine, run a trusted copy of the tool's `verify`
-command with the bundle path and those external pins. `stage` accepts the same
-inputs plus a fresh local directory and writes the verified bytes as files. It
-does not run their contents. Failed staging leaves the partial directory for
-inspection. The reviewed public-source toolset excludes tenant configuration,
+```bash
+builder="$PWD/restore_tooling_bundle.py"
+git -C "$repo" show "${builder_rev:?}:experiments/server/restore_tooling_bundle.py" > "$builder" &&
+  python3 "$builder" build --version 27 "$repo" "$commit" tooling.bundle > build.json
+```
+
+After a successful build, retain `build.json` with the recovery inventory.
+Store the exact `tooling.bundle` bytes in the independent recovery store and
+transfer them to the receiver. Send the full commit ID and the exact
+`bundle_sha256` from the JSON through a separate trusted channel.
+
+On a separate Linux recovery machine, start in a fresh private directory.
+Obtain the verifier source from the receiver's own trusted local repository
+(`verifier_repo`, absolute path). Take `verifier_rev` from the receiver's
+independent source review record for the v27 verifier. This full Git commit
+ID must come from outside the bundle, staged files and supplied bundle pins.
+Transfer only `tooling.bundle` into the directory, set `commit` and `sha`
+from the trusted pins and leave `staged` absent.
+
+```bash
+verifier="$PWD/restore_tooling_bundle.py"
+git -C "$verifier_repo" show "${verifier_rev:?}:experiments/server/restore_tooling_bundle.py" > "$verifier" &&
+  python3 "$verifier" verify tooling.bundle "$commit" "$sha" &&
+  python3 "$verifier" stage tooling.bundle "$commit" "$sha" staged
+```
+
+Staging writes inert files without executing them or performing a restore.
+Failed staging leaves any partial directory for inspection.
+
+For historical builds, `--version 2` added the Windows recipient exporter,
+restore authority planner and transaction adapter, and their reviewed design.
+`--version 3` added the database secret rewrap transaction and its documentation.
+Verification and staging accept each version's exact inventory. Historical
+bundles retain their original commit and digest pins.
+
+The reviewed public-source toolset excludes tenant configuration,
 images, workload data, private keys, and credential caches. Keep the historical
 installer bundle and confidential image or source artifacts private and retain
 their exact bytes independently. The bundled locks identify dependencies;
 platform/runtime binaries, authenticated transfer, and live acceptance still
 require qualification under [issue #97](https://github.com/nathanmcnulty/azd-santa/issues/97).
 
-The offline CLI test models that handoff with distinct producer and receiver
-directories. It verifies the transferred bytes using the pins from the build
-summary, rejects altered and truncated copies before creating a staging
-directory, and compares every staged file against the reviewed Git commit.
+The offline CLI test is a same-host rehearsal in separate producer and receiver
+directories. It cannot establish independent custody. It uses pins from the build
+summary to verify the transfer, rejects altered and truncated copies before
+creating a staging directory, and compares every staged file against the
+reviewed Git commit.
 
 On 2026-12-01, a network-free Debian 13 container on a second physical host
 verified and staged a version 27 bundle from source commit
