@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string] $Organization,
-    [string] $PilotGroupId = $(if ($env:SANTA_PILOT_GROUP_ID) { $env:SANTA_PILOT_GROUP_ID } else { '00000000-0000-0000-0000-000000000000' }),
+    [string] $PilotGroupId,
     [string] $PackagePath,
     [string] $PackageVerificationReceiptPath,
     [string] $OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'out/deployment-plan.json')
@@ -10,6 +10,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
 if (-not $PSBoundParameters.ContainsKey('Organization')) { $Organization = Get-SantaDefaultOrganization }
+if (-not $PSBoundParameters.ContainsKey('PilotGroupId')) {
+    $PilotGroupId = if (-not [string]::IsNullOrWhiteSpace($env:AZD_SANTA_PILOT_GROUP_ID)) { $env:AZD_SANTA_PILOT_GROUP_ID }
+        elseif ($env:SANTA_PILOT_GROUP_ID) { $env:SANTA_PILOT_GROUP_ID }
+        else { '00000000-0000-0000-0000-000000000000' }
+}
 $lock = Get-SantaLock
 if (-not $PackagePath) { $PackagePath = Join-Path (Split-Path -Parent $PSScriptRoot) ('package/vendor/' + $lock.package.assetName) }
 if (-not $PackageVerificationReceiptPath) { $PackageVerificationReceiptPath = Join-Path (Split-Path -Parent $PSScriptRoot) ('package/verification/santa-' + $lock.release.tag + '.json') }
@@ -45,8 +50,8 @@ foreach ($profilePath in $profilePaths) {
             permission = 'DeviceManagementConfiguration.ReadWrite.All'
             body = [ordered]@{
                 '@odata.type' = '#microsoft.graph.macOSCustomConfiguration'
-                displayName = "Santa 2026.8 - $id"
-                description = "azd-santa owned profile; release 2026.8; order $($name.Substring(0,2))"
+                displayName = "Santa $($lock.release.tag) - $id"
+                description = "[azd-santa:$($lock.release.tag):$id] Template-owned Intune profile."
                 payloadName = $name
                 payloadFileName = $name
                 payload = [Convert]::ToBase64String([IO.File]::ReadAllBytes($profilePath))
@@ -57,7 +62,7 @@ foreach ($profilePath in $profilePaths) {
 $operations += [ordered]@{ order = 60; action = 'wait-for-profile-readiness'; mutatesTenant = $false; requires = @('system-extension','tcc','service-management','configuration'); successEvidence = 'per-device profile state succeeded' }
 $operations += [ordered]@{ order = 70; action = 'create-upload-commit-required-pkg'; mutatesTenant = $true; blocked = $packageUploadBlocked; requires = @('macOS verification receipt','matching immutable package bytes','per-device prerequisite profile success'); graph = [ordered]@{ apiVersion = 'beta'; path = '/deviceAppManagement/mobileApps'; permission = 'DeviceManagementApps.ReadWrite.All'; resourceType = '#microsoft.graph.macOSPkgApp'; asset = $lock.package.assetName; sha256 = $lock.package.sha256; primaryBundleId = $lock.package.bundleIdentifier; primaryBundleVersion = $lock.package.bundleShortVersion; uploadContract = 'create app -> content version -> file/Azure Storage upload -> commit -> poll -> assign required' } }
 $operations += [ordered]@{ order = 80; action = 'assign-pilot-group'; mutatesTenant = $true; targetGroupId = $PilotGroupId; guard = 'non-zero explicit group id required for live execution' }
-$operations += [ordered]@{ order = 90; action = 'verify-endpoint'; mutatesTenant = $false; evidence = @('Intune app state','santactl version','santactl status','santactl doctor','systemextensionsctl','profiles show','controlled execution fixture') }
+$operations += [ordered]@{ order = 90; action = 'verify-endpoint'; mutatesTenant = $false; evidence = @('Intune app state','santactl version','santactl status','santactl doctor','systemextensionsctl','profiles status -type enrollment','controlled execution fixture') }
 $plan = [ordered]@{
     schemaVersion = '1.0'
     mode = 'what-if'

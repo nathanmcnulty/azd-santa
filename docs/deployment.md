@@ -273,9 +273,9 @@ Generate a non-mutating cleanup plan from the exact profile object IDs recorded 
 The cleanup planner works only with a separately established `not-uploaded` package status. The profile publisher now records `unknown` and cannot supply that proof. The planner rejects missing or duplicate profile IDs, assignment-group drift, release drift, and package-present teardown. Package or endpoint removal requires separate evidence before profile cleanup can safely proceed.
 
 The local endpoint collector accepts an optional expected version and evidence
-root. Failed runs retain partial evidence and a failed receipt. Review the
-bundle before sharing it because profile output can contain
-organization-specific settings.
+root. Failed runs retain partial evidence and a failed receipt. The collector
+keeps the enrollment status and Santa health checks. It omits the full Mac
+configuration-profile inventory. Review the evidence before sharing it.
 
 ### Optional remote health verification
 
