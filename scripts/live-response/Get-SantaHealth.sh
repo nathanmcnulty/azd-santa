@@ -62,9 +62,10 @@ santa_extension_line="$(printf '%s\n' "$extension_output" | /usr/bin/grep -F 'co
 printf 'endpointSecurity=active\n'
 
 # Preserve local extension evidence even when the separate sync probe fails.
-if [[ $doctor_exit -ne 0 ]]; then
-  [[ "$sync_timed_out" == false ]] || fail 'Santa sync preflight timed out.'
-  /usr/bin/grep -Fq '[+] Sync is disabled' <<< "$doctor_output" || fail 'santactl doctor reported an unexpected failure.'
+[[ "$sync_timed_out" == false ]] || fail 'Santa sync preflight timed out.'
+# Santa 2026.8 reports [+] Sync is disabled as success. It cannot excuse a failed check.
+if [[ $doctor_exit -ne 0 ]] || /usr/bin/grep -Fq '[-]' <<< "$doctor_output"; then
+  fail 'santactl doctor reported an unexpected failure.'
 fi
 
 printf '\nresult=passed\n'

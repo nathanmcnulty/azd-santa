@@ -137,7 +137,7 @@ Describe 'Readiness and rule safety' {
         $scriptText | Should -Match '/usr/local/bin/santactl status'
         $scriptText | Should -Match '/usr/local/bin/santactl doctor'
         $scriptText | Should -Match '\[\+\] No configuration errors detected'
-        $scriptText | Should -Match '\[\+\] Sync is disabled'
+        $scriptText | Should -Match '\$doctor_exit -ne 0 \]\] \|\|'
         $scriptText | Should -Match 'systemextensionsctl list com\.apple\.system_extension\.endpoint_security'
         $scriptText | Should -Match 'santa_extension_line'
         $scriptText | Should -Match 'Multiple Santa Endpoint Security extension rows'
