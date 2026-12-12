@@ -700,7 +700,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "fd97b767566fffdca8281eb1ee1f23bea6aab0b124187802bdde9bcf98482d6e"
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
         }
       ]
     },
@@ -718,7 +718,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "fd97b767566fffdca8281eb1ee1f23bea6aab0b124187802bdde9bcf98482d6e"
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
         }
       ]
     },
@@ -736,7 +736,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "fd97b767566fffdca8281eb1ee1f23bea6aab0b124187802bdde9bcf98482d6e"
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
         }
       ]
     },
@@ -754,7 +754,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "fd97b767566fffdca8281eb1ee1f23bea6aab0b124187802bdde9bcf98482d6e"
+          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
         }
       ]
     },

@@ -68,6 +68,7 @@ if (-not $context -or $context.Environment -cne 'Global' -or
 
 $group = Read-Graph ('v1.0/groups/' + $groupId + '?$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule')
 if ((Read-CanonicalId $group.id) -ne $groupId -or $group.displayName -cne $profile.pilotGroup.displayName -or
+    $group.securityEnabled -isnot [bool] -or $group.mailEnabled -isnot [bool] -or
     $group.securityEnabled -ne $true -or $group.mailEnabled -ne $false -or
     $group.groupTypes -isnot [array] -or $group.groupTypes.Count -ne 0 -or $group.membershipRule) {
     throw 'The pilot group no longer matches the saved static group.'

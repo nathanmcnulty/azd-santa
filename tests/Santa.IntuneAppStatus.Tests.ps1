@@ -46,7 +46,7 @@ Describe 'Intune app status readback' {
             $Method | Should -BeExactly 'GET'
             switch -Regex ($Uri) {
                 '/groups/[^/?]+\?' {
-                    return [pscustomobject]@{ id=$groupId;displayName=$profile.pilotGroup.displayName;securityEnabled=$true;mailEnabled=$false;groupTypes=@() }
+                    return [pscustomobject]@{ id=$groupId;displayName=$profile.pilotGroup.displayName;securityEnabled=$liveSecurityEnabled;mailEnabled=$liveMailEnabled;groupTypes=@() }
                 }
                 '/members\?' {
                     return [pscustomobject]@{value=@([pscustomobject]@{'@odata.type'='#microsoft.graph.device';id=$profile.pilotDevice.entraObjectId
@@ -72,6 +72,8 @@ Describe 'Intune app status readback' {
 
     BeforeEach {
         $calls = [Collections.Generic.List[string]]::new()
+        $liveSecurityEnabled = $true
+        $liveMailEnabled = $false
         $liveSerial = $profile.pilotDevice.serialNumber
         $liveAssignmentGroup = $groupId
         $row = @($appId,$profile.pilotDevice.managedDeviceId,$profile.pilotDevice.deviceName,1,'2026.8','2026-12-12T10:34:25')
@@ -97,6 +99,16 @@ Describe 'Intune app status readback' {
         $result = & $scriptPath @settings
         $result.state | Should -BeExactly 'awaiting-report'
         $result.observation | Should -BeNullOrEmpty
+    }
+
+    It 'rejects a string <Property> before requesting a report' -ForEach @(
+        @{Property='securityEnabled'; SecurityEnabled='true'; MailEnabled=$false}
+        @{Property='mailEnabled'; SecurityEnabled=$true; MailEnabled='false'}
+    ) {
+        $liveSecurityEnabled = $SecurityEnabled
+        $liveMailEnabled = $MailEnabled
+        { & $scriptPath @settings } | Should -Throw '*static group*'
+        @($calls | Where-Object { $_ -like 'POST *' }).Count | Should -Be 0
     }
 
     It 'rejects <Scenario> before requesting a report' -ForEach @(
