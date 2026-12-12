@@ -73,6 +73,10 @@ run_fixture unrelated_active 2026.8 2026.8 failed "$inactive"$'\n'"$unrelated"
 run_fixture wrong_team 2026.8 2026.8 failed "${active/ZMCG7MLDV9/OTHERTEAM1}"
 run_fixture duplicate 2026.8 2026.8 failed "$active"$'\n'"$inactive"
 run_fixture valid_with_other 2026.8 2026.8 passed "$active"$'\n'"$unrelated"
+for scenario in unrelated_active wrong_team duplicate valid_with_other; do
+  evidence=("$scratch/$scenario/"*/)
+  [[ -s "${evidence[0]}system-extension.txt" ]]
+done
 run_fixture known_doctor_exit 2026.8 2026.8 passed "$active" 1
 grep -Fxq 'doctorExit=1' "$scratch/known_doctor_exit/"*/santactl-doctor-disposition.txt
 grep -Fxq 'doctorDisposition=known-sync-disabled-exit' "$scratch/known_doctor_exit/"*/santactl-doctor-disposition.txt
