@@ -174,7 +174,7 @@ Package/local health and portal assignment status do not establish effective pro
 
 **Evidence:**
 
-- _none_
+- docs/backend-status.md records historical Intune install and successful profile status on the one-Mac Monitor pilot. Fresh exact-device evidence of the delivered profile revision and effective payload is still required.
 
 **Review and authorization note:**
 
@@ -412,7 +412,7 @@ Provider documentation and protocol fixtures do not prove pinned-client compatib
 
 **Evidence:**
 
-- _none_
+- docs/backend-status.md records one restricted HTTPS VM trial with native Monitor sync, a synthetic rule decision and observed rollback. The trial was retired; provider switching, failure handling, rotation and recovery remain open.
 
 **Review and authorization note:**
 
