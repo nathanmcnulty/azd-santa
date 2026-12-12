@@ -158,11 +158,11 @@ function Write-SyncRecord([string]$Path,$Value) {
 }
 function Invoke-SantaIntuneSyncProfile {
     [CmdletBinding()]
-    param([ValidateSet('Disabled','Inspect','Apply','Remove','Observe')][string]$Action='Disabled',
+    param([ValidateSet('Disabled','Inspect','Preview','Apply','Remove','Observe')][string]$Action='Disabled',
         [string]$ExpectedTenantId,[string]$ExpectedAccount,[string]$ExpectedGroupId,[string]$ExpectedGroupDisplayName,
         [string]$ExpectedDeviceObjectId,[string]$ExpectedDeviceId,[string]$ExpectedDeviceName,[string]$ExpectedConfigurationObjectId,
         [string]$OwnedReceiptPath,[string]$ProviderProfilePath,[string]$QualificationPath,[string]$ReviewEvidencePath,
-        [string]$ExpectedSyncOrigin,[string]$ExpectedCurrentProfileSha256,[string]$CheckpointPath)
+        [string]$ExpectedSyncOrigin,[string]$ExpectedCurrentProfileSha256,[string]$ExpectedProposedProfileSha256,[string]$CheckpointPath)
     if($Action -ceq 'Disabled'){return [pscustomobject]@{state='disabled';cloudWrite=$false;additionalProfileAllowed=$false;assignmentsChanged=$false}}
     $saved=$null
     $stage='Input'; $submission='NoPatchSubmitted'
@@ -192,9 +192,11 @@ function Invoke-SantaIntuneSyncProfile {
             Assert-Sync ($intent.scope -ceq 'santa-owned-sync-profile-intent-v1' -and (Sync-Json $intent.target) -ceq (Sync-Json $target) -and
                 $intent.ownershipReceiptSha256 -ceq $owned.sha256 -and $intent.scopeSha256 -ceq $before.scopeHash)
             $state=if($before.hash -ceq $intent.desiredProfileSha256){'payload-readback-verified'}elseif($before.hash -ceq $intent.previousProfileSha256){'previous-payload-observed-no-retry'}else{'payload-drift-no-retry'}
-            return [pscustomobject]@{state=$state;currentProfileSha256=$before.hash;cloudWrite=$false;nativeAcceptance=$false;automaticReplay=$false}
+            return [pscustomobject]@{state=$state;currentProfileSha256=$before.hash;cloudWrite=$false;nativeAcceptance=$false;automaticReplay=$false;observedAtUtc=[DateTimeOffset]::UtcNow.ToString('o')}
         }
-        Assert-Sync ($ExpectedCurrentProfileSha256 -cmatch '^[a-f0-9]{64}$' -and $before.hash -ceq $ExpectedCurrentProfileSha256)
+        if($Action -cne 'Preview'){
+            Assert-Sync ($ExpectedCurrentProfileSha256 -cmatch '^[a-f0-9]{64}$' -and $before.hash -ceq $ExpectedCurrentProfileSha256)
+        }
         $evidence=@{}
         if($Action -ceq 'Remove'){
             $stage='BaselineInput'
@@ -212,6 +214,13 @@ function Invoke-SantaIntuneSyncProfile {
             $desired=Edit-SyncProfile $before $material.baseline (Get-ReviewedSyncSettings $material $ExpectedSyncOrigin)
             $evidence=@{providerRevision=$material.qualification.providerRevision;reviewSha256=$material.qualification.reviewEvidenceSha256
                 qualificationSha256=$material.plan.fingerprints.qualification}
+        }
+        if($Action -ceq 'Preview'){
+            return [pscustomobject]@{state='read-only-preview';currentProfileSha256=$before.hash;proposedProfileSha256=$desired.hash
+                changedSettings=@('SyncBaseURL','SyncExtraHeaders');cloudWrite=$false;nativeAcceptance=$false}
+        }
+        if($ExpectedProposedProfileSha256){
+            Assert-Sync ($ExpectedProposedProfileSha256 -cmatch '^[a-f0-9]{64}$' -and $desired.hash -ceq $ExpectedProposedProfileSha256)
         }
         $stage='TargetRecheck'
         $fresh=Read-SyncSnapshot $target $owned
@@ -233,7 +242,7 @@ function Invoke-SantaIntuneSyncProfile {
         Assert-Sync ($after.hash -ceq $desired.hash -and $after.scopeHash -ceq $before.scopeHash)
         $submission='PatchVerified'; $stage='ResultCheckpoint'
         $result=@{state='payload-readback-verified';configurationObjectId=$ExpectedConfigurationObjectId;profileSha256=$desired.hash
-            assignmentsChanged=$false;additionalProfileAllowed=$false;nativeAcceptance=$false}
+            assignmentsChanged=$false;additionalProfileAllowed=$false;nativeAcceptance=$false;verifiedAtUtc=[DateTimeOffset]::UtcNow.ToString('o')}
         Write-SyncRecord ($CheckpointPath+'.result.json') $result
         [pscustomobject]$result
     } catch {

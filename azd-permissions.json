@@ -14,16 +14,16 @@
       "feature": "pilot-enrollment-transport",
       "defaultEnabled": false,
       "scope": "One exact bound private pilot VM and one explicit serial/hardware UUID only",
-      "rationale": "Default Plan has no cloud calls. Explicit Create reuses read-only host attestation and one recipient-sealed enrollment worker; exclusive local intent precedes one bounded Run Command. Optional same-invocation Observe cannot create. Full Monitor profile is written owner-private without console credential exposure. No new scopes, grants, authentication, operator reset or MDM assignment.",
+      "rationale": "Default Plan has no cloud calls. Explicit Create, Revoke and Reissue reuse read-only host attestation and the bound one-device enrollment worker; exclusive local intent precedes one bounded Run Command. Optional same-invocation Observe cannot create. Full Monitor profile is written owner-private without console credential exposure. No new scopes, grants, authentication, operator reset or MDM assignment.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "experiments/server/PilotEnrollmentTransport.psm1",
-          "sha256": "eaee072836dce277596abf51af5f3d82a76512aa4349ba40ca27a31b6631c47c"
+          "sha256": "8c10444b01cb53ec348791bb8853d2c781b2ee944369db969caea5ba60d7460c"
         },
         {
           "path": "experiments/server/Invoke-SantaPilotEnrollment.ps1",
-          "sha256": "bd9603bc44cd4e8cd16a6f4588b279c3d789bb6d10bc2109f645578b56077558"
+          "sha256": "98a53293c5e0af35aa41a9c48a17c8d4826f868794cf7e34bfa34238a7cde5a4"
         },
         {
           "path": "experiments/server/PilotEnrollmentProfile.cs",
@@ -31,11 +31,11 @@
         },
         {
           "path": "experiments/server/pilot_enrollment_host.py",
-          "sha256": "a7f208f323100a20a5fe4e9a98c07a72f6ed95f4a1100817de705adec822fefb"
+          "sha256": "db27063ca492e2c50bd6b22548ae111bb5944e6baba859012666484ad65ac73f"
         },
         {
           "path": "experiments/server/pilot_enrollment.py",
-          "sha256": "8194305b0e6eb1f59845b00a2dff8e9327e972b4a50228c2024c43a746469513"
+          "sha256": "873f7904ae4d1d1cb0c89a7034dee43edcb143445b083812446d89c8bb12f2f3"
         },
         {
           "path": "experiments/server/SetupTransport.psm1",
@@ -746,11 +746,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "3b83794e323c5622abb7e8ce410a5f039f8edda603322702bc501820543a6c37",
+          "sha256": "e254abc48de37a279bcc1f6f326b3c9c8cf86ed6a9417a3959976f5048d712b3",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "5b1fab22768bde785523498196598ef203cb0b7953e223510c3c9e5153fb58bc",
+          "sha256": "7423a0bf5cf87c1dfff454229a365c36ef45b2011a90135eca190995a9455806",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -764,7 +764,7 @@
       "evidenceState": "code",
       "resource": "Microsoft Graph",
       "scope": "Exact existing owned configuration and unchanged static one-Mac pilot group/device in the selected tenant",
-      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
+      "rationale": "Default disabled. Inspect/Preview/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
       "permission": "DeviceManagementConfiguration.ReadWrite.All"
     },
     {
@@ -772,11 +772,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "3b83794e323c5622abb7e8ce410a5f039f8edda603322702bc501820543a6c37",
+          "sha256": "e254abc48de37a279bcc1f6f326b3c9c8cf86ed6a9417a3959976f5048d712b3",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "5b1fab22768bde785523498196598ef203cb0b7953e223510c3c9e5153fb58bc",
+          "sha256": "7423a0bf5cf87c1dfff454229a365c36ef45b2011a90135eca190995a9455806",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -790,7 +790,7 @@
       "evidenceState": "code",
       "resource": "Microsoft Graph",
       "scope": "Exact existing owned configuration and unchanged static one-Mac pilot group/device in the selected tenant",
-      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
+      "rationale": "Default disabled. Inspect/Preview/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
       "permission": "Group.Read.All"
     },
     {
@@ -798,11 +798,11 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "3b83794e323c5622abb7e8ce410a5f039f8edda603322702bc501820543a6c37",
+          "sha256": "e254abc48de37a279bcc1f6f326b3c9c8cf86ed6a9417a3959976f5048d712b3",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "5b1fab22768bde785523498196598ef203cb0b7953e223510c3c9e5153fb58bc",
+          "sha256": "7423a0bf5cf87c1dfff454229a365c36ef45b2011a90135eca190995a9455806",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
@@ -816,7 +816,7 @@
       "evidenceState": "code",
       "resource": "Microsoft Graph",
       "scope": "Exact existing owned configuration and unchanged static one-Mac pilot group/device in the selected tenant",
-      "rationale": "Default disabled. Inspect/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
+      "rationale": "Default disabled. Inspect/Preview/Observe are read-only; explicit Apply/Remove verify exact cached identity and scope, fresh current hash and exclusive intent before one no-retry PATCH. Apply requires source-reviewed provider material; Remove strips only the two sync keys from a verified Monitor baseline. No authentication, consent, profile creation or assignment mutation.",
       "permission": "Device.Read.All"
     }
   ],

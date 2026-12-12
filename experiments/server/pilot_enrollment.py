@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import string
 import stat
 import uuid
 from urllib.parse import urlsplit
@@ -30,9 +32,15 @@ def canonical(value):
 def validate(request):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
-    need(type(request) is dict and set(request) == {
-        'scope', 'nonce', 'deployment_sha256', 'origin', 'serial', 'hardware_uuid',
-        'operator_username', 'recipient_public_key', 'source_commit'})
+    need(type(request) is dict)
+    keys = {'scope', 'nonce', 'deployment_sha256', 'origin', 'serial', 'hardware_uuid',
+            'operator_username', 'recipient_public_key', 'source_commit'}
+    if 'action' in request:
+        need(request['action'] in ('revoke', 'reissue')
+             and isinstance(request.get('previous_sha256'), str)
+             and re.fullmatch('[0-9a-f]{64}', request['previous_sha256']))
+        keys.update(('action', 'previous_sha256'))
+    need(set(request) == keys)
     need(all(type(v) is str for v in request.values()) and request['scope'] == SCOPE)
     need(request['source_commit'] == SOURCE)
     need(re.fullmatch('[0-9a-f]{32}', request['nonce'])
@@ -152,7 +160,7 @@ def check_runtime(request):
                                         or WebAuthn.objects.filter(user=user).exists()))
 
 
-def projection(request):
+def projection(request, *, authority=False):
     _, _, _, _, MBU, Secret, Configuration, Enrollment, Machine, Rule = models()
     name = 'azd-santa-pilot-' + request['nonce']
     configuration = Configuration.objects.get(name=name)
@@ -160,18 +168,103 @@ def projection(request):
          and configuration.get_local_config() == {'ClientMode': 1}
          and not configuration.client_certificate_auth
          and configuration.allowed_path_regex == '' and configuration.blocked_path_regex == '')
-    need(not Rule.objects.filter(configuration=configuration).exists())
+    if not authority:
+        need(not Rule.objects.filter(configuration=configuration).exists())
     mbu = MBU.objects.get(name=name)
     enrollment = Enrollment.objects.get(configuration=configuration)
     secret = Secret.objects.get(pk=enrollment.secret_id)
     need(secret.meta_business_unit_id == mbu.pk and secret.serial_numbers == [request['serial']]
          and secret.udids == [str(uuid.UUID(request['hardware_uuid']))] and secret.quota == 1
-         and secret.revoked_at is None and secret.expired_at is None
+         and (authority or secret.revoked_at is None) and secret.expired_at is None
          and secret.request_count in (0, 1))
     machines = list(Machine.objects.filter(enrollment=enrollment).values('serial_number', 'hardware_uuid'))
     need(len(machines) <= 1 and all(m['serial_number'] == request['serial']
          and str(m['hardware_uuid']).upper() == request['hardware_uuid'] for m in machines))
     return configuration, enrollment, secret
+
+
+def token_digest(secret):
+    return hashlib.sha256(secret.encode('ascii')).hexdigest()
+
+
+def authority_projection(root, original_digest, expected):
+    need(isinstance(original_digest, str) and re.fullmatch('[a-f0-9]{64}', original_digest))
+    directory = private_directory(root / original_digest)
+    original = read_private(directory / 'request.json')
+    need('action' not in original and validate(original)[0] == original_digest
+         and all(original[key] == expected[key] for key in
+                 ('deployment_sha256', 'origin', 'serial', 'hardware_uuid', 'operator_username', 'source_commit')))
+    configuration, enrollment, secret = projection(original, authority=True)
+    original_envelope = read_private(directory / 'sealed.json')
+    validate_envelope(original_envelope, original, configuration.pk, enrollment.pk)
+    return configuration, enrollment, secret
+
+
+def observe_authority(request, root, folder):
+    proof = read_private(folder / 'authority.json')
+    configuration, enrollment, secret = authority_projection(root, proof['original_sha256'], request)
+    target_state = 'revoked' if request['action'] == 'revoke' else 'active'
+    need(proof == dict(original_sha256=proof['original_sha256'], configuration_id=configuration.pk,
+                      enrollment_id=enrollment.pk, state=target_state, credential_sha256=token_digest(secret.secret))
+         and (secret.revoked_at is not None) == (target_state == 'revoked'))
+    if target_state == 'revoked':
+        return dict(scope='santa-pilot-revocation-v1', context_sha256=validate(request)[0],
+                    configuration_id=configuration.pk, enrollment_id=enrollment.pk, revoked=True)
+    return validate_envelope(read_private(folder / 'sealed.json'), request, configuration.pk, enrollment.pk)
+
+
+def change_authority(request, root, folder, operation, digest):
+    previous_digest = request['previous_sha256']
+    previous = private_directory(root / previous_digest)
+    prior = read_private(previous / 'request.json')
+    need(validate(prior)[0] == previous_digest and all(prior[key] == request[key] for key in
+         ('deployment_sha256', 'origin', 'serial', 'hardware_uuid', 'operator_username', 'source_commit')))
+    if operation == 'observe':
+        need(read_private(previous / 'successor.json') == {'context_sha256': digest})
+        need(read_private(private_directory(folder) / 'request.json') == request)
+        return observe_authority(request, root, folder)
+
+    action = request['action']
+    previous_proof = read_private(previous / 'authority.json') if 'action' in prior else None
+    expected_state = 'active' if action == 'revoke' else 'revoked'
+    need((previous_proof is not None and previous_proof['state'] == expected_state)
+         or (previous_proof is None and action == 'revoke'))
+    original_digest = previous_proof['original_sha256'] if previous_proof else previous_digest
+    configuration, enrollment, selected = authority_projection(root, original_digest, request)
+    if previous_proof:
+        need(previous_proof['configuration_id'] == configuration.pk and previous_proof['enrollment_id'] == enrollment.pk)
+    # One successor per exact prior operation, even if the DB result is unknown.
+    # A stale or failed request requires inspection and never forks the chain.
+    write_new(previous / 'successor.json', {'context_sha256': digest})
+    sync_directory(previous)
+    folder.mkdir(mode=0o700)
+    sync_directory(root)
+    write_new(folder / 'request.json', request)
+    transaction, _, _, _, _, Secret, *_ = models()
+    with transaction.atomic():
+        secret = Secret.objects.select_for_update().get(pk=selected.pk)
+        need(secret.secret == selected.secret and secret.revoked_at == selected.revoked_at
+             and secret.expired_at is None and (secret.revoked_at is not None) == (expected_state == 'revoked'))
+        if previous_proof:
+            need(token_digest(secret.secret) == previous_proof['credential_sha256'])
+        if action == 'revoke':
+            from django.utils import timezone
+            secret.revoked_at = timezone.now()
+            changed = ['revoked_at']
+            state = 'revoked'
+        else:
+            secret.secret = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(64))
+            need(secret.secret != selected.secret)
+            secret.revoked_at = None
+            changed = ['secret', 'revoked_at']
+            state = 'active'
+            write_new(folder / 'sealed.json', seal(request, secret.secret, configuration.pk, enrollment.pk))
+        write_new(folder / 'authority.json', dict(original_sha256=original_digest,
+            configuration_id=configuration.pk, enrollment_id=enrollment.pk,
+            state=state, credential_sha256=token_digest(secret.secret)))
+        sync_directory(folder)
+        secret.save(update_fields=changed)
+    return observe_authority(request, root, folder)
 
 
 def run(request, checkpoint_root, operation):
@@ -181,7 +274,13 @@ def run(request, checkpoint_root, operation):
     root = private_directory(checkpoint_root)
     check_runtime(request)
     folder = root / digest
+    if 'action' in request:
+        return change_authority(request, root, folder, operation, digest)
     if operation == 'create':
+        for kind, value in (('device', request['hardware_uuid']), ('serial', request['serial'])):
+            identity_lock = root / (kind + '-' + hashlib.sha256(value.encode('ascii')).hexdigest())
+            write_new(identity_lock, {'context_sha256': digest})
+            sync_directory(root)
         folder.mkdir(mode=0o700)  # Exclusive durable attempt; do not replay.
         sync_directory(root)
         private_directory(folder)
@@ -192,7 +291,9 @@ def run(request, checkpoint_root, operation):
             need(not Configuration.objects.filter(name=name).exists()
                  and not MBU.objects.filter(name=name).exists()
                  and not Machine.objects.filter(hardware_uuid=uuid.UUID(request['hardware_uuid'])).exists()
-                 and not Machine.objects.filter(serial_number=request['serial']).exists())
+                 and not Machine.objects.filter(serial_number=request['serial']).exists()
+                 and not Secret.objects.filter(udids__contains=[str(uuid.UUID(request['hardware_uuid']))]).exists()
+                 and not Secret.objects.filter(serial_numbers__contains=[request['serial']]).exists())
             configuration = Configuration.objects.create(name=name, client_mode=Configuration.MONITOR_MODE)
             configuration.full_clean()
             mbu = MBU.objects.create(name=name)

@@ -3,7 +3,7 @@
 param([Parameter(Mandatory)][string]$DeploymentBindingPath,[Parameter(Mandatory)][string]$Account,
  [Parameter(Mandatory)][string]$Serial,[Parameter(Mandatory)][guid]$HardwareUuid,
  [Parameter(Mandatory)][string]$OperatorUsername,[Parameter(Mandatory)][string]$OperatorEmail,
- [Parameter(Mandatory)][string]$PrivateOutputPath,[ValidateSet('Plan','Create')][string]$Action='Plan',[switch]$ReadbackOnUnknown)
+ [Parameter(Mandatory)][string]$PrivateOutputPath,[ValidateSet('Plan','Create','Revoke','Reissue')][string]$Action='Plan',[string]$PriorIntentPath,[switch]$ReadbackOnUnknown)
 $ErrorActionPreference='Stop'
 try {
     Import-Module (Join-Path $PSScriptRoot 'PilotEnrollmentTransport.psm1') -Force

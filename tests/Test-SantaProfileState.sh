@@ -29,4 +29,32 @@ for key in santaRelatedText santaConfigurationPayload updatedInnerPayloadUuid sa
   grep -Fx "$key=unknown" <<< "$output" >/dev/null
 done
 if grep -E '=absent|=passed' <<< "$output" >/dev/null; then echo 'Failure fabricated absence or success' >&2; exit 1; fi
+printf '%s\n' 'com.northpolesec.santa 6E70B113-0DD0-4A3D-8A8B-43BC077071ED' > "$inventory"
+profiles_status=0
+function /usr/bin/plutil() { return 0; }
+fixture_token="$(printf 'A%.0s' {1..64})"
+function /usr/libexec/PlistBuddy() {
+  case "$2:$fixture_state" in
+    'Print :ClientMode:'*) printf '1\n' ;;
+    'Print :SyncBaseURL:present') printf 'https://sync.example.invalid/public/santa/sync/\n' ;;
+    'Print :SyncExtraHeaders:present') printf 'Dict { private }\n' ;;
+    'Print :SyncExtraHeaders:Zentral-Authorization:present') printf 'Bearer %s\n' "$fixture_token" ;;
+    'Print :SyncBaseURL:absent') printf 'Print: Entry, ":SyncBaseURL", Does Not Exist\n'; return 1 ;;
+    'Print :SyncExtraHeaders:absent') printf 'Print: Entry, ":SyncExtraHeaders", Does Not Exist\n'; return 1 ;;
+    *) return 2 ;;
+  esac
+}
+fixture_state=present
+output="$(source "$root/scripts/live-response/Get-SantaProfileState.sh")"
+grep -Fx 'managedSantaMode=monitor' <<< "$output" >/dev/null
+grep -Fx 'managedSyncState=present' <<< "$output" >/dev/null
+grep -Fx 'managedSyncOrigin=https://sync.example.invalid' <<< "$output" >/dev/null
+grep -Fx "managedCredentialFingerprint=$(printf '%s' "$fixture_token" | shasum -a 256 | cut -d' ' -f1)" <<< "$output" >/dev/null
+if grep -F "$fixture_token" <<< "$output" >/dev/null; then echo 'Credential leaked' >&2; exit 1; fi
+fixture_state=absent
+output="$(source "$root/scripts/live-response/Get-SantaProfileState.sh")"
+grep -Fx 'managedSyncState=absent' <<< "$output" >/dev/null
+fixture_state=error
+output="$(source "$root/scripts/live-response/Get-SantaProfileState.sh")"
+grep -Fx 'managedSyncState=unknown' <<< "$output" >/dev/null
 printf 'Profile state regressions passed (%s).\n' "$(uname -s)"

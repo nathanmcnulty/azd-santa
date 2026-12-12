@@ -57,7 +57,7 @@ function Invoke-SantaPilotEnrollment{
  param([Parameter(Mandatory)][hashtable]$Binding,[Parameter(Mandatory)][string]$Account,
   [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9]{8,32}$')][string]$Serial,
   [Parameter(Mandatory)][guid]$HardwareUuid,[Parameter(Mandatory)][string]$OperatorUsername,[Parameter(Mandatory)][string]$OperatorEmail,
-  [Parameter(Mandatory)][string]$PrivateOutputPath,[ValidateSet('Plan','Create')][string]$Action='Plan',[switch]$ReadbackOnUnknown)
+  [Parameter(Mandatory)][string]$PrivateOutputPath,[ValidateSet('Plan','Create','Revoke','Reissue')][string]$Action='Plan',[string]$PriorIntentPath,[switch]$ReadbackOnUnknown)
  $stage='Input'; $submission='NoCreateSubmitted'
  $request=$null;$profile=$null
  try{
@@ -68,6 +68,22 @@ function Invoke-SantaPilotEnrollment{
   $PrivateOutputPath=[IO.Path]::GetFullPath($PrivateOutputPath);$intent=$PrivateOutputPath+'.intent.json';$sealed=$PrivateOutputPath+'.sealed.json'
   foreach($p in @($PrivateOutputPath,$intent,$sealed)){& $script:files {param($v) Assert-SantaPrivateDestination $v} $p}
   if($Action -ceq 'Plan'){return @{scope='santa-pilot-enrollment-plan-v1';cloudWrite=$false;profileExported=$false}}
+  $lifecycle = $Action -cin @('Revoke','Reissue')
+  if ($lifecycle -ne [bool]$PriorIntentPath) { throw 'Revoke or Reissue requires the exact prior intent.' }
+  $previous = $null
+  if ($lifecycle) {
+   $inputPath = [IO.Path]::GetFullPath($PriorIntentPath)
+   & $script:files {param($p) Assert-SantaPrivatePathSyntax $p} $inputPath
+   $file = Get-Item -LiteralPath $inputPath
+   if ($file.PSIsContainer -or $file.Length -gt 32768 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Prior intent is not a bounded local file.'
+   }
+   $prior = Get-Content -LiteralPath $inputPath -Raw | ConvertFrom-Json -AsHashtable
+   if ($prior.scope -cne 'one-pilot-enrollment-attempt-v1' -or
+       $prior.context_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+       (Pilot-Hash (Pilot-Json $prior.request)) -cne $prior.context_sha256) { throw 'Prior attempt context differs.' }
+   $previous = $prior.context_sha256
+  }
   $bound=@{}+$Binding
   $bound.RemoteProgramSha256=(Get-FileHash (Join-Path $PSScriptRoot 'operator_setup_host.py')).Hash.ToLowerInvariant()
   $bound.SourceCommit=(Get-Content (Join-Path $PSScriptRoot 'zentral-source.lock.json') -Raw|ConvertFrom-Json).commit
@@ -80,6 +96,10 @@ function Invoke-SantaPilotEnrollment{
   $reader=${function:Pilot-Read}
   & $script:setup {param($r,$read) Assert-SantaSetupAzureTarget $r -ReadAzure $read} $request $reader
   $enrollment=[ordered]@{deployment_sha256=(Pilot-Hash (Pilot-Json $request.Binding));hardware_uuid=$HardwareUuid.ToString().ToUpperInvariant();nonce=[guid]::NewGuid().ToString('N');operator_username=$OperatorUsername;origin=$bound.Origin;recipient_public_key=$request.Recipient.PublicKeyBase64;scope='azd-santa-pilot-enrollment-v1';serial=$Serial;source_commit=$bound.SourceCommit}
+  if ($lifecycle) {
+   $enrollment.action = $Action.ToLowerInvariant()
+   $enrollment.previous_sha256 = $previous
+  }
   $digest=Pilot-Hash (Pilot-Json $enrollment)
   $stage='CachedIdentityRecheck'
   if(($context|ConvertTo-Json -Depth 16 -Compress) -cne ((Pilot-Read @('account','show','--subscription',$bound.SubscriptionId))|ConvertTo-Json -Depth 16 -Compress)){throw 'Selected account drift.'}
@@ -88,14 +108,24 @@ function Invoke-SantaPilotEnrollment{
   $stage='Create'; $submission='CreateMayHaveStarted'
   try{$envelope=Send-PilotEnrollment $request $enrollment create}catch{if(-not $ReadbackOnUnknown){throw};$stage='Observe';$envelope=Send-PilotEnrollment $request $enrollment observe}
   $stage='EnvelopeReadback'
+  if ($Action -ceq 'Revoke') {
+   $receipt = $envelope | ConvertFrom-Json -AsHashtable
+   if ($receipt.Count -ne 5 -or $receipt.scope -cne 'santa-pilot-revocation-v1' -or
+       $receipt.context_sha256 -cne $digest -or $receipt.revoked -isnot [bool] -or -not $receipt.revoked -or
+       $receipt.configuration_id -isnot [long] -or $receipt.configuration_id -lt 1 -or
+       $receipt.enrollment_id -isnot [long] -or $receipt.enrollment_id -lt 1) { throw 'Revocation readback differs.' }
+   $submission = 'CreateVerified'; $stage = 'PrivateExport'
+   & $script:files {param($p,$b) Write-SantaPrivateBytes $p $b} $PrivateOutputPath ([Text.Encoding]::UTF8.GetBytes($envelope))
+   return @{scope='santa-pilot-revocation-export-v1';revoked=$true;intentPath=$intent;receiptPath=$PrivateOutputPath;deviceDeliveryProven=$false}
+  }
   $profile=[SantaPilot.Profile]::Receive($envelope,$digest,$request.Recipient.KeyId,$request.Recipient.Key,$baseline,$bound.Origin)
   $submission='CreateVerified'; $stage='PrivateExport'
   & $script:files {param($p,$b) Write-SantaPrivateBytes $p $b} $sealed ([Text.Encoding]::UTF8.GetBytes($envelope))
   & $script:files {param($p,$b) Write-SantaPrivateBytes $p $b} $PrivateOutputPath $profile
-  @{scope='santa-pilot-enrollment-export-v1';profileExported=$true;privateOutputPath=$PrivateOutputPath;deviceDeliveryProven=$false;monitor=$true}
+  @{scope='santa-pilot-enrollment-export-v1';profileExported=$true;privateOutputPath=$PrivateOutputPath;intentPath=$intent;deviceDeliveryProven=$false;monitor=$true}
  } catch {
   $guidance = if ($submission -eq 'NoCreateSubmitted') { 'Check the named stage. Preserve any existing checkpoint.' }
-      else { 'Preserve the local intent and any ciphertext. Do not replay Create.' }
+      else { 'Preserve the local intent and any ciphertext. Do not replay the write.' }
   throw "SantaEnrollment.${stage}.${submission}: $guidance"
  }
  finally{if($profile){[Array]::Clear($profile,0,$profile.Length)};if($request){$request.Recipient.Key.Dispose()}}
