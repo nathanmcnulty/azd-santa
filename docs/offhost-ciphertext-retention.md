@@ -595,6 +595,9 @@ that the daemon has no containers. Keep the attempt after a timeout or
 unverified reply. Docker may have received the archive, so inspect the same
 isolated daemon before taking further action. When the loader observes a
 failure, `failure.json` records the last Docker step and a bounded reason.
+If the host cannot find `/usr/bin/docker`, the reason is `docker-cli-unavailable`.
+Preserve the attempt journal. The loader does not retry or replay the load.
+Verify-only mode does not require Docker.
 When the backup pins the OCI manifest or index ID, the loader requires a containerd
 image store before sending the archive to Docker. Legacy stores register
 that archive under its configuration digest.
