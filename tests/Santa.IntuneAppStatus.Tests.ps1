@@ -85,6 +85,7 @@ Describe 'Intune app status readback' {
         $result.observation.installState | Should -Be 1
         $result.observation.version | Should -BeExactly '2026.8'
         $result.observation.providerTimestamp | Should -BeExactly '2026-12-12T10:34:25'
+        $result.observation.freshness | Should -BeExactly 'unknown-no-offset'
         @($calls | Where-Object { $_ -like 'POST *' }).Count | Should -Be 1
     }
 
@@ -113,13 +114,38 @@ Describe 'Intune app status readback' {
         @{Scenario='duplicate device rows'; Error='*multiple rows*'}
         @{Scenario='a row for a different app'; Error='*different application*'}
         @{Scenario='an invalid timestamp'; Error='*unrecognized status*'}
+        @{Scenario='an impossible calendar date'; Error='*invalid provider calendar timestamp*'}
     ) {
         switch ($Scenario) {
             'an incomplete page' { $report.TotalRowCount=21 }
             'duplicate device rows' { $report.TotalRowCount=2; $report.Values=@($row,$row) }
             'a row for a different app' { $report['Values'][0][0]='99999999-9999-4999-8999-999999999999' }
             'an invalid timestamp' { $report['Values'][0][5]='2026' }
+            'an impossible calendar date' { $report['Values'][0][5]='2026-02-30T10:34:25Z' }
         }
         { & $scriptPath @settings } | Should -Throw $Error
+    }
+
+    It 'labels report timing <Expected>' -ForEach @(
+        @{OffsetHours=1; AssignmentAction='assigned-staged'; Expected='future'}
+        @{OffsetHours=-25; AssignmentAction='assigned-staged'; Expected='stale'}
+        @{OffsetHours=-1; AssignmentAction='verified-existing'; Expected='unknown-assignment-timing'}
+        @{OffsetHours=-3; AssignmentAction='assigned-staged'; Expected='unknown-assignment-timing'}
+        @{OffsetHours=-1; AssignmentAction='assigned-staged'; Expected='recent-after-assignment-receipt'}
+    ) {
+        $receiptPath = Join-Path $stateFolder 'santa-intune-package-receipt.json'
+        $original = Get-Content -Raw $receiptPath
+        try {
+            $receipt = $original | ConvertFrom-Json -AsHashtable -DateKind String
+            $now = [DateTimeOffset]::UtcNow
+            $receipt.action = $AssignmentAction
+            $receipt.appliedAt = $now.AddHours(-2).ToString('o')
+            $receipt | ConvertTo-Json -Depth 8 | Set-Content $receiptPath
+            $timestamp = $now.AddHours($OffsetHours).ToString('o')
+            $report['Values'][0][5] = $timestamp
+            $result = & $scriptPath @settings
+            $result.observation.providerTimestamp | Should -BeExactly $timestamp
+            $result.observation.freshness | Should -BeExactly $Expected
+        } finally { [IO.File]::WriteAllText($receiptPath, $original) }
     }
 }

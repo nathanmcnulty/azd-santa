@@ -110,8 +110,18 @@ $response = Invoke-MgGraphRequest -Method POST -Uri 'https://graph.microsoft.com
 try {
     $length = $response.Content.Headers.ContentLength
     if ($length -gt 1MB) { throw 'The app report exceeded the response limit.' }
-    $content = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-    if ([Text.Encoding]::UTF8.GetByteCount($content) -gt 1MB) { throw 'The app report exceeded the response limit.' }
+    $stream = $response.Content.ReadAsStream()
+    try {
+        $buffer = [byte[]]::new(1MB + 1)
+        $count = 0
+        while ($count -lt $buffer.Length) {
+            $read = $stream.Read($buffer, $count, $buffer.Length - $count)
+            if ($read -eq 0) { break }
+            $count += $read
+        }
+        if ($count -gt 1MB) { throw 'The app report exceeded the response limit.' }
+        $content = [Text.UTF8Encoding]::new($false, $true).GetString($buffer, 0, $count)
+    } finally { $stream.Dispose() }
     $report = ConvertFrom-Json -InputObject $content -AsHashtable -DateKind String
 } finally { $response.Dispose() }
 
@@ -135,6 +145,7 @@ $matched = @(
     }
 )
 if ($matched.Count -gt 1) { throw 'Intune returned multiple rows for the recorded device.' }
+$now = [DateTimeOffset]::UtcNow
 $observation = if ($matched.Count -eq 1) {
     $row = $matched[0]
     if (($row.InstallState -isnot [int] -and $row.InstallState -isnot [long]) -or
@@ -142,13 +153,31 @@ $observation = if ($matched.Count -eq 1) {
         $row.LastModifiedDateTime -isnot [string] -or $row.LastModifiedDateTime -cnotmatch '\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})?\z') {
         throw 'Intune returned an unrecognized status, version, or timestamp.'
     }
-    [ordered]@{ installState = $row.InstallState; version = $row.AppVersion; providerTimestamp = $row.LastModifiedDateTime }
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $dateStyle = [Globalization.DateTimeStyles]::AssumeUniversal
+    $providerTime = [DateTimeOffset]::MinValue
+    # Parse the calendar date even for zone-less values. Only compare instants
+    # when the provider supplied an explicit offset.
+    if (-not [DateTimeOffset]::TryParse($row.LastModifiedDateTime, $culture, $dateStyle, [ref]$providerTime)) {
+        throw 'Intune returned an invalid provider calendar timestamp.'
+    }
+    $receiptTime = [DateTimeOffset]::MinValue
+    $hasAssignmentReceiptTime = $receipt.action -cin @('uploaded','assigned-staged') -and
+        $receipt.appliedAt -is [string] -and $receipt.appliedAt -cmatch '(?:Z|[+-]\d{2}:\d{2})$' -and
+        [DateTimeOffset]::TryParse($receipt.appliedAt, $culture, $dateStyle, [ref]$receiptTime) -and $receiptTime -le $now
+    $freshness = if ($row.LastModifiedDateTime -cnotmatch '(?:Z|[+-]\d{2}:\d{2})$') { 'unknown-no-offset' }
+        elseif ($providerTime -gt $now) { 'future' }
+        elseif ($providerTime -lt $now.AddHours(-24)) { 'stale' }
+        elseif (-not $hasAssignmentReceiptTime -or $providerTime -lt $receiptTime) { 'unknown-assignment-timing' }
+        else { 'recent-after-assignment-receipt' }
+    [ordered]@{ installState = $row.InstallState; version = $row.AppVersion
+        providerTimestamp = $row.LastModifiedDateTime; freshness = $freshness }
 }
 [pscustomobject]@{
     state = if ($observation) { 'reported' } else { 'awaiting-report' }
     environment = $EnvironmentName
     deviceName = $deviceName
     release = $lock.release.tag
-    observedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+    observedAtUtc = $now.ToString('o')
     observation = $observation
 }

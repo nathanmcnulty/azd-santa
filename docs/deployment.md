@@ -288,7 +288,11 @@ Use the existing Intune app and managed-device read scopes plus group and
 device reads. The command does not sign in or create an export job.
 `awaiting-report` means Intune has no row for that exact enrollment. A
 `reported` result includes Intune's numeric install state, version and raw
-timestamp. Use the native Mac health check separately.
+timestamp. A row is recent after the assignment receipt only when its
+explicit-offset timestamp falls within 24 hours and follows a receipt for
+a newly written assignment. A timestamp without an offset or a receipt
+from verification alone leaves freshness unknown. Use the native Mac
+health check separately.
 
 For a sync pilot, select one provider. Workshop supplies the hosted backend
 and requires a qualified tenant-generated configuration. The separately
