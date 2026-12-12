@@ -58,6 +58,7 @@ try {
         $stagedProfilesReceipt = Join-Path $receiptRoot 'santa-intune-profiles-stage.json'
         if ($stagePilot -or $deployStagedPilot) {
             $key = "azd-santa-$(([guid]$tenantId).ToString('D'))-$(([guid]$pilotGroupId).ToString('D'))"
+            if ($IsWindows) { $key = 'Global\' + $key }
             $pilotLock = [Threading.Mutex]::new($false, $key)
             try { $lockHeld = $pilotLock.WaitOne(0) }
             catch [Threading.AbandonedMutexException] { $lockHeld = $true }

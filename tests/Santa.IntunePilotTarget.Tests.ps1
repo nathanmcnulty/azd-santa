@@ -582,6 +582,7 @@ Describe 'Intune pilot exact target enumeration' {
 
 Describe 'azd group pilot phases' {
     It 'dispatches <Scenario> with the expected assignment boundary' -ForEach @(
+        @{ Scenario = 'overlapping rollout'; Phase = 'stage'; Ready = $false; Expected = '' }
         @{ Scenario = 'stage'; Phase = 'stage'; Ready = $false; Expected = 'profiles:stage,package:stage' }
         @{ Scenario = 'deployment awaiting profile status'; Phase = 'deploy'; Ready = $false; Expected = 'package:verify,profiles:deploy,status:read' }
         @{ Scenario = 'deployment with profile readiness'; Phase = 'deploy'; Ready = $true; Expected = 'package:verify,profiles:deploy,status:read,package:deploy' }
@@ -636,7 +637,36 @@ $trace.Add('status:read')
                 $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
                 [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process')
             }
-            & (Join-Path $hooks 'Post-Provision.ps1') -WarningAction SilentlyContinue | Out-Null
+            $hook = Join-Path $hooks 'Post-Provision.ps1'
+            if ($Scenario -eq 'overlapping rollout') {
+                $key = "azd-santa-$($settings.AZURE_TENANT_ID)-$($settings.AZD_SANTA_PILOT_GROUP_ID)"
+                if ($IsWindows) { $key = 'Global\' + $key }
+                $entered = [Threading.ManualResetEventSlim]::new()
+                $release = [Threading.ManualResetEventSlim]::new()
+                $holder = [PowerShell]::Create()
+                $null = $holder.AddScript({
+                    param($Key,$Entered,$Release)
+                    $mutex = [Threading.Mutex]::new($false, $Key)
+                    try {
+                        if (-not $mutex.WaitOne(0)) { throw 'Fixture lock is already held.' }
+                        try { $Entered.Set(); $null = $Release.Wait(15000) }
+                        finally { $mutex.ReleaseMutex() }
+                    } finally { $mutex.Dispose() }
+                }).AddArgument($key).AddArgument($entered).AddArgument($release)
+                $pending = $holder.BeginInvoke()
+                try {
+                    $entered.Wait(5000) | Should -BeTrue
+                    { & $hook } | Should -Throw '*Another azd operation*'
+                } finally {
+                    $release.Set()
+                    $null = $holder.EndInvoke($pending)
+                    $holder.Dispose()
+                    $entered.Dispose()
+                    $release.Dispose()
+                }
+            } else {
+                & $hook -WarningAction SilentlyContinue | Out-Null
+            }
             ($trace -join ',') | Should -BeExactly $Expected
         } finally {
             foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }

@@ -282,8 +282,14 @@ If its committed package already matches, rerun stage to read it back. If
 Intune still shows uncommitted content and its outcome is uncertain, preserve
 the object ID and status. A separately approved Intune admin can remove that
 exact unassigned app and rerun stage. Leave any assigned, shared, or uncertain
-object in place. Do not edit the stage receipt to point to another object
-or run two rollout operations for the same group from different hosts.
+object in place. Do not edit the stage receipt to point to another object.
+
+Run one rollout at a time for the pilot group across hosts and sign-in
+sessions. Keep group membership and existing assignments stable during
+rollout. The hook uses a named lock on the operator host, including across
+Windows sign-in sessions. Intune reads and writes are separate requests.
+The hook rechecks target and assignment state before each write, so stop
+the rollout before making tenant changes in another session or tool.
 
 ## Offline preparation and optional azd lifecycle
 
