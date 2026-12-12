@@ -240,7 +240,7 @@ function Test-SantaPilotAssignment {
 
 function Test-SantaIntuneProfileReport {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][psobject] $State)
+    param([Parameter(Mandatory)][psobject] $State, [switch] $GroupScoped)
     $manifest = Get-ProfileManifest
     $lock = Get-SantaLock
     $failures = [System.Collections.Generic.List[string]]::new()
@@ -257,6 +257,7 @@ function Test-SantaIntuneProfileReport {
     }
 
     $pilotGroupId = [string] $State.pilotGroup.id
+    $groupSuffix = if ($GroupScoped) { " [$(([guid]$pilotGroupId).ToString('D'))]" } else { '' }
     $pilotDeviceBound = (
         [string] $State.pilotGroup.memberId -ceq [string] $State.pilotDevice.entraObjectId -and
         -not [string]::IsNullOrWhiteSpace([string] $State.pilotDevice.aadDeviceId) -and
@@ -277,7 +278,8 @@ function Test-SantaIntuneProfileReport {
         }
         $statusProfile = $profileMatches[0]
         $expectedName = "Santa $($lock.release.tag) - $($spec.id)"
-        $expectedDescription = "[azd-santa:$($lock.release.tag):$($spec.id)] Template-owned Intune profile."
+        $expectedName += $groupSuffix
+        $expectedDescription = "[azd-santa:$($lock.release.tag):$($spec.id)]$groupSuffix Template-owned Intune profile."
         if ([string] $statusProfile.displayName -cne $expectedName -or [string] $statusProfile.description -cne $expectedDescription) {
             $failures.Add("profile:$($spec.id):ownership")
             $assignmentProven = $false

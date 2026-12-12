@@ -225,6 +225,55 @@ Keep the closeout decision and supporting evidence with the private receipts.
 This guide supplies no automated deletion or app uninstall commands and grants
 no additional authority.
 
+## Stage and deploy a pilot group with azd
+
+Use a dedicated, existing Entra static device security group for this pilot.
+The group can be empty during staging. Select the intended Intune tenant,
+delegated operator, group ID and exact group and device names. The staged
+objects are named for the group so they can coexist with the earlier pilot.
+
+From the template root, set these values in the selected azd environment.
+Replace the values in angle brackets with the approved selections.
+
+```powershell
+azd env set AZD_SANTA_PILOT_GROUP_ID '<group-guid>'
+azd env set AZD_SANTA_PILOT_GROUP_NAME '<exact-group-display-name>'
+azd env set AZD_SANTA_INTUNE_DEVICE_NAME '<exact-enrolled-device-name>'
+azd env set AZD_SANTA_INTUNE_ACCOUNT '<delegated-operator-upn>'
+azd env set AZD_SANTA_ORGANIZATION '<organization>'
+azd env set AZD_SANTA_PILOT_PHASE stage
+azd up
+```
+
+Staging creates or verifies the five unassigned Monitor profiles and the
+pinned, unassigned Intune PKG app. Leave the legacy deployment and health
+publication flags disabled in this phase. Stage receipts in
+`.azure/<environment>/` record object IDs and have separate filenames from
+deployment and readiness receipts. Staging creates the root resource group
+and provisions Intune objects without assigning anything to devices.
+
+After enrollment, add only the selected Mac to the group. Switch the same
+azd environment to deployment and run it again.
+
+```powershell
+azd env set AZD_SANTA_PILOT_PHASE deploy
+azd up
+```
+
+The hook verifies the one-device target, assigns the group-scoped profiles,
+and reads exact-device status. The app stays unassigned while readiness is
+unproven. Review the status and rerun `azd up` after the device checks in.
+The publisher rechecks current enrollment and the fresh report before
+assigning the already uploaded app. Keep the standalone quickstart for
+operators using Intune without an azd environment.
+
+For a sync pilot, select one provider. Workshop supplies the hosted backend
+and requires a qualified tenant-generated configuration. The separately
+provisioned Azure Zentral project is the self-hosted alternative. See the
+[sync qualification steps](sync-profiles.md) before attaching either
+provider to this pilot. Compare Intune delivery with native health and the
+selected provider's last sync before treating monitoring as operational.
+
 ## Offline preparation and optional azd lifecycle
 
 AZD provisions one tagged, otherwise empty resource group for its subscription

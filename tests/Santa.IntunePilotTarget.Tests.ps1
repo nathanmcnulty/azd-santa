@@ -70,6 +70,7 @@ Describe 'Intune pilot exact target enumeration' {
 
     BeforeEach {
         $publisherGraph = $null
+        $status | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $statusPath
         $requests = [System.Collections.Generic.List[string]]::new()
         $member = [pscustomobject]@{
             '@odata.type' = '#microsoft.graph.device'
@@ -286,6 +287,32 @@ Describe 'Intune pilot exact target enumeration' {
             }
         }
 
+        It 'creates five group-scoped profiles with no membership read or assignment' {
+            $writes = [System.Collections.Generic.List[object]]::new()
+            $publisherGraph = {
+                param($Method, $Uri, $Body)
+                switch -Regex ("$Method $Uri") {
+                    '^GET .*/deviceConfigurations\?' { return [pscustomobject]@{ value = @() } }
+                    '^POST .*/deviceConfigurations$' {
+                        $profile = ConvertFrom-Json $Body
+                        $writes.Add($profile)
+                        $profile | Add-Member NoteProperty id ([guid]::NewGuid().ToString('D'))
+                        return $profile
+                    }
+                    '^GET .*/assignments$' { return [pscustomobject]@{ value = @() } }
+                    default { throw "Unexpected staging request $Method $Uri" }
+                }
+            }
+            $receipt = & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName -StageOnly | ConvertFrom-Json
+            $receipt.profiles.Count | Should -Be 5
+            $writes.Count | Should -Be 5
+            foreach ($profile in $receipt.profiles) {
+                $profile.displayName.EndsWith("[$($status.pilotGroup.id)]") | Should -BeTrue
+                $profile.assignmentGroupId | Should -BeNullOrEmpty
+            }
+            ($requests -join ' ') | Should -Not -Match '/members|/assign(?: |$)'
+        }
+
         Context 'Package publisher' {
             BeforeAll {
                 # Small, isolated test package with a matching test lock and receipt.
@@ -325,6 +352,9 @@ Describe 'Intune pilot exact target enumeration' {
                 @{ Stage = 'new'; Scenario = 'continuation' }
                 @{ Stage = 'new'; Scenario = 'string count' }
                 @{ Stage = 'new'; Scenario = 'valid'; Action = 'uploaded' }
+                @{ Stage = 'new'; Scenario = 'stage'; Action = 'staged-unassigned' }
+                @{ Stage = 'published'; Scenario = 'stage'; Action = 'verified-unassigned' }
+                @{ Stage = 'published'; Scenario = 'attach'; Action = 'assigned-staged' }
                 @{ Stage = 'new'; Scenario = 'replaced bytes'; Failure = '*no longer match the release lock*' }
             ) {
                 $capture = @{}
@@ -336,6 +366,21 @@ Describe 'Intune pilot exact target enumeration' {
                     notes = "azd-santa; release=$($testLock.release.tag); sha256=$($testLock.package.sha256)"
                     primaryBundleId = $testLock.package.bundleIdentifier; primaryBundleVersion = $testLock.package.bundleShortVersion
                     committedContentVersion = '1'; publishingState = 'published'; isAssigned = $false
+                }
+                $scoped = $Scenario -in @('stage','attach')
+                if ($scoped) {
+                    $ownedApp.displayName += " [$($status.pilotGroup.id)]"
+                    $ownedApp.notes += "; group=$($status.pilotGroup.id)"
+                    $page.value = @()
+                }
+                if ($Scenario -eq 'attach') {
+                    $scopedStatus = $status | ConvertTo-Json -Depth 30 | ConvertFrom-Json -DateKind String
+                    foreach ($profile in $scopedStatus.profiles) {
+                        $suffix = " [$($status.pilotGroup.id)]"
+                        $profile.displayName += $suffix
+                        $profile.description = $profile.description.Replace('] Template-owned', "]$suffix Template-owned")
+                    }
+                    $scopedStatus | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $statusPath
                 }
                 $uploaded = [pscustomobject]@{ id = 'file'; name = $testLock.package.assetName; size = $testBytes.Length; uploadState = 'commitFileSuccess' }
                 if ($Stage -eq 'uncommitted') {
@@ -380,7 +425,7 @@ Describe 'Intune pilot exact target enumeration' {
                         '^PATCH .*/mobileApps/app$' { $ownedApp.committedContentVersion = '1'; return }
                         '^POST .*/app/assignments$' { $capture.assigned = $true; return }
                         '^GET .*/app/assignments$' {
-                            if ($Stage -eq 'uncommitted' -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
+                            if (($Stage -eq 'uncommitted' -or $Scenario -eq 'attach') -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
                             return $page
                         }
                         default { throw "Unexpected request $Method $Uri" }
@@ -388,10 +433,25 @@ Describe 'Intune pilot exact target enumeration' {
                 }
                 $run = {
                     & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName `
-                        -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath
+                        -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath `
+                        -StageOnly:($Scenario -eq 'stage') -GroupScoped:($Scenario -eq 'attach')
                 }
                 Push-Location $sandbox
                 try {
+                    if ($scoped) {
+                        $receipt = & $run | ConvertFrom-Json
+                        $receipt.action | Should -Be $Action
+                        if ($Scenario -eq 'stage') {
+                            $receipt.assignment | Should -BeNullOrEmpty
+                            $capture.assigned | Should -BeNullOrEmpty
+                            ($requests -join ' ') | Should -Not -Match '/members|/managedDevices'
+                            if ($Stage -eq 'new') { $capture.commit | Should -Not -BeNullOrEmpty }
+                        } else {
+                            $receipt.assignment.groupId | Should -Be $status.pilotGroup.id
+                            $capture.commit | Should -BeNullOrEmpty
+                        }
+                        return
+                    }
                     if (-not $Action) {
                         { & $run } | Should -Throw ($Failure ?? '*Assignment inventory*')
                         Test-Path $publish.ReceiptPath | Should -BeFalse
@@ -419,6 +479,70 @@ Describe 'Intune pilot exact target enumeration' {
                     }
                 } finally { Pop-Location }
             }
+        }
+    }
+}
+
+Describe 'azd group pilot phases' {
+    It 'dispatches <Scenario> with the expected assignment boundary' -ForEach @(
+        @{ Scenario = 'stage'; Phase = 'stage'; Ready = $false; Expected = 'profiles:stage,package:stage' }
+        @{ Scenario = 'deployment awaiting profile status'; Phase = 'deploy'; Ready = $false; Expected = 'profiles:deploy,status:read' }
+        @{ Scenario = 'deployment with profile readiness'; Phase = 'deploy'; Ready = $true; Expected = 'profiles:deploy,status:read,package:deploy' }
+    ) {
+        $hookRoot = Join-Path $TestDrive 'hook'
+        $hooks = Join-Path $hookRoot 'scripts'
+        New-Item -ItemType Directory $hooks,(Join-Path $hookRoot 'package') -Force | Out-Null
+        $repo = Split-Path -Parent $PSScriptRoot
+        Copy-Item (Join-Path $repo 'scripts/Post-Provision.ps1') $hooks
+        Copy-Item (Join-Path $repo 'package/santa.lock.json') (Join-Path $hookRoot 'package')
+        @'
+[CmdletBinding(SupportsShouldProcess)]
+param($TenantId,$PilotGroupId,$ExpectedGroupDisplayName,$ExpectedDeviceName,$ExpectedAccount,$Organization,
+    $ReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$AllowProfileUpdate,[switch]$Apply)
+if (-not $Apply -or ($StageOnly -eq $GroupScoped)) { throw 'Incorrect profile invocation.' }
+$trace.Add($(if ($StageOnly) { 'profiles:stage' } else { 'profiles:deploy' }))
+'@ | Set-Content (Join-Path $hooks 'Invoke-SantaIntuneProfiles.ps1')
+        @'
+[CmdletBinding(SupportsShouldProcess)]
+param($TenantId,$PilotGroupId,$ExpectedPilotGroupName,$ExpectedDeviceName,$ExpectedAccount,$ReceiptPath,
+    $PackagePath,$PackageVerificationReceiptPath,$ProfileStatusPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$Apply)
+if (-not $Apply -or ($StageOnly -eq $GroupScoped)) { throw 'Incorrect package invocation.' }
+$trace.Add($(if ($StageOnly) { 'package:stage' } else { 'package:deploy' }))
+'@ | Set-Content (Join-Path $hooks 'Invoke-SantaIntunePackage.ps1')
+        @'
+param($TenantId,$ExpectedAccount,$ExpectedDeviceName,$ReceiptPath,$OutputPath,[switch]$GroupScoped)
+if (-not $GroupScoped) { throw 'Incorrect status invocation.' }
+$trace.Add('status:read')
+[pscustomobject]@{ summary = [pscustomobject]@{ deliveryReadiness = $ready } }
+'@ | Set-Content (Join-Path $hooks 'Get-SantaIntuneProfileStatus.ps1')
+        function azd { return 'null' }
+        $trace = [System.Collections.Generic.List[string]]::new()
+        $settings = @{
+            AZD_SANTA_PILOT_PHASE = $Phase
+            AZURE_TENANT_ID = '11111111-1111-4111-8111-111111111111'
+            AZURE_ENV_NAME = 'test'
+            AZD_SANTA_PILOT_GROUP_ID = '22222222-2222-4222-8222-222222222222'
+            AZD_SANTA_PILOT_GROUP_NAME = 'Santa fixtures'
+            AZD_SANTA_INTUNE_DEVICE_NAME = 'santa'
+            AZD_SANTA_INTUNE_ACCOUNT = 'fixture@example.invalid'
+            AZD_SANTA_ORGANIZATION = 'Fixture'
+            AZD_SANTA_DEPLOY_INTUNE_PROFILES = 'false'
+            AZD_SANTA_DEPLOY_INTUNE_PACKAGE = 'false'
+            AZD_SANTA_DEPLOY_INTUNE_HEALTH_SCRIPT = 'false'
+            AZD_SANTA_PUBLISH_LIVE_RESPONSE_LIBRARY = 'false'
+            AZD_SANTA_RUN_LIVE_RESPONSE_HEALTH = 'false'
+            AZD_SANTA_ALLOW_PROFILE_UPDATE = 'false'
+        }
+        $saved = @{}
+        try {
+            foreach ($key in $settings.Keys) {
+                $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+                [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process')
+            }
+            & (Join-Path $hooks 'Post-Provision.ps1') -WarningAction SilentlyContinue | Out-Null
+            ($trace -join ',') | Should -BeExactly $Expected
+        } finally {
+            foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process') }
         }
     }
 }

@@ -4,6 +4,11 @@ Azure Developer CLI template for preparing and, in later authorized phases, depl
 
 ## Run the one-device Intune Monitor pilot
 
+Use [`azd up` to stage and deploy the pilot group](docs/deployment.md#stage-and-deploy-a-pilot-group-with-azd).
+Stage the Monitor profiles and Intune app before enrollment. Once the dedicated
+Mac joins the group, deploy through the same azd environment. The app assignment
+follows verified prerequisite profile delivery.
+
 If you already have Intune and one enrolled pilot Mac,
 [verify and extract the supplied pilot kit ZIP](docs/deployment.md#verify-and-extract-the-pilot-kit),
 then open `START-HERE.md` and run the pilot from the extracted folder.
