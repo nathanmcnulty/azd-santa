@@ -26,19 +26,43 @@ the older admission source SHA-256
 `937ef10433eeb3bf901aaf5b87aaddf37b73b9c4c135a927cb6f9f5e1a0c5235`;
 it is not acceptance of the newer fenced protocol.
 
-## Fenced follow-up
+## Fenced qualification
 
-The current harness binds admission SHA-256
-`ebe2abef0cb9786f677a08dacf96b27acd944fcdd4e1465afa5c74701249629b`
-from frozen product commit `f4324804c5aad6d58e70bc186850d78f3f1f6982`.
-The current operator guard is SHA-256
-`759206c03387e3166878623a9456d3b8d42a12149f706e4707968cf9377e6a43`, including the default-off fresh HTTPS settings hook. Earlier source
-used `0d5eb3b850b58c4f6092206734114fdbf931e965cb6b448feb60a4068aee4b8d`; this source refresh is not a new actual Redis or built-image result.
-Its new receipt scope is `disposable-redis-admission-fenced-lua-v2`, requiring a
-new evidence directory and new actual run. The original historical27 receipt
-must not be updated or represented as fenced acceptance.
+### Current sources and hosted result, 2026-12-02
 
-All prior27 observation families remain, adapted to fenced reconciliation.
+[GitHub Actions run 46840811857](https://github.com/nathanmcnulty/azd-santa/actions/runs/46840811857)
+on a push to `main` checked out `35cc4d4d5c31a58cf2d36460e78541229c79348f`.
+[Job 143320655923](https://github.com/nathanmcnulty/azd-santa/actions/runs/46840811857/job/143320655923)
+passed the disposable Redis Lua suite and the driver's success receipt validation.
+The log confirms upload of `santa-disposable-redis-lua-46840811857-1`
+(artifact ID `15584466483`, 1,273 bytes). Retention was three days.
+The receipt contents were not independently re-read.
+
+These six files match byte for byte between that checkout and the reviewed
+`main` commit `2fa7f77c7e54d01ea33534c3ee44d96eda47d358`.
+
+- `.github/workflows/qualify-redis-lua.yml`
+- `scripts/ci/qualify_redis.py`
+- `experiments/server/test_admission_redis_live.py`
+- `experiments/server/santa_admission.py`
+- `experiments/server/operator_mfa.py`
+- `experiments/server/dependency-images.lock.json`
+
+The harness SHA-256 is
+`8f10b4aebbd52aaf2eae61e813dd42e716ea6e3f219d7c111b64879d461b1eb6`.
+It pins admission SHA-256
+`20b0a79508fbbca37b8c59e85f0e08033288835387eba03eb6d410bcb7986613`
+and operator SHA-256
+`a8f2fa5162ea063d96d7018143ef7e717f687c747b43abaac51b1010b0aa1bac`.
+
+The harness emits `disposable-redis-admission-fenced-lua-v2`. For that scope,
+the driver requires exactly 37 unique observation names and checks the source
+hashes, container ID and image ID. The count follows from the successful gate.
+The 2026-11-07 receipt with 27 observations covers only the unfenced cases.
+
+### Fenced cases
+
+The fenced suite adapts the original 27 observation families.
 Ten additional observations cover readonly generation/occupancy, expected to
 target CAS, same-target replay with a new live permit, stale transitions,
 discarded-reply observation/idempotent retry, exact budget preservation, invalid
@@ -52,16 +76,21 @@ response is deliberately not interpreted; no fake success is substituted.
 
 Source/offline checks alone do not establish actual Lua execution. They also do
 not prove host PID/container/PostgreSQL quiescence, supervisor locking, timeout
-handling or safe production recovery. Actual selected Lua evidence follows.
+handling or safe production recovery.
 
 ### Selected hosted Redis result, 2026-11-14
 
 [Run 43637751447](https://github.com/nathanmcnulty/azd-santa/actions/runs/43637751447)
-passed all37 observation families on an isolated hosted Linux runner. The
-downloaded success receipt was independently checked against all three current
-source files. Harness SHA-256 was
-`9e727cb39593e36e529c76e2f722ddf4e1971c3acd8368966274656ce493b00c`;
-admission/operator hashes are the pins above. The checked-out merge commit was
+passed all 37 observation families on an isolated hosted Linux runner. The
+downloaded success receipt was independently checked at the time against
+these November sources.
+
+- Harness SHA-256 `9e727cb39593e36e529c76e2f722ddf4e1971c3acd8368966274656ce493b00c`
+- Admission SHA-256 `ebe2abef0cb9786f677a08dacf96b27acd944fcdd4e1465afa5c74701249629b`
+  from frozen product commit `f4324804c5aad6d58e70bc186850d78f3f1f6982`
+- Operator SHA-256 `0d5eb3b850b58c4f6092206734114fdbf931e965cb6b448feb60a4068aee4b8d`
+
+The checked-out merge commit was
 `30830ad4dbcd91ad9ba251e1d405757a21217550` for PR head
 `4641b052d7ca0799c8f274c493a4f363649794db`.
 
@@ -72,23 +101,23 @@ the runner's actual image ID was
 The sanitized artifact `santa-disposable-redis-lua-43637751447-1` contains the
 receipt; its JSON SHA-256 is
 `cf126af0d5adace257c54969b934a14ffd2b04003693acfc1918488eed17b0bb`.
-No container limits or protocol assertions were relaxed. Earlier runs
-42358605804 and42359057260 failed before completing the next concurrency block
-after26 families; their cause remains unconfirmed. This later selected pass
-does not explain those failures or establish sustained reliability.
+No container limits or protocol assertions were relaxed for that pass.
 
-The later run43638257966 at head3f63079 captured a concurrency-block failure
-with Docker-exec exit128, `pids.events max=6`, memory peak21,475,328 bytes and
-zero OOM/oom-kill events. The CI-only PID ceiling was raised from32 to64 to
-accommodate transient OCI exec tasks for all eight clients. Memory/CPU limits,
-eight-client concurrency, production Lua and all37 assertions remain unchanged;
-backend resource settings are unaffected. A new hosted run must qualify this
-orchestration change. Those counters support a test-harness resource-limit
-diagnosis; they are not application overload measurements.
+### Earlier failures and the CI PID limit
 
-This proves the selected production Lua/guard cases, including generation CAS
-and replay preservation. It does not prove Django/client persistence settings,
-live application overload, host/PG quiescence, restart recovery or native sync.
+Runs 42358605804 and 42359057260 failed after 26 families, before completing
+the next concurrency block. Their cause remains unconfirmed.
+
+The later run 43638257966 at head `3f63079` captured a concurrency-block failure
+with Docker exec exit 128, `pids.events max=6`, memory peak 21,475,328 bytes and
+zero OOM/oom-kill events. Those counters suggest a test container PID limit
+problem. They do not measure application overload.
+
+The CI-only PID ceiling rose from 32 to 64 to accommodate transient OCI exec
+tasks for all eight clients. That change preserved memory and CPU limits,
+eight-client concurrency, production Lua, all 37 assertions and backend resource
+settings. The December run passed with the 64-PID limit. One pass cannot
+explain the earlier failures or establish sustained reliability.
 
 Failure receipts additionally carry one fixed `diagnostic` object with only
 `kind`, `operation` and `exit_code`. Kinds distinguish an unconsumed Redis error,
@@ -141,7 +170,7 @@ it does not prove the host controller's process-quiescence prerequisite.
 This tool does not exercise Django's persistence/configuration client checks,
 request parsing/HTTP dispatch, held work after a request timeout, server load,
 Redis restart durability, native Santa or a real Mac. Those remain separate
-acceptance gates for issue58. No cloud or tenant permission is added.
+acceptance gates for [issue #58](https://github.com/nathanmcnulty/azd-santa/issues/58). No cloud or tenant permission is added.
 
 ## Optional hosted Linux gate
 
@@ -200,16 +229,16 @@ unreadable or changed data is null. Only bounded counters/booleans are exported,
 never PID, cgroup path, file contents or argv. These cumulative observations do
 not identify a failing subcase or establish causation; limits remain unchanged.
 
-The exporter admits only the reviewed `disposable-redis-admission-lua-v1` scope
-with27 unique observation families or `disposable-redis-admission-fenced-lua-v2`
-with37 families. It retains that harness scope explicitly and rejects unknown
-versions, incomplete/extra case inventories and unexpected receipt fields. The
-new fenced harness is integrated separately; this workflow does not edit its
-product/source pins or claim its cases passed from an older v1 receipt.
+The exporter accepts `disposable-redis-admission-lua-v1` with 27 observations
+or `disposable-redis-admission-fenced-lua-v2` with 37. It preserves the scope
+and checks the count, uniqueness and format of the names. It does not compare
+them against a fixed list. It rejects unknown scopes and unexpected fields.
 
-The driver/workflow have offline orchestration, target-isolation, once-only
-failure cleanup and artifact-whitelist tests. No hosted run is established by
-those mocks or YAML parsing. Actual hosted Docker/image/startup/Lua/cleanup and
-artifact delivery still need the first reviewed run. A pass qualifies only the
-disposable Redis Lua cases for those exact sources; Django/HTTP, durable app
-Redis, native clients, public HTTPS and Azure cold installation remain separate.
+The existing optional GitHub Actions job can repeat this test on a disposable
+Linux runner without provisioning Azure resources or incurring new Azure costs.
+Offline tests cover orchestration, isolation, cleanup and receipt filtering.
+The December hosted pass covers the disposable Redis Lua cases for the sources
+above, including generation CAS and replay preservation. Issue #58 remains open.
+Application overload, Django and public HTTPS behavior, Redis persistence and
+restart recovery, host and PostgreSQL quiescence, native Santa sync on a real
+Mac and Azure cold installation still need separate evidence.

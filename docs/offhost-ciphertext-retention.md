@@ -595,6 +595,9 @@ that the daemon has no containers. Keep the attempt after a timeout or
 unverified reply. Docker may have received the archive, so inspect the same
 isolated daemon before taking further action. When the loader observes a
 failure, `failure.json` records the last Docker step and a bounded reason.
+If the host cannot find `/usr/bin/docker`, the reason is `docker-cli-unavailable`.
+Preserve the attempt journal. The loader does not retry or replay the load.
+Verify-only mode does not require Docker.
 When the backup pins the OCI manifest or index ID, the loader requires a containerd
 image store before sending the archive to Docker. Legacy stores register
 that archive under its configuration digest.
@@ -660,32 +663,61 @@ file. It reads exact Git blobs for a fixed inventory covering image readback,
 native archive quarantine, restore census, offline rewrap, and their local
 dependencies, locks, documentation, and license notices. Git working-tree
 configuration, untracked files, and other committed paths are outside that
-inventory. Retain the build command's JSON summary with the recovery inventory.
-Give the receiver the full reviewed commit and bundle SHA-256 through a
-separate trusted channel. Keep the bundle bytes in the independent recovery
-store and transfer those bytes to the receiver.
+inventory.
 
-Use `build --version 2` to include the Windows recipient exporter, restore
-authority planner and transaction adapter, and their reviewed design.
-Use `build --version 3` to include the database secret rewrap transaction and
-its documentation. Verification and staging accept each version's exact
-inventory. Historical bundles retain their original commit and digest pins.
+On Linux, start in a fresh private directory. Set `repo` to the absolute path
+of the trusted local repository and `commit` to the full reviewed commit ID
+for the bundle contents. Set `builder_rev` to the full commit ID from the
+separate builder source review. Extract that exact script before running it.
+Both bundle and JSON paths must be new. Select v27 because `build` defaults to v1.
 
-On a separate recovery machine, run a trusted copy of the tool's `verify`
-command with the bundle path and those external pins. `stage` accepts the same
-inputs plus a fresh local directory and writes the verified bytes as files. It
-does not run their contents. Failed staging leaves the partial directory for
-inspection. The reviewed public-source toolset excludes tenant configuration,
+```bash
+builder="$PWD/restore_tooling_bundle.py"
+git -C "$repo" show "${builder_rev:?}:experiments/server/restore_tooling_bundle.py" > "$builder" &&
+  python3 "$builder" build --version 27 "$repo" "$commit" tooling.bundle > build.json
+```
+
+After a successful build, retain `build.json` with the recovery inventory.
+Store the exact `tooling.bundle` bytes in the independent recovery store and
+transfer them to the receiver. Send the full commit ID and the exact
+`bundle_sha256` from the JSON through a separate trusted channel.
+
+On a separate Linux recovery machine, start in a fresh private directory.
+Obtain the verifier source from the receiver's own trusted local repository
+(`verifier_repo`, absolute path). Take `verifier_rev` from the receiver's
+independent source review record for the v27 verifier. This full Git commit
+ID must come from outside the bundle, staged files and supplied bundle pins.
+Transfer only `tooling.bundle` into the directory, set `commit` and `sha`
+from the trusted pins and leave `staged` absent.
+
+```bash
+verifier="$PWD/restore_tooling_bundle.py"
+git -C "$verifier_repo" show "${verifier_rev:?}:experiments/server/restore_tooling_bundle.py" > "$verifier" &&
+  python3 "$verifier" verify tooling.bundle "$commit" "$sha" &&
+  python3 "$verifier" stage tooling.bundle "$commit" "$sha" staged
+```
+
+Staging writes inert files without executing them or performing a restore.
+Failed staging leaves any partial directory for inspection.
+
+For historical builds, `--version 2` added the Windows recipient exporter,
+restore authority planner and transaction adapter, and their reviewed design.
+`--version 3` added the database secret rewrap transaction and its documentation.
+Verification and staging accept each version's exact inventory. Historical
+bundles retain their original commit and digest pins.
+
+The reviewed public-source toolset excludes tenant configuration,
 images, workload data, private keys, and credential caches. Keep the historical
 installer bundle and confidential image or source artifacts private and retain
 their exact bytes independently. The bundled locks identify dependencies;
 platform/runtime binaries, authenticated transfer, and live acceptance still
 require qualification under [issue #97](https://github.com/nathanmcnulty/azd-santa/issues/97).
 
-The offline CLI test models that handoff with distinct producer and receiver
-directories. It verifies the transferred bytes using the pins from the build
-summary, rejects altered and truncated copies before creating a staging
-directory, and compares every staged file against the reviewed Git commit.
+The offline CLI test is a same-host rehearsal in separate producer and receiver
+directories. It cannot establish independent custody. It uses pins from the build
+summary to verify the transfer, rejects altered and truncated copies before
+creating a staging directory, and compares every staged file against the
+reviewed Git commit.
 
 On 2026-12-01, a network-free Debian 13 container on a second physical host
 verified and staged a version 27 bundle from source commit
@@ -753,15 +785,21 @@ parsed response, while the bridge bounds aggregate input and its subprocess time
 When several Python applications match PATH, the bridge starts the first resolved
 application, preserving ordinary command precedence. It never joins executable
 paths or retries another interpreter after startup failure.
-The inherited CLI invocation has no hard wall-clock timeout; a future job wrapper
-must enforce and observe its own deadline. A killed or timed-out read is unknown,
+The CLI reader in `HttpsEndpoint.psm1` defaults to 30 seconds per child process,
+with bounded cleanup. The selector's Python bridge has a 30-second timeout per
+process. The selector has no aggregate deadline, so a future job wrapper must
+enforce and observe its own deadline. A killed or timed-out read is unknown,
 never permission to provision or repair.
 
 Selection validates exact resource IDs, strict ownership values and case-insensitive
 tag keys; ambiguous tag aliases fail. The backup resource group must have independent
 store ownership/purpose markers, no azd environment/service tags or managed owner,
 and differ from both selected VM groups. The account must independently match the
-retained ownership GUID. Source/verifier groups and VM/VNet/NIC/NSG identities,
+retained ownership GUID. Both observations include an exact GET of the selected
+account's `blobServices/default` child. Selection requires a matching child resource
+ID, enabled Blob versioning, and enabled Blob and container soft-delete policies
+of exactly seven days each (#314). These checks establish observed configuration
+only. Source/verifier groups and VM/VNet/NIC/NSG identities,
 provisioning, immutable instance, NIC backlink, same-region owned endpoint subnets,
 deny-all inbound rule and exact default-deny Storage ACLs are verified through
 the existing retention validator plus stronger producer linkage checks. Complete
@@ -770,11 +808,13 @@ changes; it is not an atomic ARM snapshot or a promise against later change.
 
 Only the running cached-ARM producer supplies observation provenance. A standalone
 bridge run, copied JSON, selected receipt or its digest cannot prove ARM authority
-or authorize future SAS/deployment work. A selected receipt records only the
-observed nonsecret IDs and observation digest; retention and restore remain false,
-and fresh ARM readback is required before subsequent use. Missing, forbidden,
-deleted, unsupported or changing resources fail with a fixed redacted error and
-no successful receipt. If deleting a source VM group leaves a stale subnet ACL,
+or authorize future SAS/deployment work. A selected receipt records the
+observed nonsecret IDs and the full observation digest. The digest covers this
+reader's resource snapshot. Cross-reader equivalence cannot be determined from
+it. Retention and restore remain false, and fresh ARM readback is required before
+subsequent use. Missing, forbidden, deleted, unsupported or changing resources
+fail with a fixed redacted error and no successful receipt. If deleting a source
+VM group leaves a stale subnet ACL,
 selection stays closed and requires explicit network reconciliation; the error
 does not prove ciphertext was deleted. This layer cannot silently remove old
 rules, enable endpoints or loosen ownership.

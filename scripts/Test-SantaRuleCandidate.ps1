@@ -4,10 +4,14 @@
 Verifies the bytes and digest chain of a local Santa 1.1 candidate draft.
 .DESCRIPTION
 Returns the recomputed candidateId and outputDigest on success and throws on failure.
-Verification cannot prove evidenceDigest against source evidence or approve a rule.
+Supply EvidencePath to reproduce the draft from local normalized events in memory.
+A match adds evidenceMatched and establishes neither provenance nor approval.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$InputPath)
+param(
+    [Parameter(Mandatory)][string]$InputPath,
+    [ValidateNotNullOrEmpty()][string]$EvidencePath
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

@@ -18,7 +18,10 @@ fixture_sw_vers() { print -r -- 'macOS fixture'; }
 fixture_profiles() { print -r -- 'MDM enrollment: Yes'; }
 fixture_santactl() {
   case "$1" in
-    version) print -r -- 'Santa version 2026.8' ;;
+    version)
+      printf '%-20s | %s (build 244, commit fixture)\n' santad 2026.8
+      printf '%-20s | %s (build 244, commit fixture)\n' santactl 2026.8
+      ;;
     status) print -r -- 'Mode | Monitor' ;;
     doctor) print -r -- '[+] No configuration errors detected' ;;
     *) return 1 ;;
@@ -39,6 +42,7 @@ run_endpoint() {
     return 1
   fi
   local evidence_dir=("$folder/$name/"*/)
+  [[ -f "${evidence_dir[0]}system-extension.txt" ]]
   grep -Fxq "result=$expected_result" "${evidence_dir[0]}receipt.txt"
   grep -Fxq "exitCode=$expected_exit" "${evidence_dir[0]}receipt.txt"
   (cd "${evidence_dir[0]}" && shasum -a 256 -c SHA256SUMS)

@@ -47,6 +47,8 @@ From the repository root, validate offline first:
 
 ```powershell
 Import-Module Pester -RequiredVersion 6.2.0
+$PSVersionTable.PSVersion
+Get-Module Pester | Select-Object Name, Version, Path
 ./scripts/New-DeploymentPlan.ps1 -Organization Contoso
 ./scripts/Test-SantaTemplate.ps1
 Invoke-Pester ./tests -CI
@@ -110,9 +112,10 @@ See [operator setup and recovery](../../docs/operator-recovery.md).
 
 ### Installer lifecycle
 
-A two-hour UTC VM shutdown schedule is set after every nested VM deployment,
-including host-only runs with private-backend installation disabled. The
-installer remains opt-in. When enabled, builds use the qualified classic builder
+After verifying the Azure VM and deployment outputs, the postprovision hook
+sets the VM shutdown time to two hours ahead in UTC, including for host-only
+runs. Shutdown scheduling must succeed before optional HTTPS discovery or
+backend installation. When enabled, builds use the qualified classic builder
 and current exact Ubuntu package pins. The one-shot installer job is
 owned by systemd with a 105-minute limit; raw diagnostics remain root-private.
 Source travels in hash-checked chunks no larger than 24 KiB encoded, not a large
@@ -147,22 +150,65 @@ durability across region/storage loss or restoration of an old valid database.
 
 ## Cost and stop controls
 
-West US 2 retail compute is approximately $27.45/month at 730 hours, plus $2.40
-for the 32-GiB Standard SSD and $3.65 for the Standard public IPv4 address:
-**approximately $33.50/month**, before storage transactions, diagnostics and
-traffic. This is not a $29.85 all-in deployment.
-Recheck prices and subscription credit before longer runs. Burstable CPU credits
-are not two dedicated sustained cores. No paid backup/monitoring service is enabled.
+For a district budgeting for one West US 2 lab, keeping the disk and public IP
+for a 730-hour month costs **$6.05** even if the VM stays deallocated. Add
+$0.0376 for each hour Azure keeps the VM allocated. [Microsoft's VM billing
+guide][vm-billing] explains why a stopped but allocated VM still incurs compute
+charges. Deallocating the VM stops those charges.
 
-After tests, deallocate this exact VM and verify `PowerState/deallocated`:
+| Example schedule | Allocated VM hours | Compute | Disk and IP | Monthly estimate (USD) |
+| --- | ---: | ---: | ---: | ---: |
+| Allocated all month | 730 | $27.45 | $6.05 | **$33.50** |
+| 8 hours × 20 school days, deallocated otherwise | 160 | $6.02 | $6.05 | **$12.07** |
+| Deallocated all month | 0 | $0.00 | $6.05 | **$6.05** |
+
+Each estimate uses one month of disk storage plus 730 hours of public IP
+retention ($2.40 + 730 × $0.005), then adds compute and rounds to cents.
+These planning estimates exclude disk transactions, network traffic,
+diagnostics, optional backup and monitoring, discounts, credits and taxes.
+Recheck rates and available subscription credit before longer runs.
+
+**Retail rates on 2026-12-12** came from the public [Azure Retail Prices
+API][retail-api]. Open each meter ID to check the current USD rate without an
+account or subscription. The links filter by `armRegionName` (`westus2`),
+`priceType` (`Consumption`) and `meterId`. Compare `retailPrice` and
+`unitOfMeasure` with the dated rates below.
+
+| Resource | Consumption meter ID | USD retail rate |
+| --- | --- | ---: |
+| Linux `Standard_B2als_v2` (Virtual Machines Basv2, B2als v2) | [`2fafafd5-3f6b-5418-bbfc-a7356aa0cf10`][vm-rate] | $0.0376 per allocated hour |
+| 32 GiB Standard SSD (E4 LRS Disk) | [`1bcf6709-ac44-4e25-bd1f-9573da80dca4`][disk-rate] | $2.40 per month base |
+| Standard IPv4 Static Public IP | [`9c150bf9-2bad-430e-a53c-c213804f49ef`][ip-rate] | $0.005 per hour |
+
+Burstable CPU credits are not two dedicated sustained cores. No paid
+backup/monitoring service is enabled.
+
+[vm-billing]: https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing
+[retail-api]: https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices
+[vm-rate]: https://prices.azure.com/api/retail/prices?currencyCode=USD&%24filter=armRegionName%20eq%20%27westus2%27%20and%20priceType%20eq%20%27Consumption%27%20and%20meterId%20eq%20%272fafafd5-3f6b-5418-bbfc-a7356aa0cf10%27
+[disk-rate]: https://prices.azure.com/api/retail/prices?currencyCode=USD&%24filter=armRegionName%20eq%20%27westus2%27%20and%20priceType%20eq%20%27Consumption%27%20and%20meterId%20eq%20%271bcf6709-ac44-4e25-bd1f-9573da80dca4%27
+[ip-rate]: https://prices.azure.com/api/retail/prices?currencyCode=USD&%24filter=armRegionName%20eq%20%27westus2%27%20and%20priceType%20eq%20%27Consumption%27%20and%20meterId%20eq%20%279c150bf9-2bad-430e-a53c-c213804f49ef%27
+
+After tests, deallocate this exact VM:
 
 ```powershell
 az vm deallocate --subscription $subscription --resource-group $group --name vm-santa-lab
-az vm get-instance-view --subscription $subscription --resource-group $group --name vm-santa-lab
 ```
 
-Disks and public IPs can still incur charges while the VM is deallocated. For a
-disposable test, save the receipts you need and retire the exact lab group. Group
+Run the status command from `experiments/vm` with the explicit nested azd
+environment to verify deallocation or inspect an interrupted `azd up`.
+
+```powershell
+./Get-SantaPrivateVmStatus.ps1 -EnvironmentName $environment
+```
+
+It reads the selected azd values, Azure CLI account selection, resource group,
+VM, deployment and one VM instance view. Missing or mismatched deployment outputs produce unknown power and
+allocation. Saved evidence describes a prior installation only. A stopped VM
+can still be allocated, and retained disks and public IPs may incur charges
+after deallocation. See [Azure VM states and billing](https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing).
+
+For a disposable test, save the receipts you need and retire the exact lab group. Group
 deletion permanently removes its OS disk, public IP, and synthetic state. Check
 that no Intune profile, external integration, or planned recovery uses this lab.
 
@@ -219,8 +265,8 @@ Follow-ups: [server qualification #45](https://github.com/nathanmcnulty/azd-sant
 - Private JSON receipts and generated SSH key stay under ignored `.azure/vm-lab/`.
   No credentials or real-device payloads were uploaded. State is synthetic only.
 - VM was deallocated after the tests; fresh instance-view readback confirmed
-  `PowerState/deallocated`. Retained disk and public IP cost approximately
-  $6.05/month before usage extras; compute billing is stopped.
+  `PowerState/deallocated`. See [Cost and stop controls](#cost-and-stop-controls)
+  for the retained disk and public IP estimate.
 - Local PowerShell 7.6.6 / Pester 6.2.0 validation passed all 119 tests; the
   canonical permission schema passed. New VM permission evidence hashes are
   checked. Pre-existing baseline

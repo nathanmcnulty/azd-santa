@@ -1,0 +1,29 @@
+{
+  "scope": "independent-backup-store-deployment-plan-v1",
+  "selection": {
+    "TenantId": "55555555-5555-4555-8555-555555555555",
+    "SubscriptionId": "11111111-1111-4111-8111-111111111111",
+    "Location": "westus2",
+    "BackupResourceGroupName": "rg-santa-backup-371f3cf5a22f4039bb4301c99b9c6e5f",
+    "BackupStoreName": "stsb371f3cf5a22f4039bb43",
+    "OwnershipId": "371f3cf5-a22f-4039-bb43-01c99b9c6e5f",
+    "SourceEnvironment": "source",
+    "SourceVmInstanceId": "33333333-3333-4333-8333-333333333333"
+  },
+  "deploymentName": "santa-backup-371f3cf5a22f4039bb4301c99b9c6e5f",
+  "sourceHashes": {
+    "BackupStoreDeployment.psm1": "45ff50a8a6e06621003b73131a38148023b41ce37a7cd1bcff66215a9974ea4b",
+    "Invoke-SantaBackupStoreDeployment.ps1": "bcb995d8700bd46107282d3364c4c87e5f4589278566a7e1d807d154fcb55d80",
+    "BackupStoreSelection.psm1": "9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b",
+    "backup_store_selection.py": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0",
+    "blob_retention.py": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a",
+    "HttpsEndpoint.psm1": "9b824d2cd7866d5bdc77ebcf094303a9aa52baed4dbbfe7a0d3eb06128e8d25b",
+    "SealedSetup.psm1": "47a54386d2222b30b3aad92a7fb06758c53abd65530dc705bdcac1bacc556877",
+    "../vm/PrivateStorageEndpoint.psm1": "34db373583a7ace65a63b76f5d6e01fde4c8d2580537b75075d4189553b25242",
+    "../backup-store/main.bicep": "a4e0e2b6e930b0f79d93ab0f77047dd962aa7bdfc99885732634857279d8e11e",
+    "../backup-store/store.bicep": "ae6d29b913905beed2949fdbf4c885202c4f68bdfbacdf8c31ef00e208a08d64"
+  },
+  "cloudWrite": false,
+  "retentionProven": false,
+  "restoreAccepted": false
+}

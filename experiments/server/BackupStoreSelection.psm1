@@ -21,8 +21,8 @@ function Invoke-SantaStoreBridge {
 
 function Invoke-SantaStoreCachedRead {
     param([string[]]$Arguments)
-    # Reuse the bounded cached CLI reader, without exporting its private API.
-    & $script:EndpointReader { param([string[]]$a) Invoke-SantaEndpointAzJson -Arguments $a } $Arguments
+    # Preserve ARM string values across the JSON bridge for canonical observation hashing.
+    & $script:EndpointReader { param([string[]]$a) Invoke-SantaEndpointAzJson -Arguments $a -PreserveDateStrings } $Arguments
 }
 
 function Get-SantaBackupStoreSelection {

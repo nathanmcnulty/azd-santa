@@ -7,7 +7,10 @@ Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
 $lockRaw = Get-Content -LiteralPath (Join-Path $root 'package/santa.lock.json') -Raw
 if (-not ($lockRaw | Test-Json -SchemaFile (Join-Path $root 'schemas/santa-lock.schema.json') -ErrorAction Stop)) { throw 'Santa lock schema validation failed.' }
 $profileResult = Test-SantaProfileSet
-& python (Join-Path $PSScriptRoot 'test_mobileconfig.py') (Join-Path $root 'profiles/generated')
+$pythonNames = if ($IsWindows) { @('python', 'python3') } else { @('python3', 'python') }
+$python = Get-Command -Name $pythonNames -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $python) { throw 'Python 3 is required on PATH to validate the Santa profiles.' }
+& $python.Source (Join-Path $PSScriptRoot 'test_mobileconfig.py') (Join-Path $root 'profiles/generated')
 if ($LASTEXITCODE -ne 0) { throw 'Semantic mobileconfig validation failed.' }
 $plan = Get-Content -LiteralPath (Join-Path $root 'out/deployment-plan.json') -Raw | ConvertFrom-Json
 if ($plan.mode -ne 'what-if' -or $plan.performsMutation) { throw 'Deployment plan is not mutation-free.' }

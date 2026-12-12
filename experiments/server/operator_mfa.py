@@ -259,6 +259,22 @@ def challenge_nonce():
     return secrets.token_urlsafe(32)
 
 
+class VerificationStoreUnavailable(Exception):
+    """A guarded local verification operation failed."""
+
+
+def _claim_verification(key, seconds):
+    try:
+        return _cache_add(key, True, seconds)
+    except Exception:
+        raise VerificationStoreUnavailable from None
+
+
+def _verification_unavailable(request):
+    logout(request)
+    return HttpResponse('Verification is temporarily unavailable. Try again later.', status=503)
+
+
 def prepare_mfa(request, user, device, code=None, *, verification_token):
     """Accept the factor before Django emits its successful-login signal."""
     fresh_user = get_user_model().objects.get(pk=user.pk)
@@ -282,10 +298,9 @@ def prepare_mfa(request, user, device, code=None, *, verification_token):
         valid = (data.get('user_id') == user.pk and data.get('auth_backend') == LOCAL_BACKEND
                  and data.get('azd_auth_hash') == fresh_user.get_session_auth_hash()
                  and isinstance(nonce, str) and re.fullmatch(r'[A-Za-z0-9_-]{43}', nonce))
-        claimed = valid and _cache_add('challenge-used:' + _digest(verification_token), True, CHALLENGE_SECONDS + 60)
     except Exception:
-        claimed = False
-    if not claimed:
+        valid = False
+    if not valid or not _claim_verification('challenge-used:' + _digest(verification_token), CHALLENGE_SECONDS + 60):
         logout(request)
         raise PermissionDenied('Verification expired or was already used; sign in again')
     if device.TYPE == 'TOTP':
@@ -294,11 +309,7 @@ def prepare_mfa(request, user, device, code=None, *, verification_token):
         counter = int(time.time()) // 30
         matched = next((c for c in (counter, counter - 1)
                         if isinstance(code, str) and constant_time_compare(pyotp.TOTP(device.secret).at(c * 30), code)), None)
-        try:
-            accepted = matched is not None and _cache_add('totp-used:' + material + ':' + str(matched), True, 120)
-        except Exception:
-            logout(request)
-            raise PermissionDenied('Verification is temporarily unavailable') from None
+        accepted = matched is not None and _claim_verification('totp-used:' + material + ':' + str(matched), 120)
         if not accepted:
             logout(request)
             raise PermissionDenied('Use a new verification code and sign in again')
@@ -335,13 +346,18 @@ def _challenge(request):
         try:
             allowed = _budget('verify:' + str(user.pk), 5)
         except Exception:
-            return HttpResponse('Verification is temporarily unavailable. Try again later.', status=503)
+            return _verification_unavailable(request)
         if not allowed:
             return HttpResponse('Too many verification attempts. Try again later.', status=429)
     return None
 
 
 class RequireOperatorMFA:
+    def process_exception(self, request, exception):
+        # Let the verification view unwind its transaction before clearing the session.
+        if isinstance(exception, VerificationStoreUnavailable):
+            return _verification_unavailable(request)
+
     def __init__(self, get_response):
         self.get_response = get_response
 

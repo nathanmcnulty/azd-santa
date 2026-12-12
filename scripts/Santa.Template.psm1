@@ -84,6 +84,25 @@ function Test-SantaPackageHash {
     return $true
 }
 
+function Get-SantaTextSha256 {
+    param([Parameter(Mandatory)][string] $Text)
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
+function Get-SantaPackageCheckOutputDigests {
+    param(
+        [Parameter(Mandatory)][string] $PackageSha256,
+        [Parameter(Mandatory)][string] $Identifier,
+        [Parameter(Mandatory)][string] $Version
+    )
+    # Receipt 1.1 hashes the SHA-256 text and identifier|version as UTF-8, with no trailing newline.
+    return [ordered]@{
+        sha256 = Get-SantaTextSha256 -Text $PackageSha256
+        packageMetadata = Get-SantaTextSha256 -Text "$Identifier|$Version"
+    }
+}
+
 function Test-SantaPackageVerificationReceipt {
     [CmdletBinding()]
     param(
@@ -121,6 +140,12 @@ function Test-SantaPackageVerificationReceipt {
     foreach ($key in $expected.Keys) {
         if ($actual[$key] -cne $expected[$key]) {
             throw "Package verification receipt $key does not match the release lock."
+        }
+    }
+    $expectedDigests = Get-SantaPackageCheckOutputDigests -PackageSha256 $expected.sha256 -Identifier $expected.identifier -Version $expected.version
+    foreach ($check in $expectedDigests.Keys) {
+        if ($receipt.checks.$check.outputSha256 -cne $expectedDigests[$check]) {
+            throw "Package verification receipt checks.$check.outputSha256 does not match the expected output digest."
         }
     }
     if ($PackagePath) { Test-SantaPackageHash -Path $PackagePath | Out-Null }
@@ -181,6 +206,36 @@ function Get-SantaProfileCleanupPlan {
         packageStatus = [string] $receipt.package.status
         operations = $operations
     }
+}
+
+function Assert-SantaAssignmentCollection {
+    param([object] $Response)
+    if ($Response -isnot [pscustomobject] -or $null -ne $Response.PSObject.Properties['@odata.nextLink'] -or
+        $null -eq $Response.PSObject.Properties['value'] -or $Response.value -isnot [array]) {
+        throw 'Assignment inventory is incomplete or malformed.'
+    }
+    $count = $Response.PSObject.Properties['@odata.count']
+    if ($null -ne $count -and (($count.Value -isnot [int] -and $count.Value -isnot [long]) -or
+        $count.Value -ne $Response.value.Count)) {
+        throw 'Assignment inventory returned invalid @odata.count.'
+    }
+}
+
+function Test-SantaPilotAssignment {
+    param([object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
+    if ($Assignment -isnot [pscustomobject] -or $null -eq $Assignment.PSObject.Properties['target'] -or
+        $Assignment.target -isnot [pscustomobject]) { return $false }
+    $target = $Assignment.target
+    $type = $target.PSObject.Properties['@odata.type']
+    $group = $target.PSObject.Properties['groupId']
+    if (-not $type -or $type.Value -isnot [string] -or
+        -not $type.Value.Equals('#microsoft.graph.groupAssignmentTarget', [StringComparison]::OrdinalIgnoreCase) -or
+        -not $group -or $group.Value -isnot [string] -or
+        -not $group.Value.Equals($GroupId, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $filterId = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterId']
+    $filterType = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterType']
+    return (-not $filterId -or $null -eq $filterId.Value -or ($filterId.Value -is [string] -and $filterId.Value.Length -eq 0)) -and
+        (-not $filterType -or $null -eq $filterType.Value -or ($filterType.Value -is [string] -and $filterType.Value.Equals('none', [StringComparison]::OrdinalIgnoreCase)))
 }
 
 function Test-SantaIntuneProfileReport {
@@ -342,4 +397,4 @@ function Invoke-SyncFixture {
     }
 }
 
-Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture
+Export-ModuleMember -Function Get-SantaLock, Get-ProfileManifest, Get-SantaDefaultOrganization, New-SantaProfileSet, Test-SantaProfileSet, Test-SantaPackageHash, Get-SantaTextSha256, Get-SantaPackageCheckOutputDigests, Test-SantaPackageVerificationReceipt, Get-SantaProfileCleanupPlan, Assert-SantaAssignmentCollection, Test-SantaPilotAssignment, Test-SantaIntuneProfileReport, Test-EndpointState, Get-RulePrecedence, ConvertFrom-SantactlStatus, Invoke-SyncFixture

@@ -21,10 +21,52 @@ Describe 'Current permission evidence inventory' {
         $manifest.gaps.Count | Should -BeGreaterThan 0
         ($manifest.gaps -join "`n") | Should -Match 'sha256 fields bind current repository file bytes'
         ($manifest.gaps -join "`n") | Should -Match 'historical documentationUrl'
-        foreach ($entry in $manifest.requirements) { $entry.defaultEnabled | Should -BeFalse }
         foreach ($entry in @($manifest.requirements.evidence | Where-Object documentationUrl)) {
             $entry.documentationUrl | Should -Match '^https://github\.com/nathanmcnulty/azd-santa/blob/[a-f0-9]{40}/'
         }
+    }
+
+    It 'inventories only the root ARM deployment and tagged resource group as default-enabled' {
+        $rootProvision = @($manifest.requirements | Where-Object { $_.feature -ceq 'root-azd-provision' })
+        $rootProvision.Count | Should -BeExactly 1
+        $rootProvision[0].defaultEnabled | Should -BeTrue
+        foreach ($entry in ($manifest.requirements | Where-Object { $_.feature -cne 'root-azd-provision' })) {
+            $entry.defaultEnabled | Should -BeFalse -Because $entry.feature
+        }
+
+        $rootProvision[0].resource | Should -BeExactly 'Azure Resource Manager'
+        $rootProvision[0].kind | Should -BeExactly 'azure-rbac'
+        $rootProvision[0].phase | Should -BeExactly 'deployment'
+        $rootProvision[0].evidence.path | Should -Contain 'infra/main.bicep'
+        $actions = @(
+            'Microsoft.Resources/deployments/read'
+            'Microsoft.Resources/deployments/write'
+            'Microsoft.Resources/subscriptions/resourceGroups/read'
+            'Microsoft.Resources/subscriptions/resourceGroups/write'
+        )
+        $rootProvision[0].permission | Should -BeExactly ($actions -join '; ') -Because 'the root template requires no compute, Graph, or role assignment permissions'
+    }
+
+    It 'inventories only selected management reads for the optional private VM status command' {
+        $requirement = @($manifest.requirements | Where-Object { $_.feature -ceq 'optional-private-vm-status' })
+        $requirement.Count | Should -Be 1
+        $requirement[0].defaultEnabled | Should -BeFalse
+        $requirement[0].kind | Should -BeExactly 'azure-rbac'
+        $requirement[0].evidenceState | Should -BeExactly 'code'
+        $actions = @(
+            'Microsoft.Resources/subscriptions/read'
+            'Microsoft.Resources/subscriptions/resourceGroups/read'
+            'Microsoft.Compute/virtualMachines/read'
+            'Microsoft.Resources/deployments/read'
+            'Microsoft.Compute/virtualMachines/instanceView/read'
+        )
+        $requirement[0].permission | Should -BeExactly ($actions -join '; ')
+        $paths = @(
+            'experiments/vm/Get-SantaPrivateVmStatus.ps1'
+            'experiments/vm/PrivateVmInstall.psm1'
+            'experiments/server/SetupTransport.psm1'
+        )
+        ($requirement[0].evidence.path -join '|') | Should -BeExactly ($paths -join '|')
     }
 
     It 'documents the backup-store history export permission without granting it' {

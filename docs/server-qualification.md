@@ -286,6 +286,16 @@ qualification root), and the guarded image ID above. Do not reuse an old stores
 example or treat the label as runtime selection. Customer recovery must become
 automatic in #53; these developer commands are not the intended admin flow.
 
+If a readiness deadline fires, the local caller stops, but Docker Engine exec
+tasks or the one-off Django container can keep running. Preserve the phase
+logs and inspect the exact Compose project before retrying. Engine cleanup
+requires a separate action. The successful hosted
+[readiness run 46845549637](https://github.com/nathanmcnulty/azd-santa/actions/runs/46845549637)
+used the same three phase bytes with healthy controls. The wedged database,
+Django store and RabbitMQ probes returned status 137 after 150.004, 120.003 and
+150.003 seconds, respectively. Each local process group had zero live members
+while all three Engine probes survived. The fixture verified cleanup separately.
+
 This accepts the private continuing-credential gate, not production or native
 Mac readiness. #52 remains open for restoration/lifecycle integration: #54 must
 ensure an old restored database cannot revive superseded credentials or policy.

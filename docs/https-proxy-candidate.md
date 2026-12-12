@@ -78,15 +78,36 @@ configuration SHA was
 The temporary validation directory, archive, diagnostics and receipt were
 retained; no service, DNS, NSG or certificate configuration was installed.
 
-These separate Windows and Linux results prove configuration/provisioning only.
-Actual traffic/header enforcement, resource and concurrency limits, controlled
-HTTP overload, authoritative Azure endpoint binding, staging issuance, trusted
-TLS and restart/renewal still require separate qualification. The preparation
-snapshot's not-run gates are not retroactively changed by either validation.
+## What the certificate trials proved
 
-Azure FQDN ownership/reuse and CA registered-domain rate limits still require
-review; provider hostname convenience does not establish a certificate quota or
-production guarantee. Primary references: [Azure DNS labels](https://learn.microsoft.com/azure/virtual-network/ip-services/public-ip-addresses#domain-name-label),
+The Windows and Linux checks above validated only this offline configuration.
+Neither started a server, requested a certificate or tested a restart. The
+original preparation receipt still marks Azure hostname readback, trusted
+TLS and renewal/restart as `not_run`.
+
+On 2026-11-15, the [separate HTTPS pilot](azure-hostname-tls-qualification.md)
+used one Azure hostname and a configuration with **no reverse proxy**. Staging
+and production certificates were issued. The staging check used only test
+roots. A Windows client verified the production hostname and certificate chain
+using normal system trust. Both trials returned HTTP 503 with `Retry-After: 60`.
+No request reached the application during the certificate trials. After each
+trial, the listener stopped and the original deny-all inbound rule was restored.
+After a private restart, a local check confirmed the same production certificate
+fingerprint and HTTP 503.
+
+Reusing that certificate did not test renewal. Azure renewal, long-term DNS
+ownership and retirement, CA registered-domain rate limits across deployments
+and automated customer setup remain open.
+
+Keep this candidate closed to public traffic. The pilot did not validate this
+candidate's live header handling, resource and concurrency limits, overload
+recovery or Mac retries. [Live Mac sync, rule and event tests](native-pilot-delivery-qualification.md)
+used a separate setup. The Intune-only default and one-device Monitor pilot
+remain unchanged.
+
+## References
+
+[Azure DNS labels](https://learn.microsoft.com/azure/virtual-network/ip-services/public-ip-addresses#domain-name-label),
 [label scope preview](https://learn.microsoft.com/azure/virtual-network/ip-services/public-ip-addresses#domain-name-label-scope-preview),
 [Caddy release](https://github.com/caddyserver/caddy/releases/tag/v2.11.9),
 [server limits/source](https://github.com/caddyserver/caddy/blob/0d98caea58f794f88e709b1bef2880996a471bca/modules/caddyhttp/server.go),

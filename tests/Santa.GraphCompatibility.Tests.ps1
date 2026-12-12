@@ -84,7 +84,7 @@ Describe 'Assessment-only actual delegated coordinator' {
     }
 }
 
-Describe 'Unchanged publisher dry-run boundaries' {
+Describe 'Standalone publisher dry-run boundaries' {
     BeforeEach {
         Mock Get-MgContext { throw 'Publisher must not read a Graph context' }
         Mock Connect-MgGraph { throw 'Publisher must not authenticate' }
@@ -100,16 +100,51 @@ Describe 'Unchanged publisher dry-run boundaries' {
         Should -Invoke Connect-MgGraph -Times 0 -Exactly
         Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
     }
-    It 'executes the actual package publisher dry run with the pinned package and synthetic status, without dispatch or receipt' {
-        $status = Get-Content (Join-Path $PSScriptRoot 'fixtures/intune/profile-status-success.json') -Raw | ConvertFrom-Json -DateKind String
-        $status.collectedAt = [DateTimeOffset]::UtcNow.ToString('o')
-        $statusPath = Join-Path $TestDrive 'synthetic-status.json'
-        $status | ConvertTo-Json -Depth 30 | Set-Content $statusPath
-        $receipt = Join-Path $TestDrive 'package-receipt.json'
-        & (Join-Path $script:root 'scripts/Invoke-SantaIntunePackage.ps1') -PackagePath (Join-Path $script:root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $script:root 'package/verification/santa-2026.8.json') -ProfileStatusPath $statusPath -TenantId $script:tenant -PilotGroupId $status.pilotGroup.id -ExpectedPilotGroupName $status.pilotGroup.displayName -ExpectedDeviceName $status.pilotDevice.deviceName -ExpectedAccount $status.account -ReceiptPath $receipt
-        Test-Path $receipt | Should -BeFalse
-        Should -Invoke Get-MgContext -Times 0 -Exactly
-        Should -Invoke Connect-MgGraph -Times 0 -Exactly
-        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+    Context 'Package input paths' {
+        BeforeAll {
+            $pilotRoot = Join-Path $TestDrive 'direct-pilot'
+            New-Item -ItemType Directory -Path $pilotRoot | Out-Null
+            foreach ($directory in 'scripts', 'package', 'profiles', 'schemas') {
+                Copy-Item -LiteralPath (Join-Path $script:root $directory) -Destination $pilotRoot -Recurse
+            }
+            $publisher = Join-Path $pilotRoot 'scripts/Invoke-SantaIntunePackage.ps1'
+            $statusPath = Join-Path $pilotRoot '.azure/azd-santa/intune-profile-status.json'
+            New-Item -ItemType Directory -Path (Split-Path -Parent $statusPath) -Force | Out-Null
+            $status = Get-Content (Join-Path $PSScriptRoot 'fixtures/intune/profile-status-success.json') -Raw | ConvertFrom-Json -DateKind String
+            $receipt = Join-Path $TestDrive 'package-receipt.json'
+            $target = @{
+                TenantId = $script:tenant
+                PilotGroupId = $status.pilotGroup.id
+                ExpectedPilotGroupName = $status.pilotGroup.displayName
+                ExpectedDeviceName = $status.pilotDevice.deviceName
+                ExpectedAccount = $status.account
+                ReceiptPath = $receipt
+            }
+        }
+        AfterEach {
+            Test-Path $receipt | Should -BeFalse
+            Should -Invoke Get-MgContext -Times 0 -Exactly
+            Should -Invoke Connect-MgGraph -Times 0 -Exactly
+            Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        }
+        It 'produces the same offline preview with default paths and explicit verified inputs' {
+            $status.collectedAt = [DateTimeOffset]::UtcNow.ToString('o')
+            $status | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $statusPath
+            $alternateStatus = Join-Path $TestDrive 'explicit-status.json'
+            Copy-Item -LiteralPath $statusPath -Destination $alternateStatus
+            $defaultPreview = & $publisher @target 6>&1
+            Remove-Item -LiteralPath $statusPath
+            $explicitPreview = & $publisher @target `
+                -PackagePath (Join-Path $script:root 'package/vendor/santa-2026.8.pkg') `
+                -PackageVerificationReceiptPath (Join-Path $script:root 'package/verification/santa-2026.8.json') `
+                -ProfileStatusPath $alternateStatus 6>&1
+            [string]$defaultPreview | Should -BeLike 'WHAT-IF: would upload*'
+            [string]$defaultPreview | Should -BeExactly ([string]$explicitPreview)
+        }
+        It 'rejects a stale default report before authentication even when Apply is specified' {
+            $status.collectedAt = [DateTimeOffset]::UtcNow.AddMinutes(-31).ToString('o')
+            $status | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $statusPath
+            { & $publisher @target -Apply -Confirm:$false } | Should -Throw '*collected within the last 30 minutes*'
+        }
     }
 }

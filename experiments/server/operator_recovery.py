@@ -167,21 +167,26 @@ def command_class():
 
         def handle(self, *args, **options):
             completed = False
+            failure = None
             try:
                 result = apply_access(*(options[key] for key in ('mode', 'username', 'email', 'reason', 'output')),
                                       recipient_public_key=options.get('recipient_public_key'),
                                       context_sha256=options.get('context_sha256'), sealed_stdout=options.get('sealed_stdout', False))
                 completed = True
             except AccessError as error:
-                raise CommandError(str(error)) from None
+                failure = str(error)
             except OSError:
-                raise CommandError('Private output could not be reserved; no setup credential is printed.') from None
+                failure = 'Private output could not be reserved; no setup credential is printed.'
             finally:
                 try:
                     queues.stop()
                 except Exception:
+                    if failure is not None:
+                        raise CommandError(f'{failure} Audit flush failed.') from None
                     status = 'Access committed and private setup artifact written' if completed else 'Access state requires inspection'
                     raise CommandError(status + '; audit flush failed. Inspect locally.') from None
+            if failure is not None:
+                raise CommandError(failure) from None
             self.stdout.write('Operator access committed; private setup artifact written; audit submitted (not delivery proof).')
             if options.get('sealed_stdout'):
                 # Keep this last and bounded for Azure Run Command's output tail.
