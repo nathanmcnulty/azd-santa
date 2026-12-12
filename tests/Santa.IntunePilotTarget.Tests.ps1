@@ -37,6 +37,7 @@ Describe 'Intune pilot exact target enumeration' {
         function Connect-MgGraph {
             param($TenantId, $Scopes, $ContextScope, [switch] $NoWelcome)
             if ($ContextScope -ne 'Process') { throw 'Unexpected authentication' }
+            $authScopes.Add($Scopes -join '|')
         }
         function Get-MgEnvironment {
             [pscustomobject]@{ Name = 'Global'; GraphEndpoint = 'https://graph.microsoft.com' }
@@ -72,6 +73,7 @@ Describe 'Intune pilot exact target enumeration' {
         $publisherGraph = $null
         $status | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $statusPath
         $requests = [System.Collections.Generic.List[string]]::new()
+        $authScopes = [System.Collections.Generic.List[string]]::new()
         $member = [pscustomobject]@{
             '@odata.type' = '#microsoft.graph.device'
             id = $status.pilotGroup.memberId
@@ -313,6 +315,61 @@ Describe 'Intune pilot exact target enumeration' {
             ($requests -join ' ') | Should -Not -Match '/members|/assign(?: |$)'
         }
 
+        It 'staged profile deploy stops without a write for <Scenario>' -ForEach @(
+            @{ Scenario = 'missing profile'; Failure = '*missing, replaced, or modified*' }
+            @{ Scenario = 'wrong staged group'; Failure = '*stage receipt does not match*' }
+            @{ Scenario = 'changed membership'; Failure = '*exact macOS device*' }
+            @{ Scenario = 'injected assignment'; Failure = '*assignments changed*' }
+        ) {
+            $publisher = Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1'
+            $preview = & $publisher @target -PilotGroupId $publish.PilotGroupId -ExpectedGroupDisplayName $status.pilotGroup.displayName -StageOnly | ConvertFrom-Json
+            $suffix = " [$($status.pilotGroup.id)]"
+            $records = @()
+            $all = @(
+                foreach ($profile in $preview.profiles) {
+                    $id = [guid]::NewGuid().ToString('D')
+                    $records += @{id=$profile.id; objectId=$id; displayName=$profile.displayName; action='create'; assignmentGroupId=$null}
+                    [pscustomobject]@{
+                        id=$id; displayName=$profile.displayName; description="[azd-santa:$($status.release):$($profile.id)]$suffix Template-owned Intune profile."
+                        '@odata.type'='#microsoft.graph.macOSCustomConfiguration'; payloadName=$profile.fileName; payloadFileName=$profile.fileName
+                        payload=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $pilot "out/intune-profiles/$($profile.fileName)")))
+                    }
+                }
+            )
+            $stagedPath = Join-Path $TestDrive 'stage-profiles.json'
+            $groupId = if ($Scenario -eq 'wrong staged group') { [guid]::NewGuid().ToString('D') } else { $status.pilotGroup.id }
+            @{
+                schemaVersion='1.0'; tenantId=$status.tenantId; account=$status.account; release=$status.release; profiles=$records
+                pilotGroup=@{id=$groupId; displayName=$status.pilotGroup.displayName; deviceName=$status.pilotDevice.deviceName; staged=$true}
+            } | ConvertTo-Json -Depth 12 | Set-Content $stagedPath
+            $state = @{ assignmentReads=0; writes=0 }
+            $publisherGraph = {
+                param($Method, $Uri, $Body)
+                if ($Method -ne 'GET') { $state.writes++; throw "Unexpected write $Uri" }
+                switch -Regex ($Uri) {
+                    '/deviceConfigurations\?' {
+                        $inventory = if ($Scenario -eq 'missing profile') { @($all | Select-Object -First 4) } else { $all }
+                        return [pscustomobject]@{value=$inventory}
+                    }
+                    '/assignments$' {
+                        $state.assignmentReads++
+                        if ($Scenario -eq 'changed membership' -and $state.assignmentReads -eq 5) { $member.displayName = 'Unexpected Mac' }
+                        if ($Scenario -eq 'injected assignment' -and $state.assignmentReads -gt 5) {
+                            return [pscustomobject]@{value=@([pscustomobject]@{target=[pscustomobject]@{
+                                '@odata.type'='#microsoft.graph.groupAssignmentTarget'; groupId=[guid]::NewGuid().ToString('D')
+                            }})}
+                        }
+                        return [pscustomobject]@{value=@()}
+                    }
+                    '/deviceConfigurations/([^/]+)$' { return $all | Where-Object id -EQ $Matches[1] }
+                    default { throw "Unexpected profile read $Uri" }
+                }
+            }
+            { & $publisher @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName -GroupScoped -StagedReceiptPath $stagedPath } | Should -Throw $Failure
+            $state.writes | Should -Be 0
+            Test-Path $publish.ReceiptPath | Should -BeFalse
+        }
+
         Context 'Package publisher' {
             BeforeAll {
                 # Small, isolated test package with a matching test lock and receipt.
@@ -355,6 +412,11 @@ Describe 'Intune pilot exact target enumeration' {
                 @{ Stage = 'new'; Scenario = 'stage'; Action = 'staged-unassigned' }
                 @{ Stage = 'published'; Scenario = 'stage'; Action = 'verified-unassigned' }
                 @{ Stage = 'published'; Scenario = 'attach'; Action = 'assigned-staged' }
+                @{ Stage = 'published'; Scenario = 'wrong staged group'; Failure = '*stage receipt does not match*' }
+                @{ Stage = 'published'; Scenario = 'missing staged app'; Failure = '*exact staged Intune app is missing*' }
+                @{ Stage = 'published'; Scenario = 'changed membership'; Failure = '*not the exact one-device*' }
+                @{ Stage = 'published'; Scenario = 'verify'; Action = 'verified-read-only' }
+                @{ Stage = 'uncommitted'; Scenario = 'interrupted stage'; Failure = '*already has a content file*' }
                 @{ Stage = 'new'; Scenario = 'replaced bytes'; Failure = '*no longer match the release lock*' }
             ) {
                 $capture = @{}
@@ -367,13 +429,26 @@ Describe 'Intune pilot exact target enumeration' {
                     primaryBundleId = $testLock.package.bundleIdentifier; primaryBundleVersion = $testLock.package.bundleShortVersion
                     committedContentVersion = '1'; publishingState = 'published'; isAssigned = $false
                 }
-                $scoped = $Scenario -in @('stage','attach')
+                $staging = $Scenario -in @('stage','interrupted stage')
+                $verify = $Scenario -eq 'verify'
+                $deploy = $Scenario -in @('attach','wrong staged group','missing staged app','changed membership')
+                $scoped = $staging -or $deploy -or $verify
+                $stagedPath = Join-Path $TestDrive 'stage-app.json'
                 if ($scoped) {
+                    $ownedApp.id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
                     $ownedApp.displayName += " [$($status.pilotGroup.id)]"
                     $ownedApp.notes += "; group=$($status.pilotGroup.id)"
                     $page.value = @()
                 }
-                if ($Scenario -eq 'attach') {
+                if ($deploy -or $verify) {
+                    $groupId = if ($Scenario -eq 'wrong staged group') { [guid]::NewGuid().ToString('D') } else { $status.pilotGroup.id }
+                    @{
+                        schemaVersion='1.0'; tenantId=$status.tenantId; account=$status.account; action='staged-unassigned'
+                        intendedGroup=@{id=$groupId; displayName=$status.pilotGroup.displayName; deviceName=$status.pilotDevice.deviceName}
+                        package=@{sha256=$testLock.package.sha256; release=$testLock.release.tag}; app=@{id=$ownedApp.id; committedContentVersion='1'; contentFileId='file'}
+                    } | ConvertTo-Json -Depth 8 | Set-Content $stagedPath
+                }
+                if ($deploy) {
                     $scopedStatus = $status | ConvertTo-Json -Depth 30 | ConvertFrom-Json -DateKind String
                     foreach ($profile in $scopedStatus.profiles) {
                         $suffix = " [$($status.pilotGroup.id)]"
@@ -406,12 +481,18 @@ Describe 'Intune pilot exact target enumeration' {
                     switch -Regex ("$Method $Uri") {
                         '^GET .*/mobileApps\?' {
                             if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
-                            if ($Stage -eq 'new') { return [pscustomobject]@{ value = @() } }
+                            if ($Stage -eq 'new' -or $Scenario -eq 'missing staged app') { return [pscustomobject]@{ value = @() } }
                             return [pscustomobject]@{ value = @($ownedApp) }
                         }
                         '^POST .*/mobileApps$' { $capture.app = ConvertFrom-Json $Body; return $ownedApp }
-                        '^GET .*/mobileApps/app$' { return $ownedApp }
-                        '^GET .*/contentVersions$' { return [pscustomobject]@{ value = @() } }
+                        '^GET .*/mobileApps/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)$' {
+                            if ($Scenario -eq 'changed membership') { $members.value = @() }
+                            return $ownedApp
+                        }
+                        '^GET .*/contentVersions$' {
+                            if ($Scenario -eq 'interrupted stage') { return [pscustomobject]@{ value = @([pscustomobject]@{id='1'}) } }
+                            return [pscustomobject]@{ value = @() }
+                        }
                         '^POST .*/contentVersions$' {
                             return [pscustomobject]@{ id = '1' }
                         }
@@ -422,9 +503,9 @@ Describe 'Intune pilot exact target enumeration' {
                             return [pscustomobject]@{ uploadState = 'azureStorageUriRequestSuccess'; azureStorageUri = 'https://storage.invalid/?test=1' }
                         }
                         '^POST .*/file/commit$' { $capture.commit = (ConvertFrom-Json $Body).fileEncryptionInfo; return }
-                        '^PATCH .*/mobileApps/app$' { $ownedApp.committedContentVersion = '1'; return }
-                        '^POST .*/app/assignments$' { $capture.assigned = $true; return }
-                        '^GET .*/app/assignments$' {
+                        '^PATCH .*/mobileApps/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)$' { $ownedApp.committedContentVersion = '1'; return }
+                        '^POST .*/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)/assignments$' { $capture.assigned = $true; return }
+                        '^GET .*/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)/assignments$' {
                             if (($Stage -eq 'uncommitted' -or $Scenario -eq 'attach') -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
                             return $page
                         }
@@ -434,14 +515,30 @@ Describe 'Intune pilot exact target enumeration' {
                 $run = {
                     & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName `
                         -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath `
-                        -StageOnly:($Scenario -eq 'stage') -GroupScoped:($Scenario -eq 'attach')
+                        -StageOnly:$staging -GroupScoped:($deploy -or $verify) -VerifyStaged:$verify -StagedReceiptPath $stagedPath
                 }
                 Push-Location $sandbox
                 try {
                     if ($scoped) {
+                        if (-not $Action) {
+                            { & $run } | Should -Throw $Failure
+                            $capture.assigned | Should -BeNullOrEmpty
+                            $capture.commit | Should -BeNullOrEmpty
+                            Test-Path $publish.ReceiptPath | Should -BeFalse
+                            return
+                        }
+                        if ($verify) {
+                            & $run
+                            $authScopes[0] | Should -BeExactly 'DeviceManagementApps.ReadWrite.All|Group.Read.All'
+                            $capture.assigned | Should -BeNullOrEmpty
+                            $capture.commit | Should -BeNullOrEmpty
+                            Test-Path $publish.ReceiptPath | Should -BeFalse
+                            return
+                        }
                         $receipt = & $run | ConvertFrom-Json
                         $receipt.action | Should -Be $Action
-                        if ($Scenario -eq 'stage') {
+                        if ($staging) {
+                            $authScopes[0] | Should -BeExactly 'DeviceManagementApps.ReadWrite.All|Group.Read.All'
                             $receipt.assignment | Should -BeNullOrEmpty
                             $capture.assigned | Should -BeNullOrEmpty
                             ($requests -join ' ') | Should -Not -Match '/members|/managedDevices'
@@ -486,8 +583,8 @@ Describe 'Intune pilot exact target enumeration' {
 Describe 'azd group pilot phases' {
     It 'dispatches <Scenario> with the expected assignment boundary' -ForEach @(
         @{ Scenario = 'stage'; Phase = 'stage'; Ready = $false; Expected = 'profiles:stage,package:stage' }
-        @{ Scenario = 'deployment awaiting profile status'; Phase = 'deploy'; Ready = $false; Expected = 'profiles:deploy,status:read' }
-        @{ Scenario = 'deployment with profile readiness'; Phase = 'deploy'; Ready = $true; Expected = 'profiles:deploy,status:read,package:deploy' }
+        @{ Scenario = 'deployment awaiting profile status'; Phase = 'deploy'; Ready = $false; Expected = 'package:verify,profiles:deploy,status:read' }
+        @{ Scenario = 'deployment with profile readiness'; Phase = 'deploy'; Ready = $true; Expected = 'package:verify,profiles:deploy,status:read,package:deploy' }
     ) {
         $hookRoot = Join-Path $TestDrive 'hook'
         $hooks = Join-Path $hookRoot 'scripts'
@@ -498,16 +595,16 @@ Describe 'azd group pilot phases' {
         @'
 [CmdletBinding(SupportsShouldProcess)]
 param($TenantId,$PilotGroupId,$ExpectedGroupDisplayName,$ExpectedDeviceName,$ExpectedAccount,$Organization,
-    $ReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$AllowProfileUpdate,[switch]$Apply)
+    $ReceiptPath,$StagedReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$AllowProfileUpdate,[switch]$Apply)
 if (-not $Apply -or ($StageOnly -eq $GroupScoped)) { throw 'Incorrect profile invocation.' }
 $trace.Add($(if ($StageOnly) { 'profiles:stage' } else { 'profiles:deploy' }))
 '@ | Set-Content (Join-Path $hooks 'Invoke-SantaIntuneProfiles.ps1')
         @'
 [CmdletBinding(SupportsShouldProcess)]
 param($TenantId,$PilotGroupId,$ExpectedPilotGroupName,$ExpectedDeviceName,$ExpectedAccount,$ReceiptPath,
-    $PackagePath,$PackageVerificationReceiptPath,$ProfileStatusPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$Apply)
+    $PackagePath,$PackageVerificationReceiptPath,$ProfileStatusPath,$StagedReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$VerifyStaged,[switch]$Apply)
 if (-not $Apply -or ($StageOnly -eq $GroupScoped)) { throw 'Incorrect package invocation.' }
-$trace.Add($(if ($StageOnly) { 'package:stage' } else { 'package:deploy' }))
+$trace.Add($(if ($StageOnly) { 'package:stage' } elseif ($VerifyStaged) { 'package:verify' } else { 'package:deploy' }))
 '@ | Set-Content (Join-Path $hooks 'Invoke-SantaIntunePackage.ps1')
         @'
 param($TenantId,$ExpectedAccount,$ExpectedDeviceName,$ReceiptPath,$OutputPath,[switch]$GroupScoped)

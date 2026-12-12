@@ -274,6 +274,17 @@ provisioned Azure Zentral project is the self-hosted alternative. See the
 provider to this pilot. Compare Intune delivery with native health and the
 selected provider's last sync before treating monitoring as operational.
 
+If staging reports an interrupted upload, keep the stage receipts. In the
+selected Intune tenant, locate the unique app with the group's ID suffix and
+match its object ID against the retry error or stage receipt. Verify its
+`azd-santa` notes, release and digest. Verify it has no assignments.
+If its committed package already matches, rerun stage to read it back. If
+Intune still shows uncommitted content and its outcome is uncertain, preserve
+the object ID and status. A separately approved Intune admin can remove that
+exact unassigned app and rerun stage. Leave any assigned, shared, or uncertain
+object in place. Do not edit the stage receipt to point to another object
+or run two rollout operations for the same group from different hosts.
+
 ## Offline preparation and optional azd lifecycle
 
 AZD provisions one tagged, otherwise empty resource group for its subscription

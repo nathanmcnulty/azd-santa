@@ -32,6 +32,19 @@ Describe 'Actual local Santa artifact inspector' {
         $endpoint = [ordered]@{ schemaVersion='1.0'; targetSha256=(Get-FileHash $script:inspectionArguments.TargetPath).Hash.ToLowerInvariant(); sourceSha256=Get-SantaInspectionSourceHash; collectedAt=$script:now.ToString('o'); payload=Read-InspectionJson (Join-Path $script:root 'tests/fixtures/endpoint/healthy.json') }
         Save-InspectionJson $script:inspectionArguments.EndpointEvidencePath $endpoint
     }
+    It 'accepts group-scoped saved profile readiness without claiming live delivery' {
+        $path = $script:inspectionArguments.ProfileStatusPath
+        $profiles = Read-InspectionJson $path
+        $suffix = " [$($profiles.pilotGroup.id)]"
+        foreach ($profile in $profiles.profiles) {
+            $profile.displayName += $suffix
+            $profile.description = $profile.description.Replace('] Template-owned', "]$suffix Template-owned")
+        }
+        Save-InspectionJson $path $profiles
+        $r = Invoke-SantaArtifactInspection @script:inspectionArguments -Now $script:now
+        (Get-Check $r profiles).actual.code | Should -Be 'ProfileArtifactConforms'
+    }
+
     It 'conforms in all four independent saved domains without claiming current Mac readiness or Azure subscription' {
         $r = Invoke-FixtureInspection
         @($r.checks).Count | Should -Be 4

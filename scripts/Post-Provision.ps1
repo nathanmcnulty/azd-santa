@@ -44,52 +44,74 @@ if ([string]::IsNullOrWhiteSpace($environmentName)) { $environmentName = 'defaul
 if ($environmentName -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$') { throw 'AZURE_ENV_NAME is not safe for a receipt path.' }
 $profileStatus = Join-Path (Split-Path -Parent $PSScriptRoot) ".azure/$environmentName/santa-intune-profile-status.json"
 
-if ($stagePilot -or $deployProfiles) {
-    $pilotGroupId = Assert-Setting 'AZD_SANTA_PILOT_GROUP_ID' '^[0-9a-fA-F-]{36}$'
-    $pilotGroupName = Assert-Setting 'AZD_SANTA_PILOT_GROUP_NAME'
-    $deviceName = Assert-Setting 'AZD_SANTA_INTUNE_DEVICE_NAME' '^[A-Za-z0-9._-]{1,255}$'
-    $intuneAccount = Assert-Setting 'AZD_SANTA_INTUNE_ACCOUNT' '^[^@\s]+@[^@\s]+$'
-    $organization = Assert-Setting 'AZD_SANTA_ORGANIZATION'
-    if ($stagePilot) {
+$pilotLock = $null
+$lockHeld = $false
+try {
+    if ($stagePilot -or $deployProfiles) {
+        $pilotGroupId = Assert-Setting 'AZD_SANTA_PILOT_GROUP_ID' '^[0-9a-fA-F-]{36}$'
+        $pilotGroupName = Assert-Setting 'AZD_SANTA_PILOT_GROUP_NAME'
+        $deviceName = Assert-Setting 'AZD_SANTA_INTUNE_DEVICE_NAME' '^[A-Za-z0-9._-]{1,255}$'
+        $intuneAccount = Assert-Setting 'AZD_SANTA_INTUNE_ACCOUNT' '^[^@\s]+@[^@\s]+$'
+        $organization = Assert-Setting 'AZD_SANTA_ORGANIZATION'
         $receiptRoot = Split-Path -Parent $profileStatus
+        $stagedPackageReceipt = Join-Path $receiptRoot 'santa-intune-package-stage.json'
+        $stagedProfilesReceipt = Join-Path $receiptRoot 'santa-intune-profiles-stage.json'
+        if ($stagePilot -or $deployStagedPilot) {
+            $key = "azd-santa-$(([guid]$tenantId).ToString('D'))-$(([guid]$pilotGroupId).ToString('D'))"
+            $pilotLock = [Threading.Mutex]::new($false, $key)
+            try { $lockHeld = $pilotLock.WaitOne(0) }
+            catch [Threading.AbandonedMutexException] { $lockHeld = $true }
+            if (-not $lockHeld) { throw 'Another azd operation on this host is using the pilot group.' }
+        }
+        if ($stagePilot) {
+            & (Join-Path $PSScriptRoot 'Invoke-SantaIntuneProfiles.ps1') `
+                -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedGroupDisplayName $pilotGroupName `
+                -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount -Organization $organization `
+                -ReceiptPath $stagedProfilesReceipt -StageOnly -Apply -Confirm:$false
+            & (Join-Path $PSScriptRoot 'Invoke-SantaIntunePackage.ps1') `
+                -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
+                -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
+                -ReceiptPath $stagedPackageReceipt -StageOnly -Apply -Confirm:$false
+            Write-Host 'Santa profiles and app are staged without assignments.'
+            return
+        }
+        if ($deployStagedPilot) {
+            & (Join-Path $PSScriptRoot 'Invoke-SantaIntunePackage.ps1') `
+                -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
+                -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
+                -StagedReceiptPath $stagedPackageReceipt -GroupScoped -VerifyStaged -Apply
+        }
+        $allowProfileUpdate = Test-Enabled (Get-AzdSetting 'AZD_SANTA_ALLOW_PROFILE_UPDATE')
+        $profileReceipt = Join-Path (Split-Path -Parent $PSScriptRoot) ".azure/$environmentName/santa-intune-profiles-receipt.json"
         & (Join-Path $PSScriptRoot 'Invoke-SantaIntuneProfiles.ps1') `
             -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedGroupDisplayName $pilotGroupName `
             -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount -Organization $organization `
-            -ReceiptPath (Join-Path $receiptRoot 'santa-intune-profiles-stage.json') -StageOnly -Apply -Confirm:$false
+            -ReceiptPath $profileReceipt -StagedReceiptPath $stagedProfilesReceipt -AllowProfileUpdate:$allowProfileUpdate -GroupScoped:$deployStagedPilot -Apply -Confirm:$false
+        $status = & (Join-Path $PSScriptRoot 'Get-SantaIntuneProfileStatus.ps1') `
+            -TenantId $tenantId -ExpectedAccount $intuneAccount -ExpectedDeviceName $deviceName `
+            -ReceiptPath $profileReceipt -OutputPath $profileStatus -GroupScoped:$deployStagedPilot
+        $status
+        if ($deployStagedPilot -and -not $status.summary.deliveryReadiness) {
+            Write-Warning 'Santa app assignment is blocked. Review the exact-device profile status, then rerun azd up after readiness is proven.'
+            return
+        }
+    }
+
+    if ($deployPackage) {
+        $root = Split-Path -Parent $PSScriptRoot
+        $lock = Get-Content (Join-Path $root 'package/santa.lock.json') -Raw | ConvertFrom-Json
         & (Join-Path $PSScriptRoot 'Invoke-SantaIntunePackage.ps1') `
+            -PackagePath (Join-Path $root "package/vendor/$($lock.package.assetName)") `
+            -PackageVerificationReceiptPath (Join-Path $root "package/verification/santa-$($lock.release.tag).json") `
+            -ProfileStatusPath $profileStatus `
             -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
             -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
-            -ReceiptPath (Join-Path $receiptRoot 'santa-intune-package-stage.json') -StageOnly -Apply -Confirm:$false
-        Write-Host 'Santa profiles and app are staged without assignments.'
-        return
+            -ReceiptPath (Join-Path $root ".azure/$environmentName/santa-intune-package-receipt.json") `
+            -StagedReceiptPath $stagedPackageReceipt -GroupScoped:$deployStagedPilot -Apply -Confirm:$false
     }
-    $allowProfileUpdate = Test-Enabled (Get-AzdSetting 'AZD_SANTA_ALLOW_PROFILE_UPDATE')
-    $profileReceipt = Join-Path (Split-Path -Parent $PSScriptRoot) ".azure/$environmentName/santa-intune-profiles-receipt.json"
-    & (Join-Path $PSScriptRoot 'Invoke-SantaIntuneProfiles.ps1') `
-        -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedGroupDisplayName $pilotGroupName `
-        -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount -Organization $organization `
-        -ReceiptPath $profileReceipt -AllowProfileUpdate:$allowProfileUpdate -GroupScoped:$deployStagedPilot -Apply -Confirm:$false
-    $status = & (Join-Path $PSScriptRoot 'Get-SantaIntuneProfileStatus.ps1') `
-        -TenantId $tenantId -ExpectedAccount $intuneAccount -ExpectedDeviceName $deviceName `
-        -ReceiptPath $profileReceipt -OutputPath $profileStatus -GroupScoped:$deployStagedPilot
-    $status
-    if ($deployStagedPilot -and -not $status.summary.deliveryReadiness) {
-        Write-Warning 'Santa app assignment is blocked. Review the exact-device profile status, then rerun azd up after readiness is proven.'
-        return
-    }
-}
-
-if ($deployPackage) {
-    $root = Split-Path -Parent $PSScriptRoot
-    $lock = Get-Content (Join-Path $root 'package/santa.lock.json') -Raw | ConvertFrom-Json
-    & (Join-Path $PSScriptRoot 'Invoke-SantaIntunePackage.ps1') `
-        -PackagePath (Join-Path $root "package/vendor/$($lock.package.assetName)") `
-        -PackageVerificationReceiptPath (Join-Path $root "package/verification/santa-$($lock.release.tag).json") `
-        -ProfileStatusPath $profileStatus `
-        -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedPilotGroupName $pilotGroupName `
-        -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount `
-        -ReceiptPath (Join-Path $root ".azure/$environmentName/santa-intune-package-receipt.json") `
-        -GroupScoped:$deployStagedPilot -Apply -Confirm:$false
+} finally {
+    if ($lockHeld) { $pilotLock.ReleaseMutex() }
+    if ($pilotLock) { $pilotLock.Dispose() }
 }
 
 if ($publishIntune) {
