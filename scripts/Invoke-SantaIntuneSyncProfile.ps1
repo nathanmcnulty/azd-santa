@@ -1,6 +1,6 @@
 #Requires -Version 7.6
 [CmdletBinding()]
-param([ValidateSet('Disabled','Inspect','Apply','Observe')][string]$Action='Disabled',
+param([ValidateSet('Disabled','Inspect','Apply','Remove','Observe')][string]$Action='Disabled',
     [string]$ExpectedTenantId,[string]$ExpectedAccount,[string]$ExpectedGroupId,[string]$ExpectedGroupDisplayName,
     [string]$ExpectedDeviceObjectId,[string]$ExpectedDeviceId,[string]$ExpectedDeviceName,[string]$ExpectedConfigurationObjectId,
     [string]$OwnedReceiptPath,[string]$ProviderProfilePath,[string]$QualificationPath,[string]$ReviewEvidencePath,

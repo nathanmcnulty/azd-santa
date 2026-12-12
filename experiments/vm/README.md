@@ -12,6 +12,7 @@ MFA, native sync, and rollback. [Installation results](../../docs/private-vm-ins
 [Held certificate evidence](https://github.com/nathanmcnulty/azd-santa/issues/64#issuecomment-7235611041)
 [Native sync and rollback evidence](https://github.com/nathanmcnulty/azd-santa/issues/53#issuecomment-7234759659)
 
+Start with the [one-Mac VM pilot runbook](../../docs/vm-pilot.md).
 See [backend status](../../docs/backend-status.md) for the remaining rollout,
 renewal, and recovery gates.
 The user selected VM-first testing followed by a Container Apps comparison.
