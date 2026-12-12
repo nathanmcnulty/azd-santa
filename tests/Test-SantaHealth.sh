@@ -34,9 +34,17 @@ fixture_santactl() {
   esac
 }
 fixture_extension() {
-  if [[ "$fixture_extension_state" == active ]]; then
-    printf '%s\n' 'ZMCG7MLDV9 com.northpolesec.santa.daemon [activated enabled]'
-  fi
+  local active='* * ZMCG7MLDV9 com.northpolesec.santa.daemon (2026.8/2026.8) Santa [activated enabled]'
+  case "$fixture_extension_state" in
+    active) printf '%s\n' "$active" ;;
+    helper) printf '%s\n' "${active/daemon/daemon.helper}" ;;
+    prefixed_team) printf '%s\n' "${active/ZMCG7MLDV9/XZMCG7MLDV9}" ;;
+    display_team) printf '%s\n' '* * OTHERTEAM1 com.northpolesec.santa.daemon (2026.8/2026.8) Santa ZMCG7MLDV9 [activated enabled]' ;;
+    duplicate) printf '%s\n' "$active" "$active" ;;
+    inactive) printf '%s\n' "$active [terminated]" ;;
+    absent) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 export -f fixture_scutil fixture_profiles fixture_santactl fixture_extension
 
@@ -59,6 +67,13 @@ assert_stdout_absent() {
 run_health connected active 0
 grep -Fxq 'endpointSecurity=active' "$folder/stdout"
 grep -Fxq 'result=passed' "$folder/stdout"
+
+for state in helper prefixed_team display_team duplicate inactive; do
+  run_health connected "$state" 1
+  grep -Fxq 'result=failed' "$folder/stderr"
+  assert_stdout_absent 'endpointSecurity=active'
+  assert_stdout_absent 'result=passed'
+done
 
 run_health disabled active 0
 grep -Fxq 'result=passed' "$folder/stdout"
