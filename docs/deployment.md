@@ -27,8 +27,8 @@ installed. The live steps require separate approval for the exact tenant,
 group, device, and delegated operator account, with the existing Graph consent
 and Intune permissions for each operation.
 
-The live commands check these existing delegated Graph scopes. Check the
-row for the operation you plan to run. Local previews need no Graph access.
+The three deployment steps below check these existing delegated Graph
+scopes. Local previews need no Graph access.
 
 | Operation | Delegated Graph scopes |
 | --- | --- |
@@ -319,8 +319,14 @@ hook flags persist. Use the direct commands for health-only work.
 
 The Intune publisher uses the beta `deviceShellScripts` API, runs the script as
 System, assigns it only to the verified one-member macOS pilot group, and
-requires `DeviceManagementScripts.ReadWrite.All` plus the documented assignment
-permissions. The Defender publisher uses Azure CLI's cached browser/WAM session,
+requires the existing delegated scopes `DeviceManagementScripts.ReadWrite.All`,
+`DeviceManagementConfiguration.ReadWrite.All`,
+`DeviceManagementManagedDevices.ReadWrite.All`, `Group.Read.All`, and
+`Device.Read.All`. Readback uses `DeviceManagementScripts.Read.All`,
+`DeviceManagementManagedDevices.Read.All`, `Group.Read.All`, and
+`Device.Read.All`.
+
+Defender Live Response uses Azure CLI's cached browser/WAM session,
 the legacy `https://api.securitycenter.microsoft.com` token audience required by
 the current API, and the `https://api.security.microsoft.com` REST endpoint. It
 requires `Library.Manage`; automatic execution requires `Machine.LiveResponse`.
