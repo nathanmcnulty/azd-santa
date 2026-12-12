@@ -83,6 +83,50 @@ artifacts private and retain upstream notices. A validated community-only image,
 its dependency inventory and allowed production feature set remain separate
 gates. Our own code's Unlicense does not replace third-party terms.
 
+### Dependency metadata for the pinned evaluation
+
+The Zentral source archive at `88e67b3ce49033aab028029937a6e14f7c489073`
+matches the SHA-256 in [the source lock](../experiments/server/zentral-source.lock.json).
+For each digest in the [dependency image lock](../experiments/server/dependency-images.lock.json),
+the registry index, Linux amd64 manifest and image config matched their
+expected SHA-256 digests. The version readbacks cover the evaluation images
+in that lock.
+
+| Dependency | Linux amd64 config version | Upstream license evidence |
+|---|---|---|
+| PostgreSQL | `18.6-1.pgdg13+2` | [PostgreSQL License](https://www.postgresql.org/about/licence/) |
+| Redis | `7.2.17` | [BSD 3-Clause for Redis 7.2](https://redis.io/legal/licenses/) |
+| RabbitMQ | `3.13.7` | [MPL 2.0 for server and core plug-in source, Apache 2.0 for some OCF files](https://github.com/rabbitmq/rabbitmq-server/blob/v3.13.7/LICENSE) |
+| Elasticsearch | `9.2.1` | Config label `Elastic-License-2.0` and [Elastic distribution licensing](https://www.elastic.co/licensing/elastic-license/faq) |
+
+The source lists 47 direct Python requirements and 159 constraint entries.
+PyPI returned version metadata for all 47 direct constraints. The readback
+found a license expression, legacy license name or license classifier for
+44. It found none of those fields for `cedarpy`, `cel-python` or
+`msgraph-sdk`. To verify installed Python licenses, match the wheel hashes
+and license files from the image to the build evidence.
+
+The npm lock contains 159 entries. Registry metadata matched each locked
+package name, version and integrity value and supplied a license declaration
+for each, including the 99 without a declaration in the lock. The final
+browser bundle still needs its own component and notice inventory.
+
+The builder produces `mkbom`, `xar` and `libxar.so.1` from two source
+revisions and copies them into the runtime image. The
+[bomutils pin](https://github.com/hogliux/bomutils/blob/c247002e2f49878bab32dd0fcf805810ae0992cb/LICENSE)
+contains the GPL version 2 text. The
+[XAR pin](https://github.com/zentralopensource/xar/blob/f1578944c4539960053b5902951dbe5643478fbc/xar/LICENSE)
+contains a three-clause BSD-style notice. Verify the installed binaries and
+retain their applicable notices with the image inventory.
+
+The core Dockerfile still starts from the movable `python:3.14-trixie` and
+`python:3.14-slim-trixie` tags and resolves OS packages during the build. The
+source archive hash alone cannot reproduce the historical image. Complete the
+inventory from the retained evaluation image and the four pinned dependency
+images. Record the actual base-image digests, installed OS and Python package
+versions and hashes, built browser assets, copied native tools and their
+license and NOTICE files. Production and redistribution clearance remain open.
+
 The current canonical backlog validator caught an older in-progress item with
 no owner claim; a new truthful coordinator claim is now recorded, without
 rewriting its historical evidence. Markdown was rendered with the canonical
