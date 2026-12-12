@@ -333,10 +333,29 @@ requires `Library.Manage`; automatic execution requires `Machine.LiveResponse`.
 
 When Intune has not reported a revised configuration profile,
 `scripts/live-response/Get-SantaProfileState.sh` can be published through the
-same guarded Defender library publisher and run against the exact Mac. It
-reports only whether macOS lists Santa's configuration payload and the stable
-inner payload UUID; it does not print other installed profiles or replace
-Intune's per-device delivery evidence.
+same guarded Defender library publisher and run against the exact Mac. With
+no arguments its presence flags are independent inventory searches. They can
+come from different profiles. `result=passed` only means both reads succeeded.
+
+For an optional local check, pass one non-sensitive outer `PayloadIdentifier`
+from the trusted configuration preview or receipt, for example
+`Get-SantaProfileState.sh com.contoso.santa.configuration`. Never pass profile
+contents or credentials. The script reuses the XML read and adds only
+`configurationProfileMarker`.
+
+- `match` requires a unique device-level Configuration profile with that exact
+  identifier and known outer UUID, containing a Santa item with the corresponding
+  `.settings` identifier, payload type and known inner UUID.
+- `mismatch` means the supported device inventory lacks that combination.
+- `unknown` covers ambiguous markers, unsupported or malformed inventory,
+  missing device scope, invalid arguments and parser or XML read failures.
+
+The check uses [profiles(1)](https://keith.github.io/xcode-man-pages/profiles.1.html)
+XML output and the device dictionary and item layout seen in
+[Uber's Chef helper](https://github.com/uber/client-platform-engineering/blob/main/chef/cookbooks/uber_helpers/libraries/node_utils.rb).
+Stable markers can survive revisions. They cannot establish delivered settings,
+revision, Intune delivery, package readiness or real-Mac health. The existing
+one-device Monitor hold remains in effect.
 
 After Intune has processed the assignment, collect its exact-device execution
 result without changing tenant state. `postprovision` does this once; this
