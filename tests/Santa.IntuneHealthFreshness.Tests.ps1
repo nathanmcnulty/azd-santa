@@ -19,13 +19,15 @@ Describe 'Intune Santa health freshness' {
         } | ConvertTo-Json | Set-Content -LiteralPath $receiptPath
         function Connect-MgGraph { param($TenantId,$Scopes,$ContextScope,[switch]$NoWelcome); throw 'Unmocked sign-in' }
         function Get-MgContext { throw 'Unmocked Graph context' }
-        function Invoke-MgGraphRequest { param($Method,$Uri,$OutputType); throw 'Unmocked Graph request' }
+        function Invoke-MgGraphRequest { param($Method,$Uri,$OutputType,$Body,$ContentType); throw 'Unmocked Graph request' }
     }
 
     BeforeEach {
         $now = [DateTimeOffset]::UtcNow
         $published = $now.AddDays(-30)
         $reported = $now.AddMinutes(-10)
+        $runs = @()
+        $caseOutput = Join-Path $TestDrive "$([guid]::NewGuid()).json"
         Mock Connect-MgGraph {}
         Mock Get-MgContext {
             [pscustomobject]@{ tenantId = $tenant; account = $account; authType = 'Delegated'
@@ -36,20 +38,97 @@ Describe 'Intune Santa health freshness' {
         Mock Invoke-MgGraphRequest {
             $Method | Should -Be 'GET'
             switch -Regex ($Uri) {
-                '/members\?' { return @{value=@(@{'@odata.type'='#microsoft.graph.device';displayName='Pilot Mac';deviceId='entra-device';operatingSystem='MacMDM'})} }
-                '/groups/' { return @{displayName='Pilot';securityEnabled=$true;mailEnabled=$false} }
-                '/managedDevices\?' { return @{value=@(@{id='managed-device';deviceName='Pilot Mac';operatingSystem='macOS'})} }
-                '/deviceRunStates\?' { return @{value=$runs} }
+                '/members\?' {
+                    $response = @{value=@(@{'@odata.type'='#microsoft.graph.device';displayName='Pilot Mac';deviceId='entra-device';operatingSystem='MacMDM'})}
+                    if ($fault -eq 'member page') { $response['@odata.nextLink'] = $null }
+                    if ($fault -eq 'member type') { $response.value[0]['@odata.type'] = '#microsoft.graph.user' }
+                    return [pscustomobject]$response
+                }
+                '/groups/' {
+                    $response = @{id=$groupId;displayName='Pilot';securityEnabled=$true;mailEnabled=$false;groupTypes=@();membershipRule=$null}
+                    if ($fault -eq 'group type') { $response.groupTypes = @('DynamicMembership') }
+                    if ($fault -eq 'group rule') { $response.membershipRule = '(device.deviceOSType -eq "MacMDM")' }
+                    if ($fault -eq 'group id') { $response.id = $tenant }
+                    return [pscustomobject]$response
+                }
+                '/managedDevices\?' {
+                    $response = @{value=@(@{id='managed-device';deviceName='Pilot Mac';operatingSystem='macOS'})}
+                    if ($fault -eq 'device page') { $response['@odata.nextLink'] = $null }
+                    return [pscustomobject]$response
+                }
+                '/deviceRunStates\?' {
+                    $response = @{value=$runs}
+                    if ($fault -eq 'run page') { $response['@odata.nextLink'] = $null }
+                    return [pscustomobject]$response
+                }
                 '/deviceShellScripts/' {
-                    return @{
+                    $response = @{
                         id=$scriptId;displayName='Health';description='Owned health script';runAsAccount='system'
                         scriptContent=[Convert]::ToBase64String($healthBytes);lastModifiedDateTime=$published
                         groupAssignments=@(@{targetGroupId=$groupId});assignments=@()
                     }
+                    if ($fault -eq 'assignment page') { $response['assignments@odata.nextLink'] = $null }
+                    if ($fault -eq 'legacy assignment page') { $response['groupAssignments@odata.nextLink'] = $null }
+                    return [pscustomobject]$response
+                }
+                '/deviceShellScripts\?' {
+                    if ($fault -eq 'script inventory') { return [pscustomobject]@{value=@();'@odata.nextLink'=$null} }
+                    if ($fault -in @('assignment page','legacy assignment page')) {
+                        return [pscustomobject]@{value=@(@{
+                            id=$scriptId; displayName="Santa $version health verification (azd-santa)"
+                            description='[azd-santa:health:fixture] Template-owned macOS verification script.'
+                        })}
+                    }
+                    throw 'Complete target reached health inventory.'
                 }
                 default { throw 'Unexpected Graph route' }
             }
         }
+    }
+
+    It 'the collector stops at <fault> without writing a result' -ForEach @(
+        @{fault='group type';error='static membership';reads=1}
+        @{fault='group rule';error='static membership';reads=1}
+        @{fault='group id';error='identity or type';reads=1}
+        @{fault='member page';error='exact one-device';reads=2}
+        @{fault='member type';error='exact one-device';reads=2}
+        @{fault='device page';error='exactly one matching Intune Mac';reads=3}
+        @{fault='assignment page';error='assignment readback is incomplete';reads=4}
+        @{fault='legacy assignment page';error='assignment readback is incomplete';reads=4}
+        @{fault='run page';error='run state readback is incomplete';reads=5}
+    ) {
+        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $caseOutput -UseExistingSession } |
+            Should -Throw "*$error*"
+        Should -Invoke Invoke-MgGraphRequest -Times $reads -Exactly
+        $caseOutput | Should -Not -Exist
+    }
+
+    It 'the publisher stops at <fault> without a mutation or receipt' -ForEach @(
+        @{fault='group type';error='static membership';reads=1}
+        @{fault='group rule';error='static membership';reads=1}
+        @{fault='group id';error='identity or type';reads=1}
+        @{fault='member page';error='exact one-device';reads=2}
+        @{fault='member type';error='exact one-device';reads=2}
+        @{fault='script inventory';error='script inventory is incomplete';reads=3}
+        @{fault='assignment page';error='assignment readback is incomplete';reads=4}
+        @{fault='legacy assignment page';error='assignment readback is incomplete';reads=4}
+        @{fault='complete target';error='Complete target reached health inventory';reads=3}
+    ) {
+        Mock Get-MgContext {
+            [pscustomobject]@{ TenantId=$tenant; Account=$account; Scopes=@(
+                'DeviceManagementScripts.ReadWrite.All','DeviceManagementConfiguration.ReadWrite.All',
+                'DeviceManagementManagedDevices.ReadWrite.All','Group.Read.All','Device.Read.All'
+            ) }
+        }
+        $parameters = @{
+            TenantId=$tenant; PilotGroupId=$groupId; ExpectedGroupDisplayName='Pilot'
+            ExpectedDeviceName='Pilot Mac'; ExpectedAccount=$account; ReceiptPath=$caseOutput
+        }
+        { & "$root/scripts/Publish-SantaIntuneHealthScript.ps1" @parameters -Apply -Confirm:$false } |
+            Should -Throw "*$error*"
+        Should -Invoke Invoke-MgGraphRequest -Times $reads -Exactly -ParameterFilter { $Method -eq 'GET' }
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly -ParameterFilter { $Method -ne 'GET' }
+        $caseOutput | Should -Not -Exist
     }
 
     It 'reports <label> as <expected>' -ForEach @(
@@ -75,9 +154,9 @@ Describe 'Intune Santa health freshness' {
         if ($marker -eq 'duplicate') { $lines += "capturedAtUtc=$time" }
         $message = $lines -join ([string][char]13+[char]10)
         $update = if ($futureReport) { $now.AddHours(2) } elseif ($earlierReport) { $published.AddMinutes(-1) } else { $reported }
-        $runs = if ($state -eq 'absent') { @() } else {
-            @(@{id='run';managedDevice=@{id='managed-device'};resultMessage=$message;runState=$state;errorCode=0;lastStateUpdateDateTime=$update})
-        }
+        $runs = @(if ($state -ne 'absent') {
+            @{id='run';managedDevice=@{id='managed-device'};resultMessage=$message;runState=$state;errorCode=0;lastStateUpdateDateTime=$update}
+        })
         $parameters = @{TenantId=$tenant;ExpectedAccount=$account;PublicationReceiptPath=$receiptPath;OutputPath=$outputPath;UseExistingSession=(-not $legacy)}
         if ($maximum) { $parameters.MaximumEvidenceAgeHours = $maximum }
         & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" @parameters
