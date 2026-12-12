@@ -33,14 +33,6 @@ function Invoke-GraphJson {
     }
     return Invoke-MgGraphRequest @parameters
 }
-function Test-ExactPilotAssignment {
-    param([Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
-    $target = $Assignment.target
-    if (-not $target -or $target.'@odata.type' -ne '#microsoft.graph.groupAssignmentTarget' -or $target.groupId -ne $GroupId) { return $false }
-    $filterId = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterId']
-    $filterType = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterType']
-    return (-not $filterId -or -not $filterId.Value) -and (-not $filterType -or $filterType.Value -in @($null, 'none'))
-}
 function Get-RemoteProperty {
     param([Parameter(Mandatory)][object] $Object, [Parameter(Mandatory)][string] $Name)
     $property = $Object.PSObject.Properties[$Name]
@@ -107,6 +99,7 @@ if ($group.displayName -ne $ExpectedGroupDisplayName) { throw "Pilot group name 
 if (-not $group.securityEnabled -or $group.mailEnabled) { throw 'Pilot target must be a security-enabled, non-mail-enabled group.' }
 if ('DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must have static membership.' }
 $members = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem,operatingSystemVersion,userPrincipalName&`$top=100" -Body $null
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1) { throw "Pilot group must contain exactly one member; found $(@($members.value).Count)." }
 $pilotMember = @($members.value)[0]
 if ($pilotMember.'@odata.type' -ne '#microsoft.graph.device' -or $pilotMember.displayName -cne $ExpectedDeviceName -or $pilotMember.operatingSystem -notmatch '^Mac') {
@@ -129,9 +122,10 @@ $preflight = @(
                 throw "Profile '$($remote.id)' is not the expected template-owned macOS custom configuration."
             }
             $assignmentResult = Invoke-GraphJson -Method GET -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assignments" -Body $null
-            if (Get-RemoteProperty -Object $assignmentResult -Name '@odata.nextLink') { throw "Assignment inventory for profile '$($remote.id)' is incomplete." }
-            $assignments = @($assignmentResult.value)
-            if ($assignments.Count -gt 1 -or @($assignments | Where-Object { -not (Test-ExactPilotAssignment -Assignment $_ -GroupId $PilotGroupId) }).Count -gt 0) {
+            Assert-SantaAssignmentCollection -Response $assignmentResult
+            $assignments = $assignmentResult.value
+            if ($assignments.Count -gt 1 -or ($assignments.Count -eq 1 -and
+                -not (Test-SantaPilotAssignment -Assignment $assignments[0] -GroupId $PilotGroupId))) {
                 throw "Profile '$($remote.id)' has an assignment outside the authorized pilot group."
             }
         }
@@ -187,8 +181,8 @@ foreach ($item in $preflight) {
         Invoke-GraphJson -Method POST -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assign" -Body $assignmentBody | Out-Null
     }
     $verifiedAssignments = Invoke-GraphJson -Method GET -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assignments" -Body $null
-    $verified = @($verifiedAssignments.value)
-    if ($verified.Count -ne 1 -or -not (Test-ExactPilotAssignment -Assignment $verified[0] -GroupId $PilotGroupId)) {
+    Assert-SantaAssignmentCollection -Response $verifiedAssignments
+    if ($verifiedAssignments.value.Count -ne 1 -or -not (Test-SantaPilotAssignment -Assignment $verifiedAssignments.value[0] -GroupId $PilotGroupId)) {
         throw "Assignment verification failed for '$($remote.id)'."
     }
     $receipt.profiles += [ordered]@{ id = $profileSpec.id; objectId = $remote.id; displayName = $profileSpec.displayName; action = $action; assignmentGroupId = $PilotGroupId }

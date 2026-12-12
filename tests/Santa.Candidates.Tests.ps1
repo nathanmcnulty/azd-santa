@@ -27,7 +27,8 @@ Describe 'Offline Santa candidate artifact verification' {
     BeforeAll {
         $script:checker = Join-Path $script:root 'scripts/Test-SantaRuleCandidate.ps1'
         $script:artifact = Join-Path $TestDrive 'generated-candidate.json'
-        New-SantaRuleCandidate -InputPath (Write-Input $script:fixture) -OutputPath $script:artifact `
+        $script:evidencePath = Write-Input $script:fixture
+        New-SantaRuleCandidate -InputPath $script:evidencePath -OutputPath $script:artifact `
             -Policy BLOCKLIST -EvaluationTime $script:evaluation -ReviewExpiresAt $script:expiry | Out-Null
         $script:generated = Get-Content -LiteralPath $script:artifact -Raw
     }
@@ -42,6 +43,55 @@ Describe 'Offline Santa candidate artifact verification' {
         $result.candidateId | Should -BeExactly $draft.candidateId
         $result.outputDigest | Should -BeExactly $draft.outputDigest
         (Get-FileHash -LiteralPath $path).Hash | Should -BeExactly $before
+    }
+
+    It 'reproduces the known fixture without changing files or returning source fields' {
+        $before = Get-ChildItem $TestDrive -Force -File | Get-FileHash
+        $result = & $script:checker -InputPath $script:artifact -EvidencePath $script:evidencePath
+        ($result.PSObject.Properties.Name -join ',') | Should -BeExactly 'candidateId,outputDigest,evidenceMatched'
+        $result.evidenceMatched | Should -BeTrue
+        $draft = ConvertFrom-Json $script:generated
+        $result.candidateId | Should -BeExactly $draft.candidateId
+        $result.outputDigest | Should -BeExactly $draft.outputDigest
+        $after = Get-ChildItem $TestDrive -Force -File | Get-FileHash
+        Compare-Object $before $after -Property Path, Hash | Should -BeNullOrEmpty
+    }
+
+    It 'uses the recorded policy and exact UTC ticks across a date boundary' {
+        $start = [datetimeoffset]'2026-09-22T01:59:59.9999999+02:00'
+        $path = Join-Path $TestDrive 'midnight.json'
+        New-SantaRuleCandidate -InputPath $script:evidencePath -OutputPath $path -Policy ALLOWLIST `
+            -EvaluationTime $start -ReviewExpiresAt $start.AddTicks(1) | Out-Null
+        (Test-SantaRuleCandidate -InputPath $path -EvidencePath $script:evidencePath).evidenceMatched | Should -BeTrue
+    }
+
+    It 'rejects a changed projection even when counts, times and binary are unchanged' {
+        $changed = Write-Input $script:fixture.Replace('"DENY"', '"ALLOW"')
+        { & $script:checker -InputPath $script:artifact -EvidencePath $changed } | Should -Throw '*do not match the supplied evidence*'
+    }
+
+    It 'rejects mixed, malformed, oversized and remote evidence' {
+        $other = Get-Event
+        $other.eventId = 'another'
+        $other.binary.sha256 = 'c' * 64
+        $mixed = Write-Input (ConvertTo-Json -InputObject @((Get-Event), $other) -Depth 20)
+        { Test-SantaRuleCandidate $script:artifact -EvidencePath $mixed } | Should -Throw '*one binary SHA*'
+        { Test-SantaRuleCandidate $script:artifact -EvidencePath (Write-Input '[{') } | Should -Throw
+        { Test-SantaRuleCandidate $script:artifact -EvidencePath (Write-Input (' ' * (1MB + 1))) } | Should -Throw '*1 MiB*'
+        { Test-SantaRuleCandidate $script:artifact -EvidencePath 'https://example.invalid/events' } | Should -Throw '*local filesystem*'
+    }
+
+    It 'rejects a self-consistent altered <field> with the original evidence digest' -ForEach @(
+        @{ field = 'count'; original = '"eventCount":1'; replacement = '"eventCount":2' }
+        @{ field = 'time'; original = '"firstSeen":"2026-09-21T18'; replacement = '"firstSeen":"2026-09-21T17' }
+    ) {
+        $payload = $script:generated.Replace($original, $replacement) -replace ',"outputDigest":"[0-9a-f]{64}"}$', '}'
+        $identity = $payload -replace ',"candidateId":"candidate-[0-9a-f]{64}"', ''
+        $id = 'candidate-' + (Get-Hash ("santa/candidate/1.1`n" + $identity))
+        $payload = $payload -replace 'candidate-[0-9a-f]{64}', $id
+        $path = Write-Input ($payload.Substring(0, $payload.Length - 1) + ',"outputDigest":"' + (Get-Hash $payload) + '"}')
+        (Test-SantaRuleCandidate $path).candidateId | Should -BeExactly $id
+        { Test-SantaRuleCandidate $path -EvidencePath $script:evidencePath } | Should -Throw '*do not match the supplied evidence*'
     }
 
     It 'rejects an edited output digest and edited rule content' {
@@ -194,6 +244,7 @@ Describe 'Offline Santa candidate boundary' {
             [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]'tr-TR'
             $b = New-Draft $second
             $a | Should -Be $b
+            (Test-SantaRuleCandidate (Write-Input $a) -EvidencePath (Write-Input $second)).evidenceMatched | Should -BeTrue
             ($b | ConvertFrom-Json).observation.eventCount | Should -Be 2
         } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
     }

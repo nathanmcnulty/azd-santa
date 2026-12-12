@@ -28,6 +28,7 @@ jobs:
         shell: /bin/zsh -e {0}
         run: |
           /bin/zsh -n ./scripts/Test-SantaEndpoint.sh
+          /bin/bash ./tests/Test-SantaEndpointEvidence.sh
           /bin/bash -n ./scripts/live-response/Get-SantaHealth.sh
           /bin/bash ./tests/Test-SantaHealth.sh
           /bin/bash -n ./scripts/live-response/Get-SantaRuleReceipt.sh

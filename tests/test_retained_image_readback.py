@@ -16,7 +16,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from test_retained_image_archive import fixture
+from test_retained_image_blob import target
 import retained_image_export as export
+from retained_image_key_handoff import Handoff
 import retained_image_load as loader
 import retained_image_readback as readback
 import restore_tooling_bundle as tooling
@@ -158,6 +160,60 @@ class ReadbackTests(unittest.TestCase):
         with patch.object(readback, 'decrypt_staging', changed):
             with self.assertRaises(readback.ReadbackRejected), self.verify():
                 self.fail('Unexpected plaintext release')
+
+    def test_missing_docker_cli_preserves_consumed_handoff_and_stops_before_load(self):
+        with TemporaryDirectory(dir=Path.home()) as temporary, socket.socket(socket.AF_UNIX) as endpoint:
+            root = Path(temporary)
+            source = root / 'image.sealed'
+            source.write_bytes(self.source.read_bytes())
+            source.chmod(0o600)
+            path = root / 'docker.sock'
+            endpoint.bind(str(path))
+            raw = export.encoded(self.result)
+            boot_id = '33333333-3333-4333-8333-333333333333'
+            handoff = Handoff(target('receiver'), raw, completion_sha256=sha(raw),
+                inventory_sha256=self.inventory_sha256, recipient_sha256=sha(self.public),
+                image_name='core', image_id=self.image_id, boot_id=boot_id)
+            offer = handoff.offer(source, root, _boot=lambda _: boot_id)
+            envelope = handoff.seal(offer, sha(offer), self.key)
+            attempt = root / 'attempt'
+
+            def load(destination):
+                return handoff.load(source, root, sha(offer), envelope, sha(envelope),
+                    socket=path, staging=root, attempt=destination, _boot=lambda _: boot_id)
+
+            missing = FileNotFoundError(2, 'private detail', '/usr/bin/docker')
+            with patch.object(loader.subprocess, 'run', side_effect=missing) as run:
+                with self.assertRaises(loader.blob.RetentionRejected) as failure:
+                    load(attempt)
+                self.assertEqual(str(failure.exception),
+                                 'Docker CLI unavailable at /usr/bin/docker. Preserve the attempt journal.')
+                with self.assertRaises(loader.blob.RetentionRejected):
+                    load(root / 'replay')
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][:5],
+                                 ['/usr/bin/docker', '--host', 'unix://' + str(path), 'container', 'ls'])
+            self.assertFalse((root / 'replay').exists())
+            intent = json.loads((attempt / 'intent.json').read_bytes())
+            self.assertEqual(intent['state'], 'load-uncertain')
+            self.assertFalse(intent['image_loaded'])
+            self.assertFalse((attempt / 'outcome.json').exists())
+            self.assertEqual(json.loads((attempt / 'failure.json').read_bytes()),
+                             dict(scope=loader.SCOPE, phase='idle-before', reason='docker-cli-unavailable'))
+
+    def test_other_missing_file_and_vanished_socket_are_not_missing_cli(self):
+        path = self.home / 'docker.sock'
+        with socket.socket(socket.AF_UNIX) as endpoint:
+            endpoint.bind(str(path))
+            docker = loader.RecoveryDocker(path)
+            missing = FileNotFoundError(2, 'missing file', '/other')
+            with patch.object(loader.subprocess, 'run', side_effect=missing) as run:
+                with self.assertRaises(FileNotFoundError):
+                    docker.require_idle(loader.time.monotonic() + 60)
+                path.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    docker.require_idle(loader.time.monotonic() + 60)
+                run.assert_called_once()
 
     def test_load_transport_failure_keeps_intent_and_blocks_replay(self):
         with TemporaryDirectory(dir=Path.home()) as temporary:

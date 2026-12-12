@@ -4,11 +4,13 @@ Azure Developer CLI template for preparing and, in later authorized phases, depl
 
 ## Run the one-device Intune Monitor pilot
 
-If you already have Intune and one enrolled pilot Mac, start with the
+If you already have Intune and one enrolled pilot Mac,
+[verify and extract the supplied pilot kit ZIP](docs/deployment.md#verify-and-extract-the-pilot-kit),
+then open `START-HERE.md` and run the pilot from the extracted folder.
+Maintainers can [build the ZIP offline](docs/deployment.md#build-the-intune-only-pilot-zip-offline).
+If you already have a reviewed checkout with the vendored Santa PKG and
+verification receipt, use the
 [standalone Intune quickstart](docs/deployment.md#intune-only-monitor-pilot).
-From a local checkout, preview the prerequisite profiles, apply them after
-authorization, collect fresh status for the exact Mac, then publish the pinned
-PKG and verify Monitor mode on the Mac.
 
 This path needs PowerShell 7.6+, the Microsoft Graph Authentication module, and
 approved Intune access. It runs without azd, Azure CLI, an Azure subscription or
@@ -107,6 +109,8 @@ Maintained PowerShell management scripts and modules require PowerShell **7.6 or
 later** on a supported management host. Development tests require **Pester 6.2 or
 later**; CI installs and imports exactly Pester 6.2.0 and selects hash-verified
 64-bit PowerShell 7.6.6. Import the intended Pester version before running tests.
+Install Python 3 on the management host for profile validation. The postprovision
+hook accepts either `python3` or `python` on PATH.
 
 The Mac endpoint evidence collector remains a native zsh script, and the
 self-contained Intune/Defender scripts remain native Bash. They do not require
@@ -180,7 +184,13 @@ dependencies retain their respective terms. See [third-party notices](THIRD_PART
 
 ## Status
 
-Phase 0 one-device deployment is in progress. The immutable upstream PKG passed SHA-256, installer-identity, Gatekeeper online-notarization, and package-metadata verification on macOS; the upstream artifact has no stapled ticket, so offline installability is not claimed. All five profiles reported remediated on the exact pilot Mac. The verified PKG was uploaded to Intune, published as `Santa 2026.8 (azd-santa pilot)`, and assigned Required only to the one-member pilot group. Intune reported the app installed on `C02GF7BBQ6L4` at `2026-09-22T00:37:18Z`. Defender Live Response verified that ASDF2 maps to `C02GF7BBQ6L4`, Santa `2026.8` is in Monitor mode, its doctor checks report no configuration errors, and the Santa Endpoint Security extension is activated and enabled. Intune also reported a successful run of the assigned health script on that exact Mac at `2026-09-22T06:41:26Z`. Sync-server compatibility and controlled rule behavior remain unproven.
+In the September 2026 phase 0 pilot, the immutable upstream PKG passed SHA-256, installer-identity, Gatekeeper online-notarization, and package-metadata verification on macOS; the upstream artifact has no stapled ticket, so offline installability is not claimed. All five profiles reported remediated on the exact pilot Mac. The verified PKG was uploaded to Intune, published as `Santa 2026.8 (azd-santa pilot)`, and assigned Required only to the one-member pilot group. Intune reported the app installed on `C02GF7BBQ6L4` at `2026-09-22T00:37:18Z`. Defender Live Response verified that ASDF2 maps to `C02GF7BBQ6L4`, Santa `2026.8` is in Monitor mode, its doctor checks report no configuration errors, and the Santa Endpoint Security extension is activated and enabled. Intune also reported a successful run of the assigned health script on that exact Mac at `2026-09-22T06:41:26Z`.
+
+A later restricted, one-Mac VM trial enrolled the Monitor-mode client, synced
+one synthetic rule, and verified rollback and subsequent client behavior. The
+HTTPS pilot was retired. Current profile delivery, supported provider
+operation, and recovery remain separate qualification work.
+[Backend evidence and remaining gates](docs/backend-status.md)
 
 Saved package, assignment, required-profile and Mac-health artifacts can be inspected independently with the [local artifact inspector](docs/artifact-inspection.md) on PowerShell 7.6+. Its results describe artifact conformance; current Mac readiness stays pending until separately authorized service and endpoint evidence is collected.
 

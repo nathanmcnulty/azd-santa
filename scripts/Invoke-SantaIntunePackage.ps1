@@ -35,13 +35,18 @@ function Invoke-GraphJson {
     }
     Invoke-MgGraphRequest @parameters
 }
+function Test-MatchingCanonicalGuid {
+    param($Actual, $Expected)
+    $parsedId = [guid]::Empty
+    return $Actual -is [string] -and $Expected -is [string] -and
+        [guid]::TryParseExact($Actual, 'D', [ref] $parsedId) -and $parsedId -ne [guid]::Empty -and
+        [string]::Equals($Actual, $parsedId.ToString('D'), [StringComparison]::OrdinalIgnoreCase) -and
+        [string]::Equals($Actual, $Expected, [StringComparison]::OrdinalIgnoreCase)
+}
 function Test-ExactRequiredAssignment {
-    param([Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
-    $target = $Assignment.target
-    if ($Assignment.intent -ne 'required' -or -not $target -or $target.'@odata.type' -ne '#microsoft.graph.groupAssignmentTarget' -or $target.groupId -ne $GroupId) { return $false }
-    $filterId = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterId']
-    $filterType = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterType']
-    return (-not $filterId -or -not $filterId.Value) -and (-not $filterType -or $filterType.Value -in @($null, 'none'))
+    param([object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
+    return (Test-SantaPilotAssignment -Assignment $Assignment -GroupId $GroupId) -and
+        $Assignment.intent -is [string] -and $Assignment.intent.Equals('required', [StringComparison]::OrdinalIgnoreCase)
 }
 function Write-PackageReceipt {
     param([Parameter(Mandatory)][object] $App, [Parameter(Mandatory)][object] $File, [Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $Action)
@@ -73,7 +78,13 @@ function Wait-ContentFileState {
 
 function Protect-IntuneContent {
     param([Parameter(Mandatory)][string] $Path)
-    $source = $target = $crypto = $encryptor = $aes = $hmac = $keyGenerator = $null
+    # Hash and encrypt the same snapshot, even if the file changed since preflight.
+    $source = [IO.File]::ReadAllBytes($Path)
+    $digest = [Security.Cryptography.SHA256]::HashData($source)
+    if ($source.Length -ne $lock.package.size -or [Convert]::ToHexString($digest) -ne $lock.package.sha256) {
+        throw 'Package bytes no longer match the release lock.'
+    }
+    $target = $crypto = $encryptor = $aes = $hmac = $keyGenerator = $null
     try {
         $aes = [Security.Cryptography.Aes]::Create()
         $initializationVector = $aes.IV
@@ -87,9 +98,8 @@ function Protect-IntuneContent {
         $target = [IO.MemoryStream]::new()
         $target.Write([byte[]]::new($hmacLength + $initializationVector.Length), 0, $hmacLength + $initializationVector.Length)
         $encryptor = $aes.CreateEncryptor($encryptionKey, $initializationVector)
-        $source = [IO.File]::OpenRead($Path)
         $crypto = [Security.Cryptography.CryptoStream]::new($target, $encryptor, [Security.Cryptography.CryptoStreamMode]::Write, $true)
-        $source.CopyTo($crypto)
+        $crypto.Write($source, 0, $source.Length)
         $crypto.FlushFinalBlock()
         $target.Position = $hmacLength
         $target.Write($initializationVector, 0, $initializationVector.Length)
@@ -97,7 +107,6 @@ function Protect-IntuneContent {
         $mac = $hmac.ComputeHash($target)
         $target.Position = 0
         $target.Write($mac, 0, $mac.Length)
-        $digest = [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))
         [pscustomobject]@{
             Bytes = $target.ToArray()
             Info = [ordered]@{
@@ -114,7 +123,6 @@ function Protect-IntuneContent {
     }
     finally {
         if ($crypto) { $crypto.Dispose() }
-        if ($source) { $source.Dispose() }
         if ($encryptor) { $encryptor.Dispose() }
         if ($target) { $target.Dispose() }
         if ($hmac) { $hmac.Dispose() }
@@ -141,6 +149,7 @@ function Send-BlockBlob {
     Write-Progress -Activity 'Uploading Santa package to Intune storage' -Completed
 }
 
+$PackagePath = (Resolve-Path -LiteralPath $PackagePath).ProviderPath
 Test-SantaPackageVerificationReceipt -Path $PackageVerificationReceiptPath -PackagePath $PackagePath | Out-Null
 $profileStatusRaw = Get-Content -LiteralPath $ProfileStatusPath -Raw
 if (-not ($profileStatusRaw | Test-Json -SchemaFile (Join-Path (Split-Path -Parent $PSScriptRoot) 'schemas/intune-profile-status.schema.json') -ErrorAction Stop)) {
@@ -171,7 +180,54 @@ $group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/gro
 if ($group.displayName -ne $ExpectedPilotGroupName) { throw "Pilot group display name mismatch: $($group.displayName)" }
 if (-not $group.securityEnabled -or $group.mailEnabled -or 'DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must be a static security group.' }
 $members = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem"
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1 -or $members.value[0].'@odata.type' -ne '#microsoft.graph.device' -or $members.value[0].displayName -ne $ExpectedDeviceName -or $members.value[0].operatingSystem -notin @('macOS', 'MacMDM')) { throw 'Pilot group is not the exact one-device macOS target.' }
+
+$pilotMember = $members.value[0]
+$expectedIdentity = @{
+    id = $profileStatus.pilotGroup.memberId
+    deviceId = $profileStatus.pilotDevice.aadDeviceId
+}
+foreach ($field in $expectedIdentity.Keys) {
+    if (-not (Test-MatchingCanonicalGuid -Actual $pilotMember.$field -Expected $expectedIdentity[$field])) {
+        throw 'Pilot device identity does not match the validated profile status report.'
+    }
+}
+
+$registrationId = $pilotMember.deviceId.ToLowerInvariant()
+$managedDevices = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber,managementState&`$top=2"
+if ($managedDevices -isnot [pscustomobject] -or $null -ne $managedDevices.PSObject.Properties['@odata.nextLink'] -or
+    $managedDevices.value -isnot [array] -or $managedDevices.value.Count -ne 1) {
+    throw 'Pilot managed-device lookup is incomplete or did not return exactly one record.'
+}
+
+$count = $managedDevices.PSObject.Properties['@odata.count']
+if ($null -ne $count -and (($count.Value -isnot [int] -and $count.Value -isnot [long]) -or $count.Value -ne 1)) {
+    throw 'Pilot managed-device lookup returned invalid @odata.count.'
+}
+
+$managedDevice = $managedDevices.value[0]
+if ($managedDevice -isnot [pscustomobject] -or
+    -not (Test-MatchingCanonicalGuid -Actual $managedDevice.id -Expected $profileStatus.pilotDevice.managedDeviceId) -or
+    -not (Test-MatchingCanonicalGuid -Actual $managedDevice.azureADDeviceId -Expected $registrationId) -or
+    $managedDevice.deviceName -isnot [string] -or
+    -not [string]::Equals($managedDevice.deviceName, $ExpectedDeviceName, [StringComparison]::Ordinal) -or
+    $managedDevice.operatingSystem -isnot [string] -or
+    -not [string]::Equals($managedDevice.operatingSystem, 'macOS', [StringComparison]::OrdinalIgnoreCase) -or
+    $managedDevice.serialNumber -isnot [string] -or [string]::IsNullOrWhiteSpace($managedDevice.serialNumber) -or
+    -not [string]::Equals($managedDevice.serialNumber, $profileStatus.pilotDevice.serialNumber, [StringComparison]::Ordinal)) {
+    throw 'Current Intune enrollment does not match the validated profile status report and exact pilot target.'
+}
+
+$deviceType = $managedDevice.PSObject.Properties['@odata.type']
+if ($null -ne $deviceType -and ($deviceType.Value -isnot [string] -or
+    -not [string]::Equals($deviceType.Value, '#microsoft.graph.managedDevice', [StringComparison]::Ordinal))) {
+    throw 'Pilot managed-device record returned invalid @odata.type.'
+}
+if ($managedDevice.managementState -isnot [string] -or
+    -not [string]::Equals($managedDevice.managementState, 'managed', [StringComparison]::Ordinal)) {
+    throw "Current Intune enrollment must have managementState 'managed'."
+}
 
 $escapedName = $displayName.Replace("'", "''")
 $existing = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps?`$filter=displayName eq '$escapedName'"
@@ -181,7 +237,7 @@ $appBody = [ordered]@{
     displayName = $displayName
     description = 'Santa endpoint security in MONITOR mode. Owned by the azd-santa one-device pilot.'
     publisher = 'North Pole Security, Inc.'
-    fileName = [IO.Path]::GetFileName($PackagePath)
+    fileName = $lock.package.assetName
     primaryBundleId = [string]$lock.package.bundleIdentifier
     primaryBundleVersion = [string]$lock.package.bundleShortVersion
     includedApps = @([ordered]@{ '@odata.type' = 'microsoft.graph.macOSIncludedApp'; bundleId = [string]$lock.package.bundleIdentifier; bundleVersion = [string]$lock.package.bundleShortVersion })
@@ -206,8 +262,9 @@ if ($existingApps.Count -eq 1) {
         throw "Existing app '$($app.id)' does not match the locked template-owned package."
     }
     $readback = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)/assignments"
+    Assert-SantaAssignmentCollection -Response $readback
     if ($app.committedContentVersion) {
-        if ($app.publishingState -ne 'published' -or @($readback.value).Count -ne 1 -or
+        if ($app.publishingState -ne 'published' -or $readback.value.Count -ne 1 -or
             -not (Test-ExactRequiredAssignment -Assignment $readback.value[0] -GroupId $PilotGroupId)) {
             throw "Published app '$($app.id)' is not in the exact required pilot state."
         }
@@ -219,9 +276,10 @@ if ($existingApps.Count -eq 1) {
         Write-PackageReceipt -App $app -File $contentFiles.value[0] -Assignment $readback.value[0] -Action 'verified-existing' | ConvertTo-Json -Depth 20
         return
     }
-    if (@($readback.value).Count -ne 0 -or $app.isAssigned) { throw "Uncommitted app '$($app.id)' already has assignments." }
+    if ($readback.value.Count -ne 0 -or $app.isAssigned) { throw "Uncommitted app '$($app.id)' already has assignments." }
 }
-else {
+$protected = Protect-IntuneContent -Path $PackagePath
+if ($existingApps.Count -eq 0) {
     $app = Invoke-GraphJson -Method POST -Uri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Body $appBody
 }
 $base = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)/microsoft.graph.macOSPkgApp/contentVersions"
@@ -237,11 +295,10 @@ elseif (@($existingContent.value).Count -eq 1) {
 else {
     throw 'The uncommitted template-owned app has multiple content versions; refusing an ambiguous retry.'
 }
-$protected = Protect-IntuneContent -Path $PackagePath
 $fileBody = [ordered]@{
     '@odata.type' = '#microsoft.graph.mobileAppContentFile'
-    name = [IO.Path]::GetFileName($PackagePath)
-    size = [IO.FileInfo]::new($PackagePath).Length
+    name = $lock.package.assetName
+    size = $lock.package.size
     sizeEncrypted = $protected.Bytes.Length
     isFrameworkFile = $false
     isDependency = $false
@@ -268,5 +325,6 @@ $assignment = Invoke-GraphJson -Method POST -Uri "https://graph.microsoft.com/be
     target = [ordered]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $PilotGroupId }
 })
 $readback = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)/assignments"
-if (@($readback.value).Count -ne 1 -or -not (Test-ExactRequiredAssignment -Assignment $readback.value[0] -GroupId $PilotGroupId)) { throw 'Assignment read-back did not match the exact required pilot target.' }
+Assert-SantaAssignmentCollection -Response $readback
+if ($readback.value.Count -ne 1 -or -not (Test-ExactRequiredAssignment -Assignment $readback.value[0] -GroupId $PilotGroupId)) { throw 'Assignment read-back did not match the exact required pilot target.' }
 Write-PackageReceipt -App $app -File $file -Assignment $readback.value[0] -Action 'uploaded' | ConvertTo-Json -Depth 20

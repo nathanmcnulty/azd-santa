@@ -1,0 +1,424 @@
+#Requires -Version 7.6
+Describe 'Intune pilot exact target enumeration' {
+    BeforeAll {
+        $root = Split-Path -Parent $PSScriptRoot
+        $pilot = Join-Path $TestDrive 'pilot'
+        New-Item -ItemType Directory -Path $pilot | Out-Null
+        foreach ($directory in 'scripts', 'profiles', 'schemas') {
+            Copy-Item (Join-Path $root $directory) -Destination $pilot -Recurse
+        }
+        New-Item -ItemType Directory -Path (Join-Path $pilot 'package') | Out-Null
+        Copy-Item (Join-Path $root 'package/santa.lock.json') (Join-Path $pilot 'package')
+
+        $status = Get-Content -Raw (Join-Path $PSScriptRoot 'fixtures/intune/profile-status-success.json') | ConvertFrom-Json -DateKind String
+        $status.collectedAt = [DateTimeOffset]::UtcNow.ToString('o')
+        $status.pilotGroup.memberId = '55555555-5555-4555-8555-55555555555a'
+        $status.pilotDevice.entraObjectId = $status.pilotGroup.memberId
+        $status.pilotDevice.aadDeviceId = '66666666-6666-4666-8666-66666666666b'
+        $statusPath = Join-Path $TestDrive 'profile-status-input.json'
+        $status | ConvertTo-Json -Depth 30 | Set-Content $statusPath
+        $inputReceipt = Get-Content -Raw (Join-Path $PSScriptRoot 'fixtures/intune/profile-receipt.json') | ConvertFrom-Json
+        $inputReceipt.pilotGroup | Add-Member NoteProperty memberId $status.pilotGroup.memberId
+        $inputReceiptPath = Join-Path $TestDrive 'profile-receipt-input.json'
+        $inputReceipt | ConvertTo-Json -Depth 10 | Set-Content $inputReceiptPath
+        $outputPath = Join-Path $TestDrive 'output.json'
+
+        function Get-MgContext {
+            [CmdletBinding()]
+            param()
+            [pscustomobject]@{
+                TenantId = $status.tenantId
+                Account = $status.account
+                Environment = 'Global'
+                Scopes = @('DeviceManagementConfiguration.ReadWrite.All', 'DeviceManagementConfiguration.Read.All',
+                    'DeviceManagementManagedDevices.Read.All', 'Device.Read.All', 'Group.Read.All')
+            }
+        }
+        function Connect-MgGraph {
+            param($TenantId, $Scopes, $ContextScope, [switch] $NoWelcome)
+            if ($ContextScope -ne 'Process') { throw 'Unexpected authentication' }
+        }
+        function Get-MgEnvironment {
+            [pscustomobject]@{ Name = 'Global'; GraphEndpoint = 'https://graph.microsoft.com' }
+        }
+        function Invoke-MgGraphRequest {
+            param($Method, $Uri, $OutputType, $Body, $ContentType)
+            $requests.Add($Uri)
+            if ($publisherGraph -and $Uri -match '/(mobileApps|deviceConfigurations)') {
+                return & $publisherGraph $Method $Uri $Body
+            }
+            if ($Method -ne 'GET' -or $OutputType -ne 'PSObject') { throw "Unexpected Graph request $Method $Uri" }
+            switch -Regex ($Uri) {
+                '/groups/[^/?]+\?' {
+                    return [pscustomobject]@{
+                        id = $status.pilotGroup.id; displayName = $status.pilotGroup.displayName
+                        securityEnabled = $true; mailEnabled = $false; groupTypes = @(); membershipRule = $null
+                    }
+                }
+                '/members\?' { return $members }
+                '/v1.0/devices/[^/?]+\?' {
+                    return [pscustomobject]@{ id = $member.id; deviceId = $member.deviceId; displayName = $member.displayName; accountEnabled = $true }
+                }
+                '/managedDevices\?' { return $managedDevices }
+                '/deviceConfigurationStates$' { throw 'Unexpected URI without query' }
+                '/deviceConfigurationStates\?' { return $deviceStates }
+                '/deviceConfigurations(?:/[^/?]+)?\?|/mobileApps\?' { throw 'Reached downstream inventory' }
+                default { throw "Unexpected Graph URI $Uri" }
+            }
+        }
+    }
+
+    BeforeEach {
+        $publisherGraph = $null
+        $requests = [System.Collections.Generic.List[string]]::new()
+        $member = [pscustomobject]@{
+            '@odata.type' = '#microsoft.graph.device'
+            id = $status.pilotGroup.memberId
+            deviceId = $status.pilotDevice.aadDeviceId
+            displayName = $status.pilotDevice.deviceName
+            operatingSystem = 'macOS'
+        }
+        $members = [pscustomobject]@{ value = @($member) }
+        $managedDevices = [pscustomobject]@{
+            value = @([pscustomobject]@{
+                id = $status.pilotDevice.managedDeviceId
+                azureADDeviceId = $member.deviceId
+                deviceName = $member.displayName
+                operatingSystem = 'macOS'
+                serialNumber = $status.pilotDevice.serialNumber
+                managementState = 'managed'
+                osVersion = $status.pilotDevice.osVersion
+                complianceState = $status.pilotDevice.complianceState
+                lastSyncDateTime = $status.pilotDevice.lastSyncDateTime
+            })
+        }
+        $deviceStates = [pscustomobject]@{ value = @() }
+        $target = @{ TenantId = $status.tenantId; ExpectedAccount = $status.account; ExpectedDeviceName = $member.displayName }
+        $publish = @{ PilotGroupId = $status.pilotGroup.id; ReceiptPath = $outputPath; Apply = $true; Confirm = $false }
+    }
+
+    It '<Path> handles the exact target boundary for <Scenario>' -ForEach @(
+        @{ Path = 'profiles'; Scenario = 'group continuation'; Link = 'https://graph.microsoft.com/next'; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
+        @{ Path = 'profiles'; Scenario = 'complete target'; StopAt = '/deviceConfigurations\?'; Calls = 3; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'package'; Scenario = 'group continuation'; Link = $false; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
+        @{ Path = 'package'; Scenario = 'changed Entra object ID'; Field = 'id'; LiveId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'changed AAD device ID'; Field = 'deviceId'; LiveId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'malformed ID'; Field = 'deviceId'; LiveId = 'not-a-guid'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'missing ID'; Field = 'id'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'space-padded Entra object ID in both responses'; PaddedField = 'id'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'space-padded AAD device ID in both responses'; PaddedField = 'deviceId'; StopAt = '/members\?'; Calls = 2; ErrorText = '*identity does not match*' }
+        @{ Path = 'package'; Scenario = 'same serial and Entra IDs after re-enrollment'; ManagedField = 'id'; ManagedValue = '88888888-8888-4888-8888-888888888888' }
+        @{ Path = 'package'; Scenario = 'foreign Entra registration'; ManagedField = 'azureADDeviceId'; ManagedValue = '88888888-8888-4888-8888-888888888888' }
+        @{ Path = 'package'; Scenario = 'noncanonical managed ID'; ManagedField = 'id'; ManagedValue = ' 77777777-7777-4777-8777-777777777777 ' }
+        @{ Path = 'package'; Scenario = 'zero managed ID'; ManagedField = 'id'; ManagedValue = '00000000-0000-0000-0000-000000000000' }
+        @{ Path = 'package'; Scenario = 'nonscalar Entra registration'; ManagedField = 'azureADDeviceId'; ManagedValue = @('66666666-6666-4666-8666-66666666666b') }
+        @{ Path = 'package'; Scenario = 'wrong-case device name'; ManagedField = 'deviceName'; ManagedValue = 'pilot-mac' }
+        @{ Path = 'package'; Scenario = 'foreign operating system'; ManagedField = 'operatingSystem'; ManagedValue = 'Windows' }
+        @{ Path = 'package'; Scenario = 'wrong-case serial'; ManagedField = 'serialNumber'; ManagedValue = 'c00000000000' }
+        @{ Path = 'package'; Scenario = 'serial with an extra Unicode character'; ManagedField = 'serialNumber'; ManagedValue = ('C' + [char]0x00ad + '00000000000') }
+        @{ Path = 'package'; Scenario = 'blank serial'; ManagedField = 'serialNumber'; ManagedValue = ' ' }
+        @{ Path = 'package'; Scenario = 'missing serial'; ManagedField = 'serialNumber' }
+        @{ Path = 'package'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'null managed-device continuation'; ManagedLink = $null; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'no managed records'; ManagedCount = 0; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*did not return exactly one record*' }
+        @{ Path = 'package'; Scenario = 'duplicate managed records'; ManagedCount = 2; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*did not return exactly one record*' }
+        @{ Path = 'package'; Scenario = 'non-array managed response'; ScalarManagedValue = $true; StopAt = '/managedDevices\?'; Calls = 3; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'package'; Scenario = 'missing management state'; ManagedField = 'managementState'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'retiring enrollment'; ManagedField = 'managementState'; ManagedValue = 'retirePending'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'wiping enrollment'; ManagedField = 'managementState'; ManagedValue = 'wipeIssued'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'wrong-case management state'; ManagedField = 'managementState'; ManagedValue = 'Managed'; GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'array management state'; ManagedField = 'managementState'; ManagedValue = @('managed'); GuardError = '*managementState*' }
+        @{ Path = 'package'; Scenario = 'count contradicts single row'; CollectionJson = '{"@odata.count":2}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'string count'; CollectionJson = '{"@odata.count":"1"}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'array count'; CollectionJson = '{"@odata.count":[1]}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'null count'; CollectionJson = '{"@odata.count":null}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'Boolean count'; CollectionJson = '{"@odata.count":true}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'floating point count'; CollectionJson = '{"@odata.count":1.0}'; GuardError = '*invalid @odata.count*' }
+        @{ Path = 'package'; Scenario = 'foreign managed-device type'; RecordJson = '{"@odata.type":"#microsoft.graph.device"}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'wrong-case managed-device type'; RecordJson = '{"@odata.type":"#microsoft.graph.ManagedDevice"}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'array managed-device type'; RecordJson = '{"@odata.type":["#microsoft.graph.managedDevice"]}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'null managed-device type'; RecordJson = '{"@odata.type":null}'; GuardError = '*invalid @odata.type*' }
+        @{ Path = 'package'; Scenario = 'complete target with valid OData metadata'; CollectionJson = '{"@odata.count":1}'; RecordJson = '{"@odata.type":"#microsoft.graph.managedDevice"}'; StopAt = '/mobileApps\?'; Calls = 4; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'package'; Scenario = 'complete target with uppercase live GUIDs'; StopAt = '/mobileApps\?'; Calls = 4; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'collector'; Scenario = 'group continuation'; Link = $null; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
+        @{ Path = 'collector'; Scenario = 'managed-device continuation'; ManagedLink = 'https://graph.microsoft.com/next'; StopAt = '/managedDevices\?'; Calls = 4; ErrorText = '*managed-device lookup is incomplete*' }
+        @{ Path = 'collector'; Scenario = 'device state continuation'; StateJson = '{"value":[],"@odata.nextLink":"https://graph.microsoft.com/next"}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'null device state continuation'; StateJson = '{"value":[],"@odata.nextLink":null}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'missing device state page'; StateJson = '{}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'device state object instead of array'; StateJson = '{"value":{}}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*did not return a complete Graph collection*' }
+        @{ Path = 'collector'; Scenario = 'contradictory device state count'; StateJson = '{"value":[],"@odata.count":1}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid @odata.count*' }
+        @{ Path = 'collector'; Scenario = 'string device state count'; StateJson = '{"value":[],"@odata.count":"0"}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid @odata.count*' }
+        @{ Path = 'collector'; Scenario = 'null device state row'; StateJson = '{"value":[null]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*returned a malformed row*' }
+        @{ Path = 'collector'; Scenario = 'array device state label'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":["Example"],"state":"succeeded","version":1}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *displayName*' }
+        @{ Path = 'collector'; Scenario = 'missing device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded"}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'null device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":null}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'string device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":"1"}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'floating point device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":1.0}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'negative device state version'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":-1}]}'; StopAt = '/deviceConfigurationStates\?'; Calls = 5; ErrorText = '*invalid *version*' }
+        @{ Path = 'collector'; Scenario = 'complete target'; StopAt = '/deviceConfigurations/[^/?]+\?'; Calls = 6; ErrorText = '*Reached downstream inventory*' }
+        @{ Path = 'collector'; Scenario = 'complete device states with matching count'; StateJson = '{"value":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","displayName":"Example","state":"succeeded","version":1}],"@odata.count":1}'; StopAt = '/deviceConfigurations/[^/?]+\?'; Calls = 6; ErrorText = '*Reached downstream inventory*' }
+    ) {
+        if ($_.ContainsKey('Link')) { $members | Add-Member NoteProperty '@odata.nextLink' $Link }
+        if ($_.ContainsKey('ManagedLink')) { $managedDevices | Add-Member NoteProperty '@odata.nextLink' $ManagedLink }
+        if ($_.ContainsKey('ManagedCount')) { $managedDevices.value *= $ManagedCount }
+        if ($StateJson) { $deviceStates = ConvertFrom-Json $StateJson }
+        if ($ScalarManagedValue) { $managedDevices.value = $managedDevices.value[0] }
+        if ($ManagedField) {
+            if ($_.ContainsKey('ManagedValue')) { $managedDevices.value[0].$ManagedField = $ManagedValue }
+            else { $managedDevices.value[0].PSObject.Properties.Remove($ManagedField) }
+            $StopAt = '/managedDevices\?'
+            $Calls = 3
+            $ErrorText = '*Current Intune enrollment does not match*'
+        }
+        if ($CollectionJson) {
+            $managedDevices | Add-Member NoteProperty '@odata.count' (ConvertFrom-Json $CollectionJson).'@odata.count'
+        }
+        if ($RecordJson) {
+            $managedDevices.value[0] | Add-Member NoteProperty '@odata.type' (ConvertFrom-Json $RecordJson).'@odata.type'
+        }
+        if ($GuardError) {
+            $StopAt = '/managedDevices\?'
+            $Calls = 3
+            $ErrorText = $GuardError
+        }
+        if ($_.ContainsKey('LiveId')) { $member.$Field = $LiveId }
+        elseif ($_.ContainsKey('Field')) { $member.PSObject.Properties.Remove($Field) }
+
+        $candidateStatusPath = $statusPath
+        if ($PaddedField) {
+            $candidateStatusPath = Join-Path $TestDrive 'profile-status-padded.json'
+            $candidateStatus = Get-Content -Raw $statusPath | ConvertFrom-Json -DateKind String
+            $member.$PaddedField = " $($member.$PaddedField) "
+            if ($PaddedField -eq 'id') {
+                $candidateStatus.pilotGroup.memberId = $member.id
+                $candidateStatus.pilotDevice.entraObjectId = $member.id
+            } else {
+                $candidateStatus.pilotDevice.aadDeviceId = $member.deviceId
+            }
+            $candidateStatus | ConvertTo-Json -Depth 30 | Set-Content $candidateStatusPath
+        }
+
+        {
+            switch ($Path) {
+                'profiles' {
+                    & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName -Organization 'Example Corp'
+                }
+                'package' {
+                    if ($Scenario -like '*uppercase*') {
+                        $member.id = $member.id.ToUpperInvariant()
+                        $member.deviceId = $member.deviceId.ToUpperInvariant()
+                        $managedDevices.value[0].azureADDeviceId = $member.deviceId
+                    }
+                    & (Join-Path $pilot 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName -ProfileStatusPath $candidateStatusPath -PackagePath (Join-Path $root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $root 'package/verification/santa-2026.8.json')
+                }
+                'collector' {
+                    & (Join-Path $pilot 'scripts/Get-SantaIntuneProfileStatus.ps1') @target -ReceiptPath $inputReceiptPath -OutputPath $outputPath
+                }
+            }
+        } | Should -Throw $ErrorText
+
+        $requests.Count | Should -Be $Calls
+        $requests[-1] | Should -Match $StopAt
+        if ($Path -eq 'package' -and $Calls -ge 3) {
+            $registrationId = $status.pilotDevice.aadDeviceId
+            $requests[2] | Should -BeExactly "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$registrationId'&`$select=id,azureADDeviceId,deviceName,operatingSystem,serialNumber,managementState&`$top=2"
+        }
+        $requests | Should -Not -Contain 'https://graph.microsoft.com/next'
+        Test-Path $outputPath | Should -BeFalse
+    }
+
+    Context 'Publisher assignment read-back' {
+        BeforeEach {
+            $publish.ReceiptPath = Join-Path $TestDrive "$(New-Guid).json"
+            $pilotAssignment = [pscustomobject]@{
+                id = 'assignment'; intent = 'required'
+                target = [pscustomobject]@{
+                    '@odata.type' = '#microsoft.graph.groupAssignmentTarget'
+                    groupId = $status.pilotGroup.id
+                    deviceAndAppManagementAssignmentFilterId = $null
+                    deviceAndAppManagementAssignmentFilterType = 'none'
+                }
+            }
+            $page = [pscustomobject]@{ value = @($pilotAssignment) }
+        }
+
+        It 'checks profile <Stage> for <Scenario>' -ForEach @(
+            @{ Stage = 'preflight'; Scenario = 'null continuation' }
+            @{ Stage = 'preflight'; Scenario = 'scalar assignment' }
+            @{ Stage = 'final'; Scenario = 'continuation' }
+            @{ Stage = 'final'; Scenario = 'false continuation' }
+            @{ Stage = 'final'; Scenario = 'contradictory count' }
+            @{ Stage = 'final'; Scenario = 'complete page' }
+        ) {
+            $member | Add-Member NoteProperty operatingSystemVersion '26.0'
+            $profile = [pscustomobject]@{
+                '@odata.type' = '#microsoft.graph.macOSCustomConfiguration'; id = 'profile'
+                description = $status.profiles[0].description; displayName = $status.profiles[0].displayName
+            }
+            switch ($Scenario) {
+                'null continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $null }
+                'false continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $false }
+                'continuation' { $page | Add-Member NoteProperty '@odata.nextLink' 'https://graph.microsoft.com/next' }
+                'scalar assignment' { $page.value = $pilotAssignment }
+                'contradictory count' { $page | Add-Member NoteProperty '@odata.count' 2 }
+                'complete page' { $page | Add-Member NoteProperty '@odata.count' 1 }
+            }
+            $inventory = [pscustomobject]@{ value = @() }
+            if ($Stage -eq 'preflight') { $inventory.value = @($profile) }
+            $publisherGraph = {
+                param($Method, $Uri)
+                switch -Regex ("$Method $Uri") {
+                    '^GET .*/deviceConfigurations\?' { return $inventory }
+                    '^GET .*/deviceConfigurations/profile$' { return $profile }
+                    '^POST .*/deviceConfigurations$' { return $profile }
+                    '^POST .*/profile/assign$' { return }
+                    '^GET .*/profile/assignments$' { return $page }
+                    default { throw "Unexpected request $Method $Uri" }
+                }
+            }
+            $run = { & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName }
+            if ($Scenario -eq 'complete page') {
+                (& $run | ConvertFrom-Json).profiles.Count | Should -Be 5
+            } else {
+                { & $run } | Should -Throw '*Assignment inventory*'
+                $requests[-1] | Should -Match '/assignments$'
+                Test-Path $publish.ReceiptPath | Should -BeFalse
+            }
+        }
+
+        Context 'Package publisher' {
+            BeforeAll {
+                # Small, isolated test package with a matching test lock and receipt.
+                $sandbox = Join-Path $TestDrive 'package-pilot'
+                Copy-Item -LiteralPath $pilot -Destination $sandbox -Recurse
+                $testLockPath = Join-Path $sandbox 'package/santa.lock.json'
+                $testLock = Get-Content -Raw $testLockPath | ConvertFrom-Json
+                $testReceipt = Get-Content -Raw (Join-Path $root 'package/verification/santa-2026.8.json') | ConvertFrom-Json
+                $testBytes = [Text.Encoding]::UTF8.GetBytes('pinned test package')
+                $testDigest = [Security.Cryptography.SHA256]::HashData($testBytes)
+                $testReceipt.package.size = $testLock.package.size = $testBytes.Length
+                $testReceipt.package.sha256 = $testLock.package.sha256 = [Convert]::ToHexString($testDigest).ToLowerInvariant()
+                $testReceipt.checks.sha256.outputSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                    [Text.Encoding]::UTF8.GetBytes($testLock.package.sha256))).ToLowerInvariant()
+                $testReceiptPath = Join-Path $sandbox 'verification.json'
+                $testLock | ConvertTo-Json -Depth 10 | Set-Content $testLockPath
+                $testReceipt | ConvertTo-Json -Depth 10 | Set-Content $testReceiptPath
+                function Invoke-WebRequest {
+                    param($Method, $Uri, $Body, $Headers, $ContentType)
+                    if ($Method -ne 'PUT' -or $Uri -notlike 'https://storage.invalid/*') { throw 'Unexpected storage request' }
+                    if ($Body -is [byte[]]) { $capture.block = $Body }
+                }
+            }
+
+            It 'checks <Stage> package for <Scenario>' -ForEach @(
+                @{ Stage = 'published'; Scenario = 'null continuation' }
+                @{ Stage = 'published'; Scenario = 'scalar assignment' }
+                @{ Stage = 'published'; Scenario = 'array intent'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'array group'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'empty filter array'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'invalid target type'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'valid'; Action = 'verified-existing' }
+                @{ Stage = 'uncommitted'; Scenario = 'false continuation' }
+                @{ Stage = 'uncommitted'; Scenario = 'missing value' }
+                @{ Stage = 'uncommitted'; Scenario = 'contradictory count' }
+                @{ Stage = 'uncommitted'; Scenario = 'valid'; Action = 'uploaded' }
+                @{ Stage = 'new'; Scenario = 'continuation' }
+                @{ Stage = 'new'; Scenario = 'string count' }
+                @{ Stage = 'new'; Scenario = 'valid'; Action = 'uploaded' }
+                @{ Stage = 'new'; Scenario = 'replaced bytes'; Failure = '*no longer match the release lock*' }
+            ) {
+                $capture = @{}
+                $pkg = Join-Path $sandbox 'local-copy.pkg'
+                [IO.File]::WriteAllBytes($pkg, $testBytes)
+                $ownedApp = [pscustomobject]@{
+                    id = 'app'; '@odata.type' = '#microsoft.graph.macOSPkgApp'; owner = 'azd-santa'
+                    displayName = "Santa $($testLock.release.tag) (azd-santa pilot)"
+                    notes = "azd-santa; release=$($testLock.release.tag); sha256=$($testLock.package.sha256)"
+                    primaryBundleId = $testLock.package.bundleIdentifier; primaryBundleVersion = $testLock.package.bundleShortVersion
+                    committedContentVersion = '1'; publishingState = 'published'; isAssigned = $false
+                }
+                $uploaded = [pscustomobject]@{ id = 'file'; name = $testLock.package.assetName; size = $testBytes.Length; uploadState = 'commitFileSuccess' }
+                if ($Stage -eq 'uncommitted') {
+                    $ownedApp.committedContentVersion = $null
+                    $page.value = @()
+                }
+                switch ($Scenario) {
+                    'null continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $null }
+                    'false continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $false }
+                    'continuation' { $page | Add-Member NoteProperty '@odata.nextLink' 'https://graph.microsoft.com/next' }
+                    'missing value' { $page.PSObject.Properties.Remove('value') }
+                    'scalar assignment' { $page.value = $pilotAssignment }
+                    'array intent' { $pilotAssignment.intent = @('required') }
+                    'array group' { $pilotAssignment.target.groupId = @($status.pilotGroup.id) }
+                    'empty filter array' { $pilotAssignment.target.deviceAndAppManagementAssignmentFilterId = @() }
+                    'invalid target type' { $pilotAssignment.target.'@odata.type' += [char]0x00ad }
+                    'contradictory count' { $page | Add-Member NoteProperty '@odata.count' 1 }
+                    'string count' { $page | Add-Member NoteProperty '@odata.count' '1' }
+                    'valid' { $page | Add-Member NoteProperty '@odata.count' ([long]$page.value.Count) }
+                }
+                $publisherGraph = {
+                    param($Method, $Uri, $Body)
+                    switch -Regex ("$Method $Uri") {
+                        '^GET .*/mobileApps\?' {
+                            if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
+                            if ($Stage -eq 'new') { return [pscustomobject]@{ value = @() } }
+                            return [pscustomobject]@{ value = @($ownedApp) }
+                        }
+                        '^POST .*/mobileApps$' { $capture.app = ConvertFrom-Json $Body; return $ownedApp }
+                        '^GET .*/mobileApps/app$' { return $ownedApp }
+                        '^GET .*/contentVersions$' { return [pscustomobject]@{ value = @() } }
+                        '^POST .*/contentVersions$' {
+                            return [pscustomobject]@{ id = '1' }
+                        }
+                        '^GET .*/1/files$' { return [pscustomobject]@{ value = @($uploaded) } }
+                        '^POST .*/1/files$' { $capture.file = ConvertFrom-Json $Body; return $uploaded }
+                        '^GET .*/files/file$' {
+                            if ($capture.commit) { return $uploaded }
+                            return [pscustomobject]@{ uploadState = 'azureStorageUriRequestSuccess'; azureStorageUri = 'https://storage.invalid/?test=1' }
+                        }
+                        '^POST .*/file/commit$' { $capture.commit = (ConvertFrom-Json $Body).fileEncryptionInfo; return }
+                        '^PATCH .*/mobileApps/app$' { $ownedApp.committedContentVersion = '1'; return }
+                        '^POST .*/app/assignments$' { $capture.assigned = $true; return }
+                        '^GET .*/app/assignments$' {
+                            if ($Stage -eq 'uncommitted' -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
+                            return $page
+                        }
+                        default { throw "Unexpected request $Method $Uri" }
+                    }
+                }
+                $run = {
+                    & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName `
+                        -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath
+                }
+                Push-Location $sandbox
+                try {
+                    if (-not $Action) {
+                        { & $run } | Should -Throw ($Failure ?? '*Assignment inventory*')
+                        Test-Path $publish.ReceiptPath | Should -BeFalse
+                        if ($Stage -ne 'new') { $requests[-1] | Should -Match '/assignments$' }
+                        if ($Scenario -eq 'replaced bytes') {
+                            $requests[-1] | Should -Match '/mobileApps\?'
+                            $capture.Count | Should -Be 0
+                        }
+                        return
+                    }
+                    (& $run | ConvertFrom-Json).action | Should -BeExactly $Action
+                    if ($Action -eq 'uploaded') {
+                        if ($Stage -eq 'new') { $capture.app.fileName | Should -BeExactly $testLock.package.assetName }
+                        $capture.file.name | Should -BeExactly $testLock.package.assetName
+                        $capture.file.size | Should -Be $testBytes.Length
+                        $capture.file.sizeEncrypted | Should -Be $capture.block.Length
+                        $capture.commit.fileDigest | Should -BeExactly ([Convert]::ToBase64String($testDigest))
+                        $aes = [Security.Cryptography.Aes]::Create()
+                        try {
+                            $aes.Key = [Convert]::FromBase64String($capture.commit.encryptionKey)
+                            $iv = [Convert]::FromBase64String($capture.commit.initializationVector)
+                            # Intune prepends a 32-byte MAC and 16-byte IV.
+                            $aes.DecryptCbc([byte[]]$capture.block[48..($capture.block.Length - 1)], $iv) | Should -Be $testBytes
+                        } finally { $aes.Dispose() }
+                    }
+                } finally { Pop-Location }
+            }
+        }
+    }
+}

@@ -111,6 +111,7 @@ if ([string] $group.id -cne [string] $receipt.pilotGroup.id -or [string] $group.
     throw 'Pilot group no longer matches its receipt identity.'
 }
 $members = Invoke-GraphRead -Uri "/v1.0/groups/$($receipt.pilotGroup.id)/members?`$select=id,displayName,deviceId,operatingSystem,operatingSystemVersion&`$top=100"
+if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
 if (@($members.value).Count -ne 1) { throw "Pilot group must still contain exactly one member; found $(@($members.value).Count)." }
 $groupMember = @($members.value)[0]
 if ([string] $groupMember.id -cne [string] $receipt.pilotGroup.memberId -or [string] $groupMember.'@odata.type' -cne '#microsoft.graph.device') {
@@ -121,12 +122,41 @@ if (-not [bool] $entraDevice.accountEnabled -or [string] $entraDevice.displayNam
     throw "Entra pilot device does not match enabled device '$ExpectedDeviceName'."
 }
 $managedDevices = Invoke-GraphRead -Uri "/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$($entraDevice.deviceId)'&`$top=100"
+if ($null -ne $managedDevices.PSObject.Properties['@odata.nextLink']) { throw 'Pilot managed-device lookup is incomplete: Graph returned @odata.nextLink.' }
 if (@($managedDevices.value).Count -ne 1) { throw "Expected one Intune managed-device match for the pilot; found $(@($managedDevices.value).Count)." }
 $managedDevice = @($managedDevices.value)[0]
 if ([string] $managedDevice.deviceName -cne $ExpectedDeviceName -or [string] $managedDevice.operatingSystem -ine 'macOS') {
     throw "Intune pilot device does not match macOS device '$ExpectedDeviceName'."
 }
 $deviceConfigurationStates = Invoke-GraphRead -Uri "/beta/deviceManagement/managedDevices/$($managedDevice.id)/deviceConfigurationStates?`$top=200"
+
+if ($null -eq $deviceConfigurationStates -or $null -eq $deviceConfigurationStates.PSObject.Properties['value'] -or
+    $deviceConfigurationStates.value -isnot [array] -or
+    $null -ne $deviceConfigurationStates.PSObject.Properties['@odata.nextLink']) {
+    throw 'Pilot device configuration-state lookup did not return a complete Graph collection.'
+}
+$stateCount = $deviceConfigurationStates.PSObject.Properties['@odata.count']
+if ($null -ne $stateCount -and (($stateCount.Value -isnot [int] -and $stateCount.Value -isnot [long]) -or
+        $stateCount.Value -ne $deviceConfigurationStates.value.Count)) {
+    throw 'Pilot device configuration-state lookup returned invalid @odata.count.'
+}
+
+foreach ($configurationState in $deviceConfigurationStates.value) {
+    if ($configurationState -isnot [pscustomobject]) {
+        throw 'Pilot device configuration-state lookup returned a malformed row.'
+    }
+    foreach ($field in 'id', 'displayName', 'state') {
+        $property = $configurationState.PSObject.Properties[$field]
+        if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
+            throw "Pilot device configuration-state row has an invalid '$field'."
+        }
+    }
+    $version = $configurationState.PSObject.Properties['version']
+    if ($null -eq $version -or ($version.Value -isnot [int] -and $version.Value -isnot [long]) -or
+        $version.Value -lt 0 -or $version.Value -gt [int]::MaxValue) {
+        throw "Pilot device configuration-state row has an invalid 'version'."
+    }
+}
 
 $report = [ordered]@{
     schemaVersion = '1.2'

@@ -174,7 +174,7 @@ Package/local health and portal assignment status do not establish effective pro
 
 **Evidence:**
 
-- _none_
+- docs/backend-status.md records historical Intune install and successful profile status on the one-Mac Monitor pilot. Fresh exact-device evidence of the delivered profile revision and effective payload is still required.
 
 **Review and authorization note:**
 
@@ -319,6 +319,7 @@ Optional telemetry must never directly authorize allow rules.
 - docs/
 - scripts/Santa.Candidates.psm1
 - scripts/New-SantaRuleCandidate.ps1
+- scripts/Test-SantaRuleCandidate.ps1
 - schemas/candidate-1.1.schema.json
 - tests/
 
@@ -346,6 +347,7 @@ Optional telemetry must never directly authorize allow rules.
 - README.md
 - docs/candidate-drafts.md
 - scripts/New-SantaRuleCandidate.ps1
+- scripts/Test-SantaRuleCandidate.ps1
 - scripts/Santa.Candidates.psm1
 - schemas/event.schema.json
 - schemas/candidate-1.1.schema.json
@@ -356,6 +358,9 @@ Optional telemetry must never directly authorize allow rules.
 - Source implementation adds a local-only deterministic 1.1 draft generator with an explicit binary policy, bounded normalized input, evidence/identity/output digests, review expiry, aggregate-only output and unperformed-counterfactual null. The existing 1.0 candidate/rule contracts remain unchanged. docs/candidate-drafts.md defines evidence, approval, conflict, publication and rollback boundaries.
 - Partial progress only&colon; normalization/provenance, performed counterfactuals against effective rules, bound human approval, optional GitHub/Azure DevOps transports, authorized publisher and real endpoint/rollback/Monitor-to-Lockdown gates remain open. A generated draft is not approval, rule delivery, effective enforcement or a live rule expiry mechanism.
 - PowerShell 7.6.6/Pester 6.2.0 required offline validation passed all 111 repository tests &lpar;14 candidate cases&rpar;, with zero parser/analyzer findings. Independent review recomputed all three digest stages and exact output bytes outside the production implementation. Existing generated Monitor profiles, package and 1.0 contracts remain unchanged; no service, Graph, assignment, rule publication or endpoint operation occurred.
+- PR &num;345 merged as 94644865430ee5fc941acc7fb643b4918edea1be from reviewed head 801cb746d698e90f8c86401395aa964f92794ffb. Test-SantaRuleCandidate.ps1 checks internal consistency by default. With -EvidencePath it rebuilds the 1.1 draft in memory from private normalized events using the recorded policy, evaluation time and review expiry. Only a byte-for-byte match, including the evidence digest, observation times and counts, returns evidenceMatched = true. A mismatch throws.
+- Replay proves only that the selected event projection reproduces the draft. Reviewers must still verify raw evidence provenance and normalization, check current expiry, resolve conflicts and run a counterfactual against the exact effective rules and configuration. Human approval must bind the reviewed commit, exact draft, evidence, policy, provider configuration and one-device target.
+- Publication requires separate authorization and an expiry recheck. Optional GitHub or Azure DevOps transport grants no publish authority. Server acceptance, actual client application and rollback of the owned rule on the pilot Mac each need separate proof. The pilot remains in Monitor pending independent Lockdown approval.
 
 **Review and authorization note:**
 
@@ -412,7 +417,7 @@ Provider documentation and protocol fixtures do not prove pinned-client compatib
 
 **Evidence:**
 
-- _none_
+- docs/backend-status.md records one restricted HTTPS VM trial with native Monitor sync, a synthetic rule decision and observed rollback. The trial was retired; provider switching, failure handling, rotation and recovery remain open.
 
 **Review and authorization note:**
 
@@ -422,14 +427,11 @@ Review SANTA-007 against the current repository state. Its status or authorizati
 
 - **Kind:** discovery
 - **Priority:** P2
-- **Status:** in-progress
+- **Status:** done
 - **Wave:** 3
 - **Authorization:** local-only
 - **Blocker:** _none_
-- **Claim owner:** codex-santa-backend-coordinator
-- **Claim worktree:** E&colon;/azd-santa-worktrees/durable-spike-20261022
-- **Claim base revision:** `7b396fd4f8eda7b970d7294b525d8cfcd2c627cc`
-- **Claim started:** 2026-11-06T19&colon;28&colon;04Z
+- **Claim:** _none_
 
 **Problem:**
 
@@ -474,6 +476,7 @@ The operator selected self-hosted Azure, but server implementation, identity bin
 - 2026-10-19 reconciled main and all open drafts; reuse exact reviewed PR &num;31 4b837cd9447fcf231706b72005545bbe4092f25d and &num;32 receipt. &num;36 retains profile planning; &num;33 retains native and selected-provider qualification.
 - Original loopback-only public-v1 subset models bounded synthetic authentication, compressed JSON, replay handling, immutable paging and empty/rollback refusal. This is not a production server, native Santa test, permission grant or deployment.
 - Offline template validation passed on PowerShell 7.6.6/Pester 6.2.0 with 112/112 repository tests, including the registered 20-case local HTTP harness. Canonical permission schema and backlog rendering checks passed; generated baseline profiles remain unchanged. Native/Azure qualification, deployment and publication are not authorized or completed.
+- 2026-12-11 verified the merged offline architecture decision and reran all 20 synthetic local HTTP cases at f4b3a5644efdc30f57fd7ab85669cee88df0a68b. Maintained-server, Container Apps and real-Mac qualification remain separate.
 
 **Review and authorization note:**
 
