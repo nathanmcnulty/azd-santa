@@ -161,7 +161,8 @@ records can include bundled dependencies and do not
 map one-to-one to JARs. Notice entry names and hashes do not establish license
 coverage. The RabbitMQ inventory describes shipped applications without
 identifying which plug-ins were enabled. Java class contents, compiled Erlang
-modules and management web assets remain outside this readback.
+modules remain outside this readback. The management web assets are
+inventoried separately below.
 
 ### Bundled JDK in the pinned Elasticsearch image
 
@@ -180,6 +181,23 @@ bundled `lib/security/cacerts` file with a link to the image's
 The inventory records shipped files and notices. Attribution of individual
 components inside the runtime archive and redistribution clearance remain
 open.
+
+### PostgreSQL, Redis and RabbitMQ runtime files
+
+A further readback verified all 29 layers in these three pinned Linux amd64
+images and hashed the files in the following scopes.
+
+| Scope | Final image findings |
+|---|---|
+| PostgreSQL `18.6-1.pgdg13+2` | 1,366 regular files under `/usr/lib/postgresql/18` and `/usr/share/postgresql/18/extension`. These include 81 shared objects, 1,014 LLVM bitcode files and 46 extension control files. Each file matches exactly one installed file list for `postgresql-18`, `postgresql-18-jit` or `postgresql-client-18`. |
+| Redis `7.2.17` | Six `redis-*` paths under `/usr/local/bin`. The server, CLI and benchmark are regular files. The AOF checker, RDB checker and Sentinel resolve to the same server binary. |
+| RabbitMQ `3.13.7` | 86 files under the management plug-in's `priv/www`, including 22 JavaScript files and 45 EJS templates. The shipped jQuery 3.5.1 and Flot 0.8.1 source files carry MIT license banners. The `oidc-client-ts` source map lists 49 source entries. |
+
+The PostgreSQL file lists establish package ownership for these paths.
+The Redis links describe the shipped filesystem. The RabbitMQ banners and
+source map identify selected browser assets. These findings leave individual
+bundled component attribution, loaded PostgreSQL extensions and active
+RabbitMQ plug-ins open. No service or image was started.
 
 The core Dockerfile still starts from the movable `python:3.14-trixie` and
 `python:3.14-slim-trixie` tags and resolves OS packages during the build. The
