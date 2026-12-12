@@ -44,12 +44,9 @@ function Test-MatchingCanonicalGuid {
         [string]::Equals($Actual, $Expected, [StringComparison]::OrdinalIgnoreCase)
 }
 function Test-ExactRequiredAssignment {
-    param([Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
-    $target = $Assignment.target
-    if ($Assignment.intent -ne 'required' -or -not $target -or $target.'@odata.type' -ne '#microsoft.graph.groupAssignmentTarget' -or $target.groupId -ne $GroupId) { return $false }
-    $filterId = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterId']
-    $filterType = $target.PSObject.Properties['deviceAndAppManagementAssignmentFilterType']
-    return (-not $filterId -or -not $filterId.Value) -and (-not $filterType -or $filterType.Value -in @($null, 'none'))
+    param([object] $Assignment, [Parameter(Mandatory)][string] $GroupId)
+    return (Test-SantaPilotAssignment -Assignment $Assignment -GroupId $GroupId) -and
+        $Assignment.intent -is [string] -and $Assignment.intent.Equals('required', [StringComparison]::OrdinalIgnoreCase)
 }
 function Write-PackageReceipt {
     param([Parameter(Mandatory)][object] $App, [Parameter(Mandatory)][object] $File, [Parameter(Mandatory)][object] $Assignment, [Parameter(Mandatory)][string] $Action)
@@ -81,7 +78,13 @@ function Wait-ContentFileState {
 
 function Protect-IntuneContent {
     param([Parameter(Mandatory)][string] $Path)
-    $source = $target = $crypto = $encryptor = $aes = $hmac = $keyGenerator = $null
+    # Hash and encrypt the same snapshot, even if the file changed since preflight.
+    $source = [IO.File]::ReadAllBytes($Path)
+    $digest = [Security.Cryptography.SHA256]::HashData($source)
+    if ($source.Length -ne $lock.package.size -or [Convert]::ToHexString($digest) -ne $lock.package.sha256) {
+        throw 'Package bytes no longer match the release lock.'
+    }
+    $target = $crypto = $encryptor = $aes = $hmac = $keyGenerator = $null
     try {
         $aes = [Security.Cryptography.Aes]::Create()
         $initializationVector = $aes.IV
@@ -95,9 +98,8 @@ function Protect-IntuneContent {
         $target = [IO.MemoryStream]::new()
         $target.Write([byte[]]::new($hmacLength + $initializationVector.Length), 0, $hmacLength + $initializationVector.Length)
         $encryptor = $aes.CreateEncryptor($encryptionKey, $initializationVector)
-        $source = [IO.File]::OpenRead($Path)
         $crypto = [Security.Cryptography.CryptoStream]::new($target, $encryptor, [Security.Cryptography.CryptoStreamMode]::Write, $true)
-        $source.CopyTo($crypto)
+        $crypto.Write($source, 0, $source.Length)
         $crypto.FlushFinalBlock()
         $target.Position = $hmacLength
         $target.Write($initializationVector, 0, $initializationVector.Length)
@@ -105,7 +107,6 @@ function Protect-IntuneContent {
         $mac = $hmac.ComputeHash($target)
         $target.Position = 0
         $target.Write($mac, 0, $mac.Length)
-        $digest = [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($Path))
         [pscustomobject]@{
             Bytes = $target.ToArray()
             Info = [ordered]@{
@@ -122,7 +123,6 @@ function Protect-IntuneContent {
     }
     finally {
         if ($crypto) { $crypto.Dispose() }
-        if ($source) { $source.Dispose() }
         if ($encryptor) { $encryptor.Dispose() }
         if ($target) { $target.Dispose() }
         if ($hmac) { $hmac.Dispose() }
@@ -149,6 +149,7 @@ function Send-BlockBlob {
     Write-Progress -Activity 'Uploading Santa package to Intune storage' -Completed
 }
 
+$PackagePath = (Resolve-Path -LiteralPath $PackagePath).ProviderPath
 Test-SantaPackageVerificationReceipt -Path $PackageVerificationReceiptPath -PackagePath $PackagePath | Out-Null
 $profileStatusRaw = Get-Content -LiteralPath $ProfileStatusPath -Raw
 if (-not ($profileStatusRaw | Test-Json -SchemaFile (Join-Path (Split-Path -Parent $PSScriptRoot) 'schemas/intune-profile-status.schema.json') -ErrorAction Stop)) {
@@ -236,7 +237,7 @@ $appBody = [ordered]@{
     displayName = $displayName
     description = 'Santa endpoint security in MONITOR mode. Owned by the azd-santa one-device pilot.'
     publisher = 'North Pole Security, Inc.'
-    fileName = [IO.Path]::GetFileName($PackagePath)
+    fileName = $lock.package.assetName
     primaryBundleId = [string]$lock.package.bundleIdentifier
     primaryBundleVersion = [string]$lock.package.bundleShortVersion
     includedApps = @([ordered]@{ '@odata.type' = 'microsoft.graph.macOSIncludedApp'; bundleId = [string]$lock.package.bundleIdentifier; bundleVersion = [string]$lock.package.bundleShortVersion })
@@ -261,8 +262,9 @@ if ($existingApps.Count -eq 1) {
         throw "Existing app '$($app.id)' does not match the locked template-owned package."
     }
     $readback = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)/assignments"
+    Assert-SantaAssignmentCollection -Response $readback
     if ($app.committedContentVersion) {
-        if ($app.publishingState -ne 'published' -or @($readback.value).Count -ne 1 -or
+        if ($app.publishingState -ne 'published' -or $readback.value.Count -ne 1 -or
             -not (Test-ExactRequiredAssignment -Assignment $readback.value[0] -GroupId $PilotGroupId)) {
             throw "Published app '$($app.id)' is not in the exact required pilot state."
         }
@@ -274,7 +276,7 @@ if ($existingApps.Count -eq 1) {
         Write-PackageReceipt -App $app -File $contentFiles.value[0] -Assignment $readback.value[0] -Action 'verified-existing' | ConvertTo-Json -Depth 20
         return
     }
-    if (@($readback.value).Count -ne 0 -or $app.isAssigned) { throw "Uncommitted app '$($app.id)' already has assignments." }
+    if ($readback.value.Count -ne 0 -or $app.isAssigned) { throw "Uncommitted app '$($app.id)' already has assignments." }
 }
 else {
     $app = Invoke-GraphJson -Method POST -Uri 'https://graph.microsoft.com/beta/deviceAppManagement/mobileApps' -Body $appBody
@@ -295,8 +297,8 @@ else {
 $protected = Protect-IntuneContent -Path $PackagePath
 $fileBody = [ordered]@{
     '@odata.type' = '#microsoft.graph.mobileAppContentFile'
-    name = [IO.Path]::GetFileName($PackagePath)
-    size = [IO.FileInfo]::new($PackagePath).Length
+    name = $lock.package.assetName
+    size = $lock.package.size
     sizeEncrypted = $protected.Bytes.Length
     isFrameworkFile = $false
     isDependency = $false
@@ -323,5 +325,6 @@ $assignment = Invoke-GraphJson -Method POST -Uri "https://graph.microsoft.com/be
     target = [ordered]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $PilotGroupId }
 })
 $readback = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($app.id)/assignments"
-if (@($readback.value).Count -ne 1 -or -not (Test-ExactRequiredAssignment -Assignment $readback.value[0] -GroupId $PilotGroupId)) { throw 'Assignment read-back did not match the exact required pilot target.' }
+Assert-SantaAssignmentCollection -Response $readback
+if ($readback.value.Count -ne 1 -or -not (Test-ExactRequiredAssignment -Assignment $readback.value[0] -GroupId $PilotGroupId)) { throw 'Assignment read-back did not match the exact required pilot target.' }
 Write-PackageReceipt -App $app -File $file -Assignment $readback.value[0] -Action 'uploaded' | ConvertTo-Json -Depth 20

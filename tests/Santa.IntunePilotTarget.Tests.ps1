@@ -44,6 +44,9 @@ Describe 'Intune pilot exact target enumeration' {
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $OutputType, $Body, $ContentType)
             $requests.Add($Uri)
+            if ($publisherGraph -and $Uri -match '/(mobileApps|deviceConfigurations)') {
+                return & $publisherGraph $Method $Uri $Body
+            }
             if ($Method -ne 'GET' -or $OutputType -ne 'PSObject') { throw "Unexpected Graph request $Method $Uri" }
             switch -Regex ($Uri) {
                 '/groups/[^/?]+\?' {
@@ -66,6 +69,7 @@ Describe 'Intune pilot exact target enumeration' {
     }
 
     BeforeEach {
+        $publisherGraph = $null
         $requests = [System.Collections.Generic.List[string]]::new()
         $member = [pscustomobject]@{
             '@odata.type' = '#microsoft.graph.device'
@@ -221,5 +225,197 @@ Describe 'Intune pilot exact target enumeration' {
         }
         $requests | Should -Not -Contain 'https://graph.microsoft.com/next'
         Test-Path $outputPath | Should -BeFalse
+    }
+
+    Context 'Publisher assignment read-back' {
+        BeforeEach {
+            $publish.ReceiptPath = Join-Path $TestDrive "$(New-Guid).json"
+            $pilotAssignment = [pscustomobject]@{
+                id = 'assignment'; intent = 'required'
+                target = [pscustomobject]@{
+                    '@odata.type' = '#microsoft.graph.groupAssignmentTarget'
+                    groupId = $status.pilotGroup.id
+                    deviceAndAppManagementAssignmentFilterId = $null
+                    deviceAndAppManagementAssignmentFilterType = 'none'
+                }
+            }
+            $page = [pscustomobject]@{ value = @($pilotAssignment) }
+        }
+
+        It 'checks profile <Stage> for <Scenario>' -ForEach @(
+            @{ Stage = 'preflight'; Scenario = 'null continuation' }
+            @{ Stage = 'preflight'; Scenario = 'scalar assignment' }
+            @{ Stage = 'final'; Scenario = 'continuation' }
+            @{ Stage = 'final'; Scenario = 'false continuation' }
+            @{ Stage = 'final'; Scenario = 'contradictory count' }
+            @{ Stage = 'final'; Scenario = 'complete page' }
+        ) {
+            $member | Add-Member NoteProperty operatingSystemVersion '26.0'
+            $profile = [pscustomobject]@{
+                '@odata.type' = '#microsoft.graph.macOSCustomConfiguration'; id = 'profile'
+                description = $status.profiles[0].description; displayName = $status.profiles[0].displayName
+            }
+            switch ($Scenario) {
+                'null continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $null }
+                'false continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $false }
+                'continuation' { $page | Add-Member NoteProperty '@odata.nextLink' 'https://graph.microsoft.com/next' }
+                'scalar assignment' { $page.value = $pilotAssignment }
+                'contradictory count' { $page | Add-Member NoteProperty '@odata.count' 2 }
+                'complete page' { $page | Add-Member NoteProperty '@odata.count' 1 }
+            }
+            $inventory = [pscustomobject]@{ value = @() }
+            if ($Stage -eq 'preflight') { $inventory.value = @($profile) }
+            $publisherGraph = {
+                param($Method, $Uri)
+                switch -Regex ("$Method $Uri") {
+                    '^GET .*/deviceConfigurations\?' { return $inventory }
+                    '^GET .*/deviceConfigurations/profile$' { return $profile }
+                    '^POST .*/deviceConfigurations$' { return $profile }
+                    '^POST .*/profile/assign$' { return }
+                    '^GET .*/profile/assignments$' { return $page }
+                    default { throw "Unexpected request $Method $Uri" }
+                }
+            }
+            $run = { & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName }
+            if ($Scenario -eq 'complete page') {
+                (& $run | ConvertFrom-Json).profiles.Count | Should -Be 5
+            } else {
+                { & $run } | Should -Throw '*Assignment inventory*'
+                $requests[-1] | Should -Match '/assignments$'
+                Test-Path $publish.ReceiptPath | Should -BeFalse
+            }
+        }
+
+        Context 'Package publisher' {
+            BeforeAll {
+                # Small, isolated test package with a matching test lock and receipt.
+                $sandbox = Join-Path $TestDrive 'package-pilot'
+                Copy-Item -LiteralPath $pilot -Destination $sandbox -Recurse
+                $testLockPath = Join-Path $sandbox 'package/santa.lock.json'
+                $testLock = Get-Content -Raw $testLockPath | ConvertFrom-Json
+                $testReceipt = Get-Content -Raw (Join-Path $root 'package/verification/santa-2026.8.json') | ConvertFrom-Json
+                $testBytes = [Text.Encoding]::UTF8.GetBytes('pinned test package')
+                $testDigest = [Security.Cryptography.SHA256]::HashData($testBytes)
+                $testReceipt.package.size = $testLock.package.size = $testBytes.Length
+                $testReceipt.package.sha256 = $testLock.package.sha256 = [Convert]::ToHexString($testDigest).ToLowerInvariant()
+                $testReceipt.checks.sha256.outputSha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                    [Text.Encoding]::UTF8.GetBytes($testLock.package.sha256))).ToLowerInvariant()
+                $testReceiptPath = Join-Path $sandbox 'verification.json'
+                $testLock | ConvertTo-Json -Depth 10 | Set-Content $testLockPath
+                $testReceipt | ConvertTo-Json -Depth 10 | Set-Content $testReceiptPath
+                function Invoke-WebRequest {
+                    param($Method, $Uri, $Body, $Headers, $ContentType)
+                    if ($Method -ne 'PUT' -or $Uri -notlike 'https://storage.invalid/*') { throw 'Unexpected storage request' }
+                    if ($Body -is [byte[]]) { $capture.block = $Body }
+                }
+            }
+
+            It 'checks <Stage> package for <Scenario>' -ForEach @(
+                @{ Stage = 'published'; Scenario = 'null continuation' }
+                @{ Stage = 'published'; Scenario = 'scalar assignment' }
+                @{ Stage = 'published'; Scenario = 'array intent'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'array group'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'empty filter array'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'invalid target type'; Failure = '*exact required pilot state*' }
+                @{ Stage = 'published'; Scenario = 'valid'; Action = 'verified-existing' }
+                @{ Stage = 'uncommitted'; Scenario = 'false continuation' }
+                @{ Stage = 'uncommitted'; Scenario = 'missing value' }
+                @{ Stage = 'uncommitted'; Scenario = 'contradictory count' }
+                @{ Stage = 'uncommitted'; Scenario = 'valid'; Action = 'uploaded' }
+                @{ Stage = 'new'; Scenario = 'continuation' }
+                @{ Stage = 'new'; Scenario = 'string count' }
+                @{ Stage = 'new'; Scenario = 'valid'; Action = 'uploaded' }
+                @{ Stage = 'new'; Scenario = 'replaced bytes'; Failure = '*no longer match the release lock*' }
+            ) {
+                $capture = @{}
+                $pkg = Join-Path $sandbox 'local-copy.pkg'
+                [IO.File]::WriteAllBytes($pkg, $testBytes)
+                $ownedApp = [pscustomobject]@{
+                    id = 'app'; '@odata.type' = '#microsoft.graph.macOSPkgApp'; owner = 'azd-santa'
+                    displayName = "Santa $($testLock.release.tag) (azd-santa pilot)"
+                    notes = "azd-santa; release=$($testLock.release.tag); sha256=$($testLock.package.sha256)"
+                    primaryBundleId = $testLock.package.bundleIdentifier; primaryBundleVersion = $testLock.package.bundleShortVersion
+                    committedContentVersion = '1'; publishingState = 'published'; isAssigned = $false
+                }
+                $uploaded = [pscustomobject]@{ id = 'file'; name = $testLock.package.assetName; size = $testBytes.Length; uploadState = 'commitFileSuccess' }
+                if ($Stage -eq 'uncommitted') {
+                    $ownedApp.committedContentVersion = $null
+                    $page.value = @()
+                }
+                switch ($Scenario) {
+                    'null continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $null }
+                    'false continuation' { $page | Add-Member NoteProperty '@odata.nextLink' $false }
+                    'continuation' { $page | Add-Member NoteProperty '@odata.nextLink' 'https://graph.microsoft.com/next' }
+                    'missing value' { $page.PSObject.Properties.Remove('value') }
+                    'scalar assignment' { $page.value = $pilotAssignment }
+                    'array intent' { $pilotAssignment.intent = @('required') }
+                    'array group' { $pilotAssignment.target.groupId = @($status.pilotGroup.id) }
+                    'empty filter array' { $pilotAssignment.target.deviceAndAppManagementAssignmentFilterId = @() }
+                    'invalid target type' { $pilotAssignment.target.'@odata.type' += [char]0x00ad }
+                    'contradictory count' { $page | Add-Member NoteProperty '@odata.count' 1 }
+                    'string count' { $page | Add-Member NoteProperty '@odata.count' '1' }
+                    'valid' { $page | Add-Member NoteProperty '@odata.count' ([long]$page.value.Count) }
+                }
+                $publisherGraph = {
+                    param($Method, $Uri, $Body)
+                    switch -Regex ("$Method $Uri") {
+                        '^GET .*/mobileApps\?' {
+                            if ($Stage -eq 'new') { return [pscustomobject]@{ value = @() } }
+                            return [pscustomobject]@{ value = @($ownedApp) }
+                        }
+                        '^POST .*/mobileApps$' { $capture.app = ConvertFrom-Json $Body; return $ownedApp }
+                        '^GET .*/mobileApps/app$' { return $ownedApp }
+                        '^GET .*/contentVersions$' { return [pscustomobject]@{ value = @() } }
+                        '^POST .*/contentVersions$' {
+                            if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
+                            return [pscustomobject]@{ id = '1' }
+                        }
+                        '^GET .*/1/files$' { return [pscustomobject]@{ value = @($uploaded) } }
+                        '^POST .*/1/files$' { $capture.file = ConvertFrom-Json $Body; return $uploaded }
+                        '^GET .*/files/file$' {
+                            if ($capture.commit) { return $uploaded }
+                            return [pscustomobject]@{ uploadState = 'azureStorageUriRequestSuccess'; azureStorageUri = 'https://storage.invalid/?test=1' }
+                        }
+                        '^POST .*/file/commit$' { $capture.commit = (ConvertFrom-Json $Body).fileEncryptionInfo; return }
+                        '^PATCH .*/mobileApps/app$' { $ownedApp.committedContentVersion = '1'; return }
+                        '^POST .*/app/assignments$' { $capture.assigned = $true; return }
+                        '^GET .*/app/assignments$' {
+                            if ($Stage -eq 'uncommitted' -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
+                            return $page
+                        }
+                        default { throw "Unexpected request $Method $Uri" }
+                    }
+                }
+                $run = {
+                    & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName `
+                        -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath
+                }
+                Push-Location $sandbox
+                try {
+                    if (-not $Action) {
+                        { & $run } | Should -Throw ($Failure ?? '*Assignment inventory*')
+                        Test-Path $publish.ReceiptPath | Should -BeFalse
+                        if ($Stage -ne 'new') { $requests[-1] | Should -Match '/assignments$' }
+                        if ($Scenario -eq 'replaced bytes') { $capture.file | Should -BeNullOrEmpty }
+                        return
+                    }
+                    (& $run | ConvertFrom-Json).action | Should -BeExactly $Action
+                    if ($Action -eq 'uploaded') {
+                        if ($Stage -eq 'new') { $capture.app.fileName | Should -BeExactly $testLock.package.assetName }
+                        $capture.file.name | Should -BeExactly $testLock.package.assetName
+                        $capture.file.size | Should -Be $testBytes.Length
+                        $capture.file.sizeEncrypted | Should -Be $capture.block.Length
+                        $capture.commit.fileDigest | Should -BeExactly ([Convert]::ToBase64String($testDigest))
+                        $aes = [Security.Cryptography.Aes]::Create()
+                        try {
+                            $aes.Key = [Convert]::FromBase64String($capture.commit.encryptionKey)
+                            $iv = [Convert]::FromBase64String($capture.commit.initializationVector)
+                            # Intune prepends a 32-byte MAC and 16-byte IV.
+                            $aes.DecryptCbc([byte[]]$capture.block[48..($capture.block.Length - 1)], $iv) | Should -Be $testBytes
+                        } finally { $aes.Dispose() }
+                    }
+                } finally { Pop-Location }
+            }
+        }
     }
 }
