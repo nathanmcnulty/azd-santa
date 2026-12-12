@@ -175,16 +175,21 @@ class ApplicationWindow(unittest.TestCase):
     def test_static_certificate_one_source_and_absolute_deadline(self):
         request = dict(readiness.render_request(facts()), source_ipv4='8.8.8.8', seconds=300,
                        expires_unix=1893456000, attempt='a' * 32)
-        _, raw, unit, _ = application.render(request, edge)
+        _, raw, unit, cert = application.render(request, edge)
         config = json.loads(raw)
         server = config['apps']['http']['servers']['https']
         self.assertEqual(server['routes'][0]['match'][0]['remote_ip'], {'ranges': ['8.8.8.8/32']})
         self.assertTrue(server['automatic_https']['disable_certificates'])
         self.assertNotIn('automation', config['apps']['tls'])
+        self.assertEqual(config['apps']['tls']['certificates']['load_files'],
+                         [{'certificate': cert.as_posix(), 'key': cert.with_suffix('.key').as_posix()}])
         self.assertIn(b'RuntimeMaxSec=285', unit)
         self.assertIn(b'1893456000', unit)
         self.assertIn(b'ExecCondition=/usr/bin/test ! -e /run/systemd/system/azd-santa-https-cancel-', unit)
         self.assertIn(b'timeout --kill-after=5s', unit)
+        with patch.object(edge, 'unit_text', return_value='Type=exec\nExecStart=/unexpected\n'):
+            with self.assertRaisesRegex(ValueError, 'cannot enforce deadline'):
+                application.render(request, edge)
         for source in ('10.0.0.1', '224.0.0.1', '8.8.8.8/32', '::1'):
             with self.assertRaises(ValueError):
                 application.render(dict(request, source_ipv4=source), edge)
