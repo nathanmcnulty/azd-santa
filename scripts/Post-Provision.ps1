@@ -64,6 +64,21 @@ try {
             catch [Threading.AbandonedMutexException] { $lockHeld = $true }
             if (-not $lockHeld) { throw 'Another azd operation on this host is using the pilot group.' }
         }
+        if ($UseExistingSession) {
+            $requiredScopes = @('DeviceManagementConfiguration.ReadWrite.All', 'Group.Read.All')
+            if ($stagePilot -or $deployPackage) {
+                $requiredScopes += 'DeviceManagementApps.ReadWrite.All'
+            }
+            if (-not $stagePilot) {
+                $requiredScopes += @('DeviceManagementConfiguration.Read.All', 'DeviceManagementManagedDevices.Read.All', 'Device.Read.All')
+            }
+            $context = Get-MgContext -ErrorAction Stop
+            if (-not $context -or $context.TenantId -ine $tenantId -or $context.Account -ine $intuneAccount -or
+                $context.Environment -cne 'Global' -or [string]$context.AuthType -cnotin @('Delegated', 'UserProvidedAccessToken') -or
+                @($requiredScopes | Where-Object { $_ -notin $context.Scopes }).Count -gt 0) {
+                throw 'The existing Graph session does not match the selected pilot tenant and account with the required delegated scopes.'
+            }
+        }
         if ($stagePilot) {
             & (Join-Path $PSScriptRoot 'Invoke-SantaIntuneProfiles.ps1') `
                 -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedGroupDisplayName $pilotGroupName `

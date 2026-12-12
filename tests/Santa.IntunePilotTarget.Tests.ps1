@@ -588,6 +588,11 @@ Describe 'azd group pilot phases' {
     It 'dispatches <Scenario> with the expected assignment boundary' -ForEach @(
         @{ Scenario = 'overlapping rollout'; Phase = 'stage'; Ready = $false; Expected = '' }
         @{ Scenario = 'stage'; Phase = 'stage'; Ready = $false; Expected = 'profiles:stage,package:stage' }
+        @{ Scenario = 'existing stage without a session'; Phase = 'stage'; Ready = $false; Expected = ''; Existing = $true; Refuse = $true }
+        @{ Scenario = 'existing stage lacks app scope'; Phase = 'stage'; Ready = $false; Expected = ''; Existing = $true; Refuse = $true }
+        @{ Scenario = 'existing stage'; Phase = 'stage'; Ready = $false; Expected = 'profiles:stage,package:stage'; Existing = $true }
+        @{ Scenario = 'existing deploy lacks status scopes'; Phase = 'deploy'; Ready = $false; Expected = ''; Existing = $true; Refuse = $true }
+        @{ Scenario = 'existing deploy'; Phase = 'deploy'; Ready = $true; Expected = 'package:verify,profiles:deploy,status:read,package:deploy'; Existing = $true }
         @{ Scenario = 'deployment awaiting profile status'; Phase = 'deploy'; Ready = $false; Expected = 'package:verify,profiles:deploy,status:read' }
         @{ Scenario = 'deployment with profile readiness'; Phase = 'deploy'; Ready = $true; Expected = 'package:verify,profiles:deploy,status:read,package:deploy' }
     ) {
@@ -609,6 +614,7 @@ $trace.Add($(if ($StageOnly) { 'profiles:stage' } else { 'profiles:deploy' }))
 param($TenantId,$PilotGroupId,$ExpectedPilotGroupName,$ExpectedDeviceName,$ExpectedAccount,$ReceiptPath,
     $PackagePath,$PackageVerificationReceiptPath,$ProfileStatusPath,$StagedReceiptPath,[switch]$StageOnly,[switch]$GroupScoped,[switch]$VerifyStaged,[switch]$UseExistingSession,[switch]$Apply)
 if (-not $Apply -or ($StageOnly -eq $GroupScoped)) { throw 'Incorrect package invocation.' }
+if ([bool]$UseExistingSession -ne [bool]$Existing) { throw 'Incorrect package session mode.' }
 $trace.Add($(if ($StageOnly) { 'package:stage' } elseif ($VerifyStaged) { 'package:verify' } else { 'package:deploy' }))
 '@ | Set-Content (Join-Path $hooks 'Invoke-SantaIntunePackage.ps1')
         @'
@@ -618,6 +624,23 @@ $trace.Add('status:read')
 [pscustomobject]@{ summary = [pscustomobject]@{ deliveryReadiness = $ready } }
 '@ | Set-Content (Join-Path $hooks 'Get-SantaIntuneProfileStatus.ps1')
         function azd { return 'null' }
+        function Get-MgContext {
+            [CmdletBinding()]
+            param()
+            if ($Scenario -eq 'existing stage without a session') { return }
+            $scopes = @('DeviceManagementConfiguration.ReadWrite.All', 'Group.Read.All')
+            if ($Scenario -ne 'existing stage lacks app scope') { $scopes += 'DeviceManagementApps.ReadWrite.All' }
+            if ($Scenario -eq 'existing deploy') {
+                $scopes += @('DeviceManagementConfiguration.Read.All', 'DeviceManagementManagedDevices.Read.All', 'Device.Read.All')
+            }
+            [pscustomobject]@{
+                TenantId = $settings.AZURE_TENANT_ID
+                Account = $settings.AZD_SANTA_INTUNE_ACCOUNT
+                Environment = 'Global'
+                AuthType = 'UserProvidedAccessToken'
+                Scopes = $scopes
+            }
+        }
         $trace = [System.Collections.Generic.List[string]]::new()
         $settings = @{
             AZD_SANTA_PILOT_PHASE = $Phase
@@ -668,8 +691,10 @@ $trace.Add('status:read')
                     $entered.Dispose()
                     $release.Dispose()
                 }
+            } elseif ($Refuse) {
+                { & $hook -UseExistingSession } | Should -Throw '*does not match the selected pilot*'
             } else {
-                & $hook -WarningAction SilentlyContinue | Out-Null
+                & $hook -UseExistingSession:([bool]$Existing) -WarningAction SilentlyContinue | Out-Null
             }
             ($trace -join ',') | Should -BeExactly $Expected
         } finally {
