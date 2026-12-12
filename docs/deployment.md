@@ -350,6 +350,14 @@ contents or credentials. The script reuses the XML read and adds only
 - `unknown` covers ambiguous markers, unsupported or malformed inventory,
   missing device scope, invalid arguments and parser or XML read failures.
 
+If the expected Santa item appears under a different outer profile, the check
+reports `mismatch` even when the item identifier and UUID match. The Intune
+Monitor pilot Mac reported both expected inner markers and neither expected
+outer marker, while the owned profile in Intune matched the preview. Keep
+the mismatch in the receipt and use Intune's exact-device reporting to
+investigate delivery. Do not change or reinstall profiles solely to obtain a
+marker match.
+
 The check uses [profiles(1)](https://keith.github.io/xcode-man-pages/profiles.1.html)
 XML output and the device dictionary and item layout seen in
 [Uber's Chef helper](https://github.com/uber/client-platform-engineering/blob/main/chef/cookbooks/uber_helpers/libraries/node_utils.rb).
