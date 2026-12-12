@@ -112,9 +112,10 @@ See [operator setup and recovery](../../docs/operator-recovery.md).
 
 ### Installer lifecycle
 
-A two-hour UTC VM shutdown schedule is set after every nested VM deployment,
-including host-only runs with private-backend installation disabled. The
-installer remains opt-in. When enabled, builds use the qualified classic builder
+After verifying the Azure VM and deployment outputs, the postprovision hook
+sets the VM shutdown time to two hours ahead in UTC, including for host-only
+runs. Shutdown scheduling must succeed before optional HTTPS discovery or
+backend installation. When enabled, builds use the qualified classic builder
 and current exact Ubuntu package pins. The one-shot installer job is
 owned by systemd with a 105-minute limit; raw diagnostics remain root-private.
 Source travels in hash-checked chunks no larger than 24 KiB encoded, not a large

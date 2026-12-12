@@ -269,6 +269,14 @@ function Invoke-PrivateVmAzdHook {
     if ($environment -cnotmatch '^[a-z0-9-]{2,32}$') { throw 'Selected private azd environment required.' }
     $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $environment, '--output', 'json') -Json
     if ($values.AZURE_ENV_NAME -cne $environment) { throw 'Selected azd environment changed.' }
+    foreach ($flag in @('SANTA_PRIVATE_BACKEND_INSTALL', 'SANTA_PRIVATE_HTTPS_ORIGIN')) {
+        if ($values.ContainsKey($flag) -and ($values[$flag] -isnot [string] -or $values[$flag] -cnotin @('true', 'false'))) {
+            throw "$flag must be true or false."
+        }
+    }
+    $installBackend = $values['SANTA_PRIVATE_BACKEND_INSTALL'] -ceq 'true'
+    $useFreshHttps = $values['SANTA_PRIVATE_HTTPS_ORIGIN'] -ceq 'true'
+    if ($useFreshHttps -and -not $installBackend) { throw 'Fresh HTTPS origin requires SANTA_PRIVATE_BACKEND_INSTALL=true.' }
     $directory = Get-PrivateEnvironmentDirectory $environment
     if (-not [IO.Directory]::Exists($directory)) { throw 'Selected local azd environment directory missing.' }
     if ($Phase -eq 'preprovision') {
@@ -284,31 +292,22 @@ function Invoke-PrivateVmAzdHook {
         Invoke-PrivateAzd @('env', 'set', 'SANTA_VM_SSH_PUBLIC_KEY', $public, '--environment', $environment, '--no-prompt')
         return
     }
-    $installBackend = $false
-    if ($values.ContainsKey('SANTA_PRIVATE_BACKEND_INSTALL')) {
-        if ($values.SANTA_PRIVATE_BACKEND_INSTALL -ceq 'true') { $installBackend = $true }
-        elseif ($values.SANTA_PRIVATE_BACKEND_INSTALL -cne 'false') { throw 'SANTA_PRIVATE_BACKEND_INSTALL must be true or false.' }
-    }
     $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $values.AZURE_SUBSCRIPTION_ID -EnvironmentName $environment
     Assert-PrivateProvisionedVmOutputs $values $target
     $subscription = [regex]::Escape($target.SubscriptionId); $group = [regex]::Escape($target.ResourceGroup)
-    if (-not $values.ContainsKey('SANTA_VM_DEPLOYMENT_ID') -or $values.SANTA_VM_DEPLOYMENT_ID -cnotmatch
+    if ($values['SANTA_VM_DEPLOYMENT_ID'] -isnot [string] -or $values.SANTA_VM_DEPLOYMENT_ID -cnotmatch
         "^/subscriptions/$subscription/(?:resourceGroups/$group/)?providers/Microsoft\.Resources/deployments/[A-Za-z0-9_.()-]{1,64}$") {
         throw 'Selected canonical deployment output missing/mismatched; no installation submitted.'
-    }
-    $origin = 'https://localhost:8000'
-    if ($values.ContainsKey('SANTA_PRIVATE_HTTPS_ORIGIN')) {
-        if ($values.SANTA_PRIVATE_HTTPS_ORIGIN -isnot [string]) { throw 'SANTA_PRIVATE_HTTPS_ORIGIN must be true or false.' }
-        if ($values.SANTA_PRIVATE_HTTPS_ORIGIN -ceq 'true') {
-            if (-not $installBackend) { throw 'Fresh HTTPS origin requires SANTA_PRIVATE_BACKEND_INSTALL=true.' }
-            $endpoint = Get-SantaHttpsEndpointFacts -TenantId $target.TenantId -SubscriptionId $target.SubscriptionId `
-                -VmInstanceId $target.VmInstanceId -EnvironmentName $environment -WaitForProvisioning
-            $origin = 'https://' + $endpoint.Fqdn
-        } elseif ($values.SANTA_PRIVATE_HTTPS_ORIGIN -cne 'false') { throw 'SANTA_PRIVATE_HTTPS_ORIGIN must be true or false.' }
     }
     $shutdown = [DateTimeOffset]::UtcNow.AddHours(2).ToString('HHmm')
     $null = Invoke-PrivateAzure @('vm', 'auto-shutdown', '--subscription', $target.SubscriptionId, '--resource-group', $target.ResourceGroup, '--name', $target.VmName, '--time', $shutdown)
     if (-not $installBackend) { return }
+    $origin = 'https://localhost:8000'
+    if ($useFreshHttps) {
+        $endpoint = Get-SantaHttpsEndpointFacts -TenantId $target.TenantId -SubscriptionId $target.SubscriptionId `
+            -VmInstanceId $target.VmInstanceId -EnvironmentName $environment -WaitForProvisioning
+        $origin = 'https://' + $endpoint.Fqdn
+    }
     $bundle = New-PrivateSourceBundle
     $state = Send-PrivateInstallCommand $target @{ mode = 'observe'; bundle_sha256 = $bundle.Sha256 }
     if ($state.state -ceq 'not-installed') {
