@@ -33,7 +33,7 @@ class BootstrapRulesTests(unittest.TestCase):
         }
         self.payloads = [self.config]
 
-    def validate(self, filename="40-configuration.mobileconfig"):
+    def validate(self, filename="40-configuration.mobileconfig", *, replace_xml=None):
         profile = {
             "PayloadType": "Configuration",
             "PayloadIdentifier": "com.example.santa",
@@ -42,7 +42,12 @@ class BootstrapRulesTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / filename
-            path.write_bytes(plistlib.dumps(profile))
+            data = plistlib.dumps(profile)
+            if replace_xml is not None:
+                original, replacement = replace_xml
+                self.assertEqual(data.count(original), 1)
+                data = data.replace(original, replacement)
+            path.write_bytes(data)
             return subprocess.run(
                 [sys.executable, str(VALIDATOR), directory],
                 capture_output=True,
@@ -90,6 +95,24 @@ class BootstrapRulesTests(unittest.TestCase):
         })
         result = self.validate()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_monitor_mode_requires_a_plist_integer(self):
+        for mode in (True, 1.0):
+            with self.subTest(mode=type(mode).__name__):
+                self.config["ClientMode"] = mode
+                self.assert_rejected("ClientMode 1 (MONITOR)")
+
+    def test_rejects_duplicate_client_mode(self):
+        key = b"<key>ClientMode</key>"
+        result = self.validate(replace_xml=(key, key + b"<integer>2</integer>" + key))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicate plist dictionary key", result.stderr)
+
+    def test_rejects_duplicate_key_in_bootstrap_rule(self):
+        value = f"<string>{self.rules[0]['identifier']}</string>".encode()
+        result = self.validate(replace_xml=(value, value + b"<key>identifier</key>" + value))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("duplicate plist dictionary key", result.stderr)
 
     def test_missing_array(self):
         del self.config["StaticRules"]
