@@ -255,6 +255,9 @@ Describe 'Mutation boundary' {
         $plan.mode | Should -Be 'what-if'
         $plan.performsMutation | Should -BeFalse
         $plan.authorizationRequiredForApply | Should -BeTrue
+        $healthEvidence = ($plan.operations | Where-Object action -eq 'verify-endpoint').evidence
+        $healthEvidence | Should -Contain 'profiles status -type enrollment'
+        $healthEvidence | Should -Not -Contain 'profiles show'
         $plan.packageVerification.state | Should -Be 'verified'
         $plan.packageVerification.uploadBlocked | Should -BeFalse
         (@($plan.operations | Where-Object action -eq 'create-upload-commit-required-pkg'))[0].order | Should -BeGreaterThan 60
