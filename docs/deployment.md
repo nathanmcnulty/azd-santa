@@ -27,6 +27,15 @@ installed. The live steps require separate approval for the exact tenant,
 group, device, and delegated operator account, with the existing Graph consent
 and Intune permissions for each operation.
 
+The live commands check these existing delegated Graph scopes. Check the
+row for the operation you plan to run. Local previews need no Graph access.
+
+| Operation | Delegated Graph scopes |
+| --- | --- |
+| Apply prerequisite profiles | `DeviceManagementConfiguration.ReadWrite.All`, `Group.Read.All` |
+| Read exact-device profile status | `DeviceManagementConfiguration.Read.All`, `DeviceManagementManagedDevices.Read.All`, `Device.Read.All`, `Group.Read.All` |
+| Publish the PKG | `DeviceManagementApps.ReadWrite.All`, `DeviceManagementManagedDevices.Read.All`, `Device.Read.All`, `Group.Read.All` |
+
 If the Graph module is missing, install it from PowerShell:
 
 ```powershell
@@ -149,6 +158,15 @@ script uses `package/vendor/santa-2026.8.pkg`,
 `package/verification/santa-2026.8.json` (both selected by the release lock),
 and the direct collector's default report in this kit or checkout.
 
+If package publication was interrupted, confirm the exact pilot target and
+refresh the read-only profile report if its 30-minute window has expired. A
+rerun under the same approval can verify an already published app when its
+ownership, package metadata, and assignment match. It can resume an exact
+owned, unassigned app with no content versions or one content version with no
+staged file. If there is already a staged file, more than one content version,
+or an ownership or assignment mismatch, stop and review the recorded app
+object. Leave it in place for review.
+
 ### 4. Verify on the Mac
 
 After Intune reports the app installed on the exact pilot Mac, copy only
@@ -259,41 +277,45 @@ root. Failed runs retain partial evidence and a failed receipt. Review the
 bundle before sharing it because profile output can contain
 organization-specific settings.
 
-### Remote verification with Defender Live Response
+### Optional remote health verification
 
-For remote verification, `azd up` can publish the self-contained
-`scripts/live-response/Get-SantaHealth.sh` to both Intune and the Defender Live
-Response library, and can execute it through Live Response against one exact
-MDE machine. Configure the explicit bindings before deployment:
+Start with the [local Mac check](#4-verify-on-the-mac) when you can reach the
+pilot Mac. If the Intune health script is already assigned, use the readback
+command below. Both options reuse the existing pilot setup.
+
+For remote health collection, choose one approved channel on an already
+configured pilot. Run its commands directly from the reviewed checkout.
+These commands leave the Santa profiles and package assignments in place.
+
+**Intune health script.** With separate approval to publish and assign the
+health script, use the exact one-member group and Mac.
 
 ```powershell
-azd env set AZD_SANTA_DEPLOY_INTUNE_HEALTH_SCRIPT true
-azd env set AZD_SANTA_DEPLOY_INTUNE_PROFILES true
-azd env set AZD_SANTA_DEPLOY_INTUNE_PACKAGE true
-azd env set AZD_SANTA_ORGANIZATION '<organization-for-profile-payloads>'
-azd env set AZD_SANTA_PUBLISH_LIVE_RESPONSE_LIBRARY true
-azd env set AZD_SANTA_RUN_LIVE_RESPONSE_HEALTH true
-azd env set AZD_SANTA_PILOT_GROUP_ID '<entra-device-group-guid>'
-azd env set AZD_SANTA_PILOT_GROUP_NAME '<exact-group-name>'
-azd env set AZD_SANTA_INTUNE_DEVICE_NAME '<exact-intune-device-name>'
-azd env set AZD_SANTA_INTUNE_ACCOUNT '<intune-admin-upn>'
-azd env set AZD_SANTA_MDE_MACHINE_ID '<40-character-mde-machine-id>'
-azd env set AZD_SANTA_MDE_MACHINE_NAME '<exact-mde-machine-name>'
-azd env set AZD_SANTA_MDE_ACCOUNT '<mde-admin-upn>'
-azd up
+./scripts/Publish-SantaIntuneHealthScript.ps1 `
+  -TenantId '<tenant-id>' -PilotGroupId '<entra-device-group-guid>' `
+  -ExpectedGroupDisplayName '<exact-group-name>' `
+  -ExpectedDeviceName '<exact-intune-device-name>' `
+  -ExpectedAccount '<intune-admin-upn>' `
+  -EnvironmentName '<evidence-label>' -Apply -Confirm
 ```
 
-The profile flag makes `azd up` create or update the five pilot-only profiles,
-then collect their exact-device status. It is opt-in and requires the named
-organization and pilot bindings above. To permit reviewed profile changes, set
-`AZD_SANTA_ALLOW_PROFILE_UPDATE=true`; leave it unset for a new deployment or
-an unchanged rerun. The package flag requires the profile flag: the same hook
-collects fresh exact-device status, verifies the vendored package and receipt,
-and only uploads when required profiles report ready. On a new device, Intune
-delivery may still be pending; `azd up` fails closed before PKG upload and can
-be rerun after the next check-in. The hook also automates the health channels.
-The pilot configuration profile was updated on 2026-09-26 to add the stable
-inner payload UUID; the other four were verified unchanged.
+**Defender Live Response.** With separate approval for the library upload
+and the exact machine action, use the existing approved Azure CLI session.
+
+```powershell
+./scripts/Publish-SantaLiveResponseScript.ps1 `
+  -ExpectedTenantId '<tenant-id>' -ExpectedAccount '<mde-admin-upn>' `
+  -EnvironmentName '<evidence-label>' -Apply -Confirm
+./scripts/Invoke-SantaLiveResponseHealth.ps1 `
+  -ExpectedTenantId '<tenant-id>' -ExpectedAccount '<mde-admin-upn>' `
+  -MachineId '<40-character-mde-machine-id>' `
+  -ExpectedMachineName '<exact-mde-machine-name>' `
+  -EnvironmentName '<evidence-label>' -ReuseReceipt -Apply -Confirm
+```
+
+The label groups the private receipts. Use the same label when publishing
+and reading results. In an existing azd environment, previously enabled
+hook flags persist. Use the direct commands for health-only work.
 
 The Intune publisher uses the beta `deviceShellScripts` API, runs the script as
 System, assigns it only to the verified one-member macOS pilot group, and
@@ -318,7 +340,7 @@ command refreshes the result after a later check-in:
 ./scripts/Get-SantaIntuneHealthStatus.ps1 `
   -TenantId '<tenant-id>' `
   -ExpectedAccount '<intune-reader-upn>' `
-  -EnvironmentName '<azd-environment-name>' -UseExistingSession
+  -EnvironmentName '<evidence-label>' -UseExistingSession
 ```
 
 The collector verifies the publication hash, the one-member pilot group, the
