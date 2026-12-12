@@ -84,13 +84,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compile Santa Bicep entry points and validate the root ARM template
+        id: compile-bicep
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/santa-bicep.XXXXXXXX")"
-          trap 'rm -rf -- "$work"' EXIT
-
           # https://github.com/nathanmcnulty/azd-reference/blob/41db690e0cdb769aef5b8f4748ffa50c6c3db5bf/.github/workflows/validate.yml#L102-L103
           compiler="$work/bicep"
           curl --fail --location --silent --show-error --output "$compiler" 'https://github.com/Azure/bicep/releases/download/v0.42.1/bicep-linux-x64'
@@ -106,6 +105,7 @@ jobs:
             printf 'Compiling %s\n' "$entry"
             "$compiler" build "$entry" --stdout > /dev/null
           done
+          printf 'compiler=%s\n' "$compiler" >> "$GITHUB_OUTPUT"
 
       - name: Select PowerShell 7.6.6
         shell: bash
@@ -171,7 +171,12 @@ jobs:
         run: bash tests/Test-SantaRuleReceipt.sh
 
       - name: Generate and validate offline artifacts
+        env:
+          SANTA_BICEP_EXE: ${{ steps.compile-bicep.outputs.compiler }}
         run: |
+          if ($IsLinux -and (-not $env:SANTA_BICEP_EXE -or -not (Test-Path -LiteralPath $env:SANTA_BICEP_EXE -PathType Leaf))) {
+            throw 'The checksum-verified Bicep compiler is required for Linux validation.'
+          }
           Import-Module Pester -RequiredVersion 6.2.0 -Force
           Get-Module Pester | Select-Object Name, Version, Path
           ./scripts/New-DeploymentPlan.ps1 -Organization 'Contoso'
