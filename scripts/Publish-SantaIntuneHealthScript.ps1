@@ -18,13 +18,14 @@ $root = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
 $lock = Get-SantaLock
 if (-not $ReceiptPath) { $ReceiptPath = Join-Path $root ".azure/$EnvironmentName/azd-santa-intune-health-script-state.json" }
-if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) { throw "Intune health script not found: $ScriptPath" }
+$scriptFile = Get-Item -LiteralPath $ScriptPath -ErrorAction SilentlyContinue
+if ($scriptFile -isnot [IO.FileInfo]) { throw "Intune health script not found: $ScriptPath" }
 if ($TenantId -notmatch '^[0-9a-fA-F-]{36}$' -or $PilotGroupId -notmatch '^[0-9a-fA-F-]{36}$') { throw 'TenantId and PilotGroupId must be GUIDs.' }
 if ($ExpectedAccount -notmatch '^[^@\s]+@[^@\s]+$') { throw 'ExpectedAccount must be the intended Intune administrator UPN.' }
 
-$fileName = [IO.Path]::GetFileName($ScriptPath)
-$bytes = [IO.File]::ReadAllBytes($ScriptPath)
-$sha256 = (Get-FileHash -LiteralPath $ScriptPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$fileName = $scriptFile.Name
+$bytes = [IO.File]::ReadAllBytes($scriptFile.FullName)
+$sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
 $displayName = "Santa $($lock.release.tag) health verification (azd-santa)"
 $description = "[azd-santa:health:$($lock.release.tag):$sha256] Template-owned macOS verification script."
 if (-not $Apply) {
@@ -47,6 +48,8 @@ function Invoke-GraphJson {
 
 function Get-PilotAssignmentTargets {
     param([Parameter(Mandatory)] $Script, [Parameter(Mandatory)][string] $GroupId)
+    if ($null -ne $Script.PSObject.Properties['groupAssignments@odata.nextLink'] -or
+        $null -ne $Script.PSObject.Properties['assignments@odata.nextLink']) { throw 'Intune health script assignment readback is incomplete.' }
     $legacy = @($Script.groupAssignments)
     $modern = @($Script.assignments)
     if ($legacy.Count -gt 1 -or $modern.Count -gt 1) { throw 'Intune health script has duplicate pilot assignments.' }
@@ -60,14 +63,23 @@ function Get-PilotAssignmentTargets {
     @(@($legacy | ForEach-Object targetGroupId) + @($modern | ForEach-Object { $_.target.groupId }) | Sort-Object -Unique)
 }
 
-$group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$PilotGroupId`?`$select=id,displayName,securityEnabled,mailEnabled" -Body $null
-if ($group.displayName -ne $ExpectedGroupDisplayName -or -not $group.securityEnabled -or $group.mailEnabled) { throw 'Pilot group identity or type did not match the authorized target.' }
+$group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$PilotGroupId`?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule" -Body $null
+if ($group.id -ne $PilotGroupId -or $group.displayName -ne $ExpectedGroupDisplayName -or
+    $group.securityEnabled -isnot [bool] -or -not $group.securityEnabled -or $group.mailEnabled -isnot [bool] -or $group.mailEnabled) {
+    throw 'Pilot group identity or type did not match the authorized target.'
+}
+if ('DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must have static membership.' }
 $members = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$PilotGroupId/members`?`$select=id,displayName,deviceId,operatingSystem&`$top=100" -Body $null
-if (@($members.value).Count -ne 1 -or [string]$members.value[0].displayName -ne $ExpectedDeviceName -or [string]$members.value[0].operatingSystem -notmatch '^Mac') {
+if ($null -ne $members.PSObject.Properties['@odata.nextLink'] -or $members.value -isnot [array] -or $members.value.Count -ne 1 -or
+    $members.value[0].'@odata.type' -ne '#microsoft.graph.device' -or
+    [string]$members.value[0].displayName -ne $ExpectedDeviceName -or [string]$members.value[0].operatingSystem -notmatch '^Mac') {
     throw 'Pilot group is not the exact one-device macOS target.'
 }
 
 $scripts = Invoke-GraphJson -Method GET -Uri 'https://graph.microsoft.com/beta/deviceManagement/deviceShellScripts?$select=id,displayName,description,fileName,runAsAccount,lastModifiedDateTime' -Body $null
+if ($null -ne $scripts.PSObject.Properties['@odata.nextLink'] -or $scripts.value -isnot [array]) {
+    throw 'Intune health script inventory is incomplete.'
+}
 $sameName = @($scripts.value | Where-Object displayName -eq $displayName)
 $owned = @($sameName | Where-Object description -match '^\[azd-santa:health:')
 if ($sameName.Count -ne $owned.Count) { throw "An unowned Intune shell script already uses '$displayName'." }

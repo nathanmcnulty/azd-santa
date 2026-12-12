@@ -103,9 +103,22 @@ keys, validates the 1.1 schema and requires the exact canonical encoding. It
 returns the recomputed `candidateId` and `outputDigest` when both match the
 embedded values. A failure raises a terminating error.
 
-Verification checks the artifact's internal consistency. Anyone who can edit the
-draft can recompute both hashes. The checker cannot verify the embedded
-`evidenceDigest` against source evidence, establish provenance or approve a rule.
+By default this checks internal consistency only. Anyone who can edit the
+draft can recompute both hashes. To also check reproducibility against the
+private normalized input, supply the event array used for generation.
+
+```powershell
+./scripts/Test-SantaRuleCandidate.ps1 -InputPath ./out/candidate.json `
+  -EvidencePath ./tests/fixtures/candidates/events.json
+```
+
+The checker applies the same local input limits and rebuilds the draft in memory
+using its recorded policy, evaluation time and review expiry. Only an exact byte
+match, including the evidence digest, observation times and counts, adds
+`evidenceMatched = $true`. A mismatch throws. This checks reproducibility of the
+projection only. It establishes no independent provenance, current validity,
+human approval, counterfactual result, publication authority, delivery or active
+rule status.
 
 ## Review, conflicts and publication gates
 
