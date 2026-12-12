@@ -7,7 +7,8 @@ param(
     [string] $PublicationReceiptPath,
     [string] $OutputPath,
     [ValidateRange(1,168)][int] $MaximumEvidenceAgeHours = 24,
-    [switch] $UseExistingSession
+    [switch] $UseExistingSession,
+    [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,16 +33,8 @@ $localHash = (Get-FileHash -LiteralPath $scriptPath -Algorithm SHA256).Hash.ToLo
 if ($publication.sha256 -cne $localHash) { throw 'Published health script hash differs from the current repository artifact.' }
 
 $scopes = @('DeviceManagementScripts.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All')
-if ($UseExistingSession) {
-    try { $context = Get-MgContext -ErrorAction Stop }
-    catch { throw 'SantaGraph.ContextUnavailable: Check Microsoft.Graph.Authentication in the existing signed-in PowerShell session.' }
-    Assert-SantaGraphReadContext -Context $context -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $scopes -Environment Global
-} else {
-    Connect-MgGraph -TenantId $TenantId -Scopes $scopes -ContextScope Process -NoWelcome
-    $context = Get-MgContext
-    if ($context.TenantId -ne $TenantId -or $context.Account -ne $ExpectedAccount) { throw 'Microsoft Graph is connected to a different tenant or account.' }
-    foreach ($scope in $scopes) { if ($scope -notin $context.Scopes) { throw "Missing delegated scope '$scope'." } }
-}
+$context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $scopes `
+    -ContextScope Process -GraphClientId $GraphClientId
 
 function Get-GraphObject {
     param([Parameter(Mandatory)][string] $Uri)

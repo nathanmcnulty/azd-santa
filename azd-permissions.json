@@ -564,12 +564,12 @@
       "feature": "intune-package-publication",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "Existing manually invoked source requests this scope. This inventories the current request, not effective consent, minimal sufficiency or approval to grant it.",
+      "rationale": "The manually invoked source requires this scope in the existing delegated Graph context. This inventory does not establish effective consent, minimal sufficiency, or approval to grant access.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e66f47f05a57cd5aaa777de2b39f9039fd53b90429b046e0af6aa9cb5a90f0bf",
+          "sha256": "7ccc5b78126b9561ebdd84d0f91170ac93cc2aac9272485d549503e1578050a1",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -583,12 +583,12 @@
       "feature": "intune-package-publication",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "Existing manually invoked source requests this scope. This inventories the current request, not effective consent, minimal sufficiency or approval to grant it.",
+      "rationale": "The manually invoked source requires this scope in the existing delegated Graph context. This inventory does not establish effective consent, minimal sufficiency, or approval to grant access.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e66f47f05a57cd5aaa777de2b39f9039fd53b90429b046e0af6aa9cb5a90f0bf",
+          "sha256": "7ccc5b78126b9561ebdd84d0f91170ac93cc2aac9272485d549503e1578050a1",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -607,7 +607,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e66f47f05a57cd5aaa777de2b39f9039fd53b90429b046e0af6aa9cb5a90f0bf",
+          "sha256": "7ccc5b78126b9561ebdd84d0f91170ac93cc2aac9272485d549503e1578050a1",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -621,12 +621,12 @@
       "feature": "intune-package-publication",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "Existing manually invoked source requests this scope. This inventories the current request, not effective consent, minimal sufficiency or approval to grant it.",
+      "rationale": "The manually invoked source requires this scope in the existing delegated Graph context. This inventory does not establish effective consent, minimal sufficiency, or approval to grant access.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "e66f47f05a57cd5aaa777de2b39f9039fd53b90429b046e0af6aa9cb5a90f0bf",
+          "sha256": "7ccc5b78126b9561ebdd84d0f91170ac93cc2aac9272485d549503e1578050a1",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -640,12 +640,12 @@
       "feature": "intune-profile-publication",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "Existing manually invoked source requests this scope. This inventories the current request, not effective consent, minimal sufficiency or approval to grant it.",
+      "rationale": "The manually invoked source requires this scope in the existing delegated Graph context. This inventory does not establish effective consent, minimal sufficiency, or approval to grant access.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntuneProfiles.ps1",
-          "sha256": "b53dd07148caedb77dec366e3850e06d39ba01a796fde51eb1173e2a507fdc60",
+          "sha256": "4ca1fa74769a9363e5d94fab14ace90fe6c8bd82354728ad25939afb136a5ee7",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntuneProfiles.ps1"
         }
       ]
@@ -659,12 +659,12 @@
       "feature": "intune-profile-publication",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "Existing manually invoked source requests this scope. This inventories the current request, not effective consent, minimal sufficiency or approval to grant it.",
+      "rationale": "The manually invoked source requires this scope in the existing delegated Graph context. This inventory does not establish effective consent, minimal sufficiency, or approval to grant access.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntuneProfiles.ps1",
-          "sha256": "b53dd07148caedb77dec366e3850e06d39ba01a796fde51eb1173e2a507fdc60",
+          "sha256": "4ca1fa74769a9363e5d94fab14ace90fe6c8bd82354728ad25939afb136a5ee7",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntuneProfiles.ps1"
         }
       ]
@@ -678,12 +678,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "The profile reader requires this scope. The reader checks the active delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a729322678c82d06082e7d617c3441065582781b373dcbc9b962c35a3297e45a"
+          "sha256": "f9c745c2c502d3143b717c413c18642d803f95cb6bb7cf9ef863d7a6ead59a82"
         }
       ]
     },
@@ -696,12 +696,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "The profile reader requires this scope. The reader checks the active delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a729322678c82d06082e7d617c3441065582781b373dcbc9b962c35a3297e45a"
+          "sha256": "f9c745c2c502d3143b717c413c18642d803f95cb6bb7cf9ef863d7a6ead59a82"
         }
       ]
     },
@@ -714,12 +714,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "The profile reader requires this scope. The reader checks the active delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a729322678c82d06082e7d617c3441065582781b373dcbc9b962c35a3297e45a"
+          "sha256": "f9c745c2c502d3143b717c413c18642d803f95cb6bb7cf9ef863d7a6ead59a82"
         }
       ]
     },
@@ -732,12 +732,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "The profile reader requires this scope. The reader checks the active delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a729322678c82d06082e7d617c3441065582781b373dcbc9b962c35a3297e45a"
+          "sha256": "f9c745c2c502d3143b717c413c18642d803f95cb6bb7cf9ef863d7a6ead59a82"
         }
       ]
     },

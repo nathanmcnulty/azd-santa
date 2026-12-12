@@ -20,6 +20,12 @@ Describe 'Intune Santa health freshness' {
         function Connect-MgGraph { param($TenantId,$Scopes,$ContextScope,[switch]$NoWelcome); throw 'Unmocked sign-in' }
         function Get-MgContext { throw 'Unmocked Graph context' }
         function Invoke-MgGraphRequest { param($Method,$Uri,$OutputType,$Body,$ContentType); throw 'Unmocked Graph request' }
+        $contextModule = Import-Module (Join-Path $root 'scripts/Santa.GraphReadContext.psm1') -Force -PassThru
+        $clientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
+    }
+
+    AfterAll {
+        if ($contextModule) { Remove-Module -ModuleInfo $contextModule -Force }
     }
 
     BeforeEach {
@@ -28,10 +34,10 @@ Describe 'Intune Santa health freshness' {
         $reported = $now.AddMinutes(-10)
         $runs = @()
         $caseOutput = Join-Path $TestDrive "$([guid]::NewGuid()).json"
-        Mock Connect-MgGraph {}
-        Mock Get-MgContext {
+        Mock Connect-MgGraph { throw 'Graph sign-in must not start' }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext {
             [pscustomobject]@{ tenantId = $tenant; account = $account; authType = 'Delegated'
-                environment = 'Global'; tokenCredentialType = 'InteractiveBrowser'; scopes = @(
+                environment = 'Global'; clientId = $clientId; contextScope = 'Process'; tokenCredentialType = 'InteractiveBrowser'; scopes = @(
                 'DeviceManagementScripts.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All'
             ) }
         }
@@ -114,8 +120,9 @@ Describe 'Intune Santa health freshness' {
         @{fault='legacy assignment page';error='assignment readback is incomplete';reads=4}
         @{fault='complete target';error='Complete target reached health inventory';reads=3}
     ) {
-        Mock Get-MgContext {
-            [pscustomobject]@{ TenantId=$tenant; Account=$account; Scopes=@(
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext {
+            [pscustomobject]@{ TenantId=$tenant; Account=$account; AuthType='Delegated'
+                Environment='Global'; ClientId=$clientId; ContextScope='Process'; TokenCredentialType='InteractiveBrowser'; Scopes=@(
                 'DeviceManagementScripts.ReadWrite.All','DeviceManagementConfiguration.ReadWrite.All',
                 'DeviceManagementManagedDevices.ReadWrite.All','Group.Read.All','Device.Read.All'
             ) }
@@ -168,7 +175,7 @@ Describe 'Intune Santa health freshness' {
 
     It 'reports <label> as <expected>' -ForEach @(
         @{label='fresh success with CRLF'; hours=-1; marker='normal'; state='success'; expected='passed'}
-        @{label='fresh success through the existing hook sign-in'; hours=-1; marker='normal'; state='success'; expected='passed'; legacy=$true}
+        @{label='fresh success without the compatibility switch'; hours=-1; marker='normal'; state='success'; expected='passed'; legacy=$true}
         @{label='stale success with recent service update'; hours=-48; marker='normal'; state='success'; expected='stale'}
         @{label='success within an explicit bound'; hours=-48; marker='normal'; state='success'; expected='passed'; maximum=72}
         @{label='missing capture'; hours=-1; marker='missing'; state='success'; expected='invalid-evidence'}
@@ -210,7 +217,7 @@ Describe 'Intune Santa health freshness' {
         $parameters = @{TenantId=$tenant;ExpectedAccount=$account;PublicationReceiptPath=$receiptPath;OutputPath=$outputPath;UseExistingSession=(-not $legacy)}
         if ($maximum) { $parameters.MaximumEvidenceAgeHours = $maximum }
         & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" @parameters
-        Should -Invoke Connect-MgGraph -Times ([int][bool]$legacy) -Exactly
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
         $result = Get-Content -LiteralPath $outputPath -Raw | ConvertFrom-Json -DateKind String
         $result.status | Should -BeExactly $expected
         $result.schemaVersion | Should -BeExactly '1.0'
@@ -225,30 +232,55 @@ Describe 'Intune Santa health freshness' {
         }
     }
 
+    It 'accepts the explicitly selected approved custom client' {
+        $clientId = '55555555-5555-4555-8555-555555555555'
+        $runs = @()
+        & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account `
+            -PublicationReceiptPath $receiptPath -OutputPath $outputPath -GraphClientId $clientId
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        (Get-Content -LiteralPath $outputPath -Raw | ConvertFrom-Json).status | Should -BeExactly 'pending'
+    }
+
     It 'refuses a missing SDK context without prompting or making a Graph request' {
-        Mock Get-MgContext { $null }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext { $null }
         { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $outputPath -UseExistingSession } |
             Should -Throw '*SantaGraph.NoSession*'
         Should -Invoke Connect-MgGraph -Times 0 -Exactly
         Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
     }
 
+    It 'stops the default collector on a missing context without calling Connect-MgGraph' {
+        # Mock either implementation's context lookup so this regression can run against main.
+        Mock Get-MgContext { $null }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext { $null }
+        $missingSessionOutput = Join-Path $TestDrive 'missing-session.json'
+        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $missingSessionOutput } |
+            Should -Throw '*SantaGraph.NoSession*'
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        $missingSessionOutput | Should -Not -Exist
+    }
+
     It 'refuses a cached context with <reason> before sending a request' -ForEach @(
         @{ reason='wrong tenant'; field='TenantId'; value='44444444-4444-4444-8444-444444444444'; errorId='WrongTenant' }
+        @{ reason='array tenant'; field='TenantId'; value=@(); errorId='WrongTenant' }
         @{ reason='wrong account'; field='Account'; value='another@example.invalid'; errorId='WrongAccount' }
         @{ reason='wrong cloud'; field='Environment'; value='USGov'; errorId='IncompatibleSession' }
         @{ reason='device-code credential'; field='TokenCredentialType'; value='DeviceCode'; errorId='IncompatibleSession' }
+        @{ reason='array credential'; field='TokenCredentialType'; value=@('InteractiveBrowser'); errorId='IncompatibleSession' }
         @{ reason='app-only authorization'; field='AuthType'; value='AppOnly'; errorId='IncompatibleSession' }
+        @{ reason='wrong client'; field='ClientId'; value='99999999-9999-4999-8999-999999999999'; errorId='WrongClient' }
+        @{ reason='wrong lifetime'; field='ContextScope'; value='CurrentUser'; errorId='WrongContextScope' }
         @{ reason='missing read scopes'; field='Scopes'; value=@('Group.Read.All'); errorId='MissingScope' }
     ) {
         $candidate = @{
             TenantId = $tenant; Account = $account; Environment = 'Global'; AuthType = 'Delegated'
-            TokenCredentialType = 'InteractiveBrowser'; Scopes = @(
+            ClientId = $clientId; ContextScope = 'Process'; TokenCredentialType = 'InteractiveBrowser'; Scopes = @(
                 'DeviceManagementScripts.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All'
             )
         }
         $candidate[$field] = $value
-        Mock Get-MgContext { [pscustomobject]$candidate }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext { [pscustomobject]$candidate }
         { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $outputPath -UseExistingSession } |
             Should -Throw "*SantaGraph.$errorId*"
         Should -Invoke Connect-MgGraph -Times 0 -Exactly

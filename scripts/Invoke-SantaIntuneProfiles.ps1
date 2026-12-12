@@ -10,7 +10,9 @@ param(
     [switch] $AllowProfileUpdate,
     [switch] $AllowSyncRemoval,
     [switch] $Apply,
-    [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json')
+    [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json'),
+    [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e',
+    [ValidateSet('CurrentUser', 'Process')][string] $GraphContextScope = 'CurrentUser'
 )
 
 Set-StrictMode -Version Latest
@@ -85,14 +87,9 @@ if (-not $Apply) {
 }
 
 $requiredScopes = @('DeviceManagementConfiguration.ReadWrite.All','Group.Read.All')
-$context = Get-MgContext -ErrorAction SilentlyContinue
-if (-not $context -or $context.TenantId -ne $TenantId -or @($requiredScopes | Where-Object { $_ -notin $context.Scopes }).Count -gt 0) {
-    Connect-MgGraph -TenantId $TenantId -Scopes $requiredScopes -ContextScope CurrentUser -NoWelcome
-    $context = Get-MgContext
-}
-if ($context.TenantId -ne $TenantId) { throw "Authenticated tenant '$($context.TenantId)' does not match '$TenantId'." }
-if ($context.Account -ne $ExpectedAccount) { throw "Authenticated account '$($context.Account)' does not match '$ExpectedAccount'." }
-foreach ($scope in $requiredScopes) { if ($scope -notin $context.Scopes) { throw "Missing required delegated scope '$scope'." } }
+Import-Module (Join-Path $PSScriptRoot 'Santa.GraphReadContext.psm1')
+$context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $requiredScopes `
+    -ContextScope $GraphContextScope -GraphClientId $GraphClientId
 
 $group = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/${PilotGroupId}?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule" -Body $null
 if ($group.displayName -ne $ExpectedGroupDisplayName) { throw "Pilot group name drift: expected '$ExpectedGroupDisplayName', found '$($group.displayName)'." }
