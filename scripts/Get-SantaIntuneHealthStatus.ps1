@@ -51,16 +51,22 @@ function Get-GraphObject {
 $groupId = [string] $publication.assignmentGroupId
 $scriptId = [string] $publication.scriptId
 $deviceName = [string] $publication.expectedDeviceName
-$group = Get-GraphObject "https://graph.microsoft.com/v1.0/groups/$groupId`?`$select=id,displayName,securityEnabled,mailEnabled"
-if ($group.displayName -ne $publication.assignmentGroupName -or -not $group.securityEnabled -or $group.mailEnabled) { throw 'Pilot group identity or type changed.' }
+$group = Get-GraphObject "https://graph.microsoft.com/v1.0/groups/$groupId`?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule"
+if ($group.id -ne $groupId -or $group.displayName -ne $publication.assignmentGroupName -or
+    $group.securityEnabled -isnot [bool] -or -not $group.securityEnabled -or $group.mailEnabled -isnot [bool] -or $group.mailEnabled) {
+    throw 'Pilot group identity or type changed.'
+}
+if ('DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must have static membership.' }
 $members = Get-GraphObject "https://graph.microsoft.com/v1.0/groups/$groupId/members`?`$select=id,displayName,deviceId,operatingSystem&`$top=100"
-if (@($members.value).Count -ne 1 -or $members.value[0].'@odata.type' -ne '#microsoft.graph.device' -or
+if ($null -ne $members.PSObject.Properties['@odata.nextLink'] -or $members.value -isnot [array] -or
+    $members.value.Count -ne 1 -or $members.value[0].'@odata.type' -ne '#microsoft.graph.device' -or
     $members.value[0].displayName -ne $deviceName -or $members.value[0].operatingSystem -notmatch '^Mac') {
     throw 'Pilot group is no longer the exact one-device macOS target.'
 }
 $entraDeviceId = [string] $members.value[0].deviceId
 $managed = Get-GraphObject "https://graph.microsoft.com/beta/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$entraDeviceId'&`$top=100"
-if (@($managed.value).Count -ne 1 -or $managed.value[0].deviceName -ne $deviceName -or $managed.value[0].operatingSystem -ne 'macOS') {
+if ($null -ne $managed.PSObject.Properties['@odata.nextLink'] -or $managed.value -isnot [array] -or
+    $managed.value.Count -ne 1 -or $managed.value[0].deviceName -ne $deviceName -or $managed.value[0].operatingSystem -ne 'macOS') {
     throw 'The pilot Entra device does not bind to exactly one matching Intune Mac.'
 }
 $managedDeviceId = [string] $managed.value[0].id
@@ -72,6 +78,8 @@ if ($remote.id -ne $scriptId -or $remote.displayName -ne $publication.displayNam
 }
 $remoteHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Convert]::FromBase64String([string] $remote.scriptContent))).ToLowerInvariant()
 if ($remoteHash -cne $localHash) { throw 'Published Intune script content differs from the repository artifact.' }
+if ($null -ne $remote.PSObject.Properties['groupAssignments@odata.nextLink'] -or
+    $null -ne $remote.PSObject.Properties['assignments@odata.nextLink']) { throw 'Intune health script assignment readback is incomplete.' }
 $legacy = @($remote.groupAssignments)
 $modern = @($remote.assignments)
 if ($legacy.Count -gt 1 -or $modern.Count -gt 1) { throw 'Intune health script has duplicate pilot assignments.' }
@@ -85,6 +93,9 @@ $assignmentTargets = @(@($legacy | ForEach-Object targetGroupId) + @($modern | F
 if ($assignmentTargets.Count -ne 1 -or $assignmentTargets[0] -ne $groupId) { throw 'Intune health script is not assigned only to the pilot group.' }
 
 $states = Get-GraphObject "https://graph.microsoft.com/beta/deviceManagement/deviceShellScripts/$scriptId/deviceRunStates?`$expand=managedDevice"
+if ($null -ne $states.PSObject.Properties['@odata.nextLink'] -or $states.value -isnot [array]) {
+    throw 'Intune health-script run state readback is incomplete.'
+}
 $allStates = @($states.value)
 if (@($allStates | Where-Object { $_.managedDevice.id -ne $managedDeviceId }).Count -gt 0 -or $allStates.Count -gt 1) {
     throw 'Intune returned a health-script run state outside the one-device pilot.'
