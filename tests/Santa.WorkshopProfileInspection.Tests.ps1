@@ -19,9 +19,19 @@ Describe 'Workshop profile inspection' {
         $output.expectedWorkshopTargetMatched | Should -BeTrue
         $output.authentication | Should -BeExactly 'bearer-header-observed'
         $output.clientMode | Should -BeExactly 'monitor'
+        $output.transferSetting | Should -BeExactly 'unspecified'
         $output.publicationAllowed | Should -BeFalse
         $json | Should -Not -Match ([regex]::Escape($tokenValue))
         $json | Should -Not -Match ([regex]::Escape($fixtureHost))
+    }
+
+    It 'reports unspecified client mode and transfer when both settings are absent' {
+        $fixture = $base.Replace('<key>ClientMode</key><integer>1</integer>', '')
+        [IO.File]::WriteAllText($profilePath, $fixture)
+        $result = & $command -ProfilePath $profilePath -ExpectedTenantHost $fixtureHost | ConvertFrom-Json
+        $result.clientMode | Should -BeExactly 'unspecified'
+        $result.transferSetting | Should -BeExactly 'unspecified'
+        $result.publicationAllowed | Should -BeFalse
     }
 
     It 'identifies certificate-channel and binary settings without treating them as compatible' {
@@ -40,6 +50,9 @@ Describe 'Workshop profile inspection' {
         @{Scenario='a URL credential'; Old='https://synthetic-school.workshop.cloud/santa'; New='https://synthetic-school.workshop.cloud/santa?token=private'; Error='*SyncTargetMismatch*'}
         @{Scenario='a different path case'; Old='https://synthetic-school.workshop.cloud/santa'; New='https://synthetic-school.workshop.cloud/Santa'; Error='*SyncTargetMismatch*'}
         @{Scenario='a certificate URL with a bearer header'; Old='https://synthetic-school.workshop.cloud/santa'; New='https://mtls.synthetic-school.workshop.cloud/santa'; Error='*CertificateAndHeadersRequireReview*'}
+        @{Scenario='a bearer header with a client certificate setting'; Old='<key>SyncExtraHeaders</key>'; New='<key>ClientAuthCertificateCommonName</key><string>Synthetic</string><key>SyncExtraHeaders</key>'; Error='*TokenEnvelopeRequiresReview*'}
+        @{Scenario='a boolean configuration PayloadType'; Old='<key>PayloadType</key><string>Configuration</string>'; New='<key>PayloadType</key><true/>'; Error='*ProfileUnreadableOrMalformed*'}
+        @{Scenario='a boolean Santa PayloadType'; Old='<key>PayloadType</key><string>com.northpolesec.santa</string>'; New='<key>PayloadType</key><true/>'; Error='*ProfileUnreadableOrMalformed*'}
         @{Scenario='malformed destination key'; Old='<key>SyncBaseURL</key>'; New='<key>Sync<unexpected/>BaseURL</key>'; Error='*ProfileUnreadableOrMalformed*'}
         @{Scenario='Lockdown'; Old='<key>ClientMode</key><integer>1</integer>'; New='<key>ClientMode</key><integer>2</integer>'; Error='*MonitorRequired*'}
         @{Scenario='unrecognized authentication'; Old='<key>Authorization</key>'; New='<key>Other-Authorization</key>'; Error='*TokenEnvelopeRequiresReview*'}

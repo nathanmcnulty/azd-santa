@@ -64,12 +64,14 @@ function ConvertFrom-SantaPlanPlist {
 
 function Get-SantaPlanPayload {
     param($Profile)
-    if (-not $Profile.ContainsKey('PayloadType') -or $Profile['PayloadType'] -cne 'Configuration' -or -not $Profile.ContainsKey('PayloadContent')) { throw 'SantaPlan.ConfigurationProfileRequired' }
+    if (-not $Profile.ContainsKey('PayloadType') -or $Profile['PayloadType'] -isnot [string] -or
+        $Profile['PayloadType'] -cne 'Configuration' -or -not $Profile.ContainsKey('PayloadContent')) { throw 'SantaPlan.ConfigurationProfileRequired' }
     if ($Profile['PayloadContent'] -isnot [array]) { throw 'SantaPlan.PayloadArrayRequired' }
     if ($Profile.ContainsKey('PayloadEnabled') -and ($Profile['PayloadEnabled'] -isnot [bool] -or -not $Profile['PayloadEnabled'])) { throw 'SantaPlan.DisabledProfileRejected' }
     $payloads = @($Profile['PayloadContent'])
     if ($payloads.Count -ne 1 -or $payloads[0] -isnot [Collections.Generic.Dictionary[string,object]] -or
-        -not $payloads[0].ContainsKey('PayloadType') -or $payloads[0]['PayloadType'] -cne 'com.northpolesec.santa') { throw 'SantaPlan.SingleSantaPayloadRequired' }
+        -not $payloads[0].ContainsKey('PayloadType') -or $payloads[0]['PayloadType'] -isnot [string] -or
+        $payloads[0]['PayloadType'] -cne 'com.northpolesec.santa') { throw 'SantaPlan.SingleSantaPayloadRequired' }
     if ($payloads[0].ContainsKey('PayloadEnabled') -and ($payloads[0]['PayloadEnabled'] -isnot [bool] -or -not $payloads[0]['PayloadEnabled'])) { throw 'SantaPlan.DisabledProfileRejected' }
     return ,$payloads[0]
 }
