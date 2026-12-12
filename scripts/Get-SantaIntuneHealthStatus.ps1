@@ -48,6 +48,13 @@ function Get-GraphObject {
     Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputType PSObject
 }
 
+function Get-SingleHealthMarker {
+    param([string] $Text, [string] $Name)
+    $markers = [regex]::Matches($Text, "(?m)^${Name}=([^\r\n]*)\r?$")
+    if ($markers.Count -eq 1) { return $markers[0].Groups[1].Value }
+    return ''
+}
+
 $groupId = [string] $publication.assignmentGroupId
 $scriptId = [string] $publication.scriptId
 $deviceName = [string] $publication.expectedDeviceName
@@ -101,12 +108,13 @@ if (@($allStates | Where-Object { $_.managedDevice.id -ne $managedDeviceId }).Co
     throw 'Intune returned a health-script run state outside the one-device pilot.'
 }
 $run = if ($allStates.Count -eq 1) { $allStates[0] } else { $null }
-$resultText = if ($run) { [string] $run.resultMessage } else { '' }
-$captureLines = [regex]::Matches($resultText, '(?m)^capturedAtUtc=([^\r\n]*)\r?$')
-$captured = if ($captureLines.Count -eq 1) { $captureLines[0].Groups[1].Value } else { '' }
-$reportedName = [regex]::Match($resultText, '(?m)^computerName=([^\r\n]+)\r?$').Groups[1].Value
+$resultText = if ($run.resultMessage -is [string]) { $run.resultMessage } else { '' }
+$captured = Get-SingleHealthMarker -Text $resultText -Name capturedAtUtc
+$reportedName = Get-SingleHealthMarker -Text $resultText -Name computerName
 $expectedVersion = (Get-Content -LiteralPath (Join-Path $root 'package/santa.lock.json') -Raw | ConvertFrom-Json).release.tag
-$versionReported = [regex]::Match($resultText, '(?m)^expectedSantaVersion=([^\r\n]+)\r?$').Groups[1].Value
+$versionReported = Get-SingleHealthMarker -Text $resultText -Name expectedSantaVersion
+$resultMarker = Get-SingleHealthMarker -Text $resultText -Name result
+$errorCode = if ($run.errorCode -is [int] -or $run.errorCode -is [long]) { $run.errorCode } else { $null }
 $runTime = if ($run.lastStateUpdateDateTime) { [DateTimeOffset] $run.lastStateUpdateDateTime } else { $null }
 $scriptTime = [DateTimeOffset] $remote.lastModifiedDateTime
 $asOf = [DateTimeOffset]::UtcNow
@@ -114,9 +122,8 @@ $capturedTime = [DateTimeOffset]::MinValue
 $hasCapturedTime = [DateTimeOffset]::TryParseExact($captured, "yyyy-MM-dd'T'HH:mm:ss'Z'",
     [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref] $capturedTime)
 $age = if ($hasCapturedTime) { $asOf - $capturedTime } else { $null }
-$successfulResult = $run -and $run.runState -eq 'success' -and [int]$run.errorCode -eq 0 -and
-    $reportedName -eq $deviceName -and $versionReported -eq $expectedVersion -and
-    $resultText -match '(?m)^result=passed\r?$'
+$successfulResult = $run -and $run.runState -eq 'success' -and $errorCode -eq 0 -and
+    $reportedName -eq $deviceName -and $versionReported -eq $expectedVersion -and $resultMarker -ceq 'passed'
 $status = if (-not $run -or $run.runState -in @('unknown','pending') -or ($null -ne $runTime -and $runTime -lt $scriptTime)) {
     'pending'
 } elseif (-not $successfulResult) {
@@ -141,7 +148,7 @@ New-Item -ItemType Directory -Path (Split-Path -Parent $OutputPath) -Force | Out
     run = if ($run) { [ordered]@{
         id = [string] $run.id; state = [string] $run.runState
         lastStateUpdateUtc = if ($null -ne $runTime) { $runTime.ToUniversalTime().ToString('o') } else { $null }
-        capturedUtc = $captured; errorCode = [int] $run.errorCode; errorDescription = [string] $run.errorDescription
+        capturedUtc = $captured; errorCode = $errorCode; errorDescription = [string] $run.errorDescription
         resultMessage = $resultText
     } } else { $null }
 } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $OutputPath -Encoding UTF8

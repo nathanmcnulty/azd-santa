@@ -139,6 +139,13 @@ Describe 'Intune Santa health freshness' {
         @{label='missing capture'; hours=-1; marker='missing'; state='success'; expected='invalid-evidence'}
         @{label='malformed capture'; hours=-1; marker='malformed'; state='success'; expected='invalid-evidence'}
         @{label='duplicate capture'; hours=-1; marker='duplicate'; state='success'; expected='invalid-evidence'}
+        @{label='conflicting result markers'; hours=-1; marker='conflicting-result'; state='success'; expected='failed'}
+        @{label='duplicate device marker with an empty value'; hours=-1; marker='duplicate-name'; state='success'; expected='failed'}
+        @{label='conflicting reported version'; hours=-1; marker='duplicate-version'; state='success'; expected='failed'}
+        @{label='success with a missing error code'; hours=-1; marker='normal'; state='success'; expected='failed'; invalidCode='missing'}
+        @{label='success with a string error code'; hours=-1; marker='normal'; state='success'; expected='failed'; invalidCode='text'}
+        @{label='success with a fractional error code'; hours=-1; marker='normal'; state='success'; expected='failed'; invalidCode='fraction'}
+        @{label='success with a 64-bit integer error code'; hours=-1; marker='normal'; state='success'; expected='passed'; longCode=$true}
         @{label='future capture'; hours=2; marker='normal'; state='success'; expected='invalid-evidence'}
         @{label='future service update'; hours=-1; marker='normal'; state='success'; expected='invalid-evidence'; futureReport=$true}
         @{label='execution failed'; hours=-48; marker='malformed'; state='fail'; expected='failed'}
@@ -152,10 +159,18 @@ Describe 'Intune Santa health freshness' {
             $lines += if ($marker -eq 'malformed') { 'capturedAtUtc=yesterday' } else { "capturedAtUtc=$time" }
         }
         if ($marker -eq 'duplicate') { $lines += "capturedAtUtc=$time" }
+        if ($marker -eq 'conflicting-result') { $lines += 'result=failed' }
+        if ($marker -eq 'duplicate-name') { $lines += 'computerName=' }
+        if ($marker -eq 'duplicate-version') { $lines += 'expectedSantaVersion=another-version' }
         $message = $lines -join ([string][char]13+[char]10)
         $update = if ($futureReport) { $now.AddHours(2) } elseif ($earlierReport) { $published.AddMinutes(-1) } else { $reported }
         $runs = @(if ($state -ne 'absent') {
-            @{id='run';managedDevice=@{id='managed-device'};resultMessage=$message;runState=$state;errorCode=0;lastStateUpdateDateTime=$update}
+            $run = @{id='run';managedDevice=@{id='managed-device'};resultMessage=$message;runState=$state;errorCode=0;lastStateUpdateDateTime=$update}
+            if ($longCode) { $run.errorCode = [long]0 }
+            if ($invalidCode -eq 'missing') { $run.Remove('errorCode') }
+            if ($invalidCode -eq 'text') { $run.errorCode = '0' }
+            if ($invalidCode -eq 'fraction') { $run.errorCode = 0.25 }
+            $run
         })
         $parameters = @{TenantId=$tenant;ExpectedAccount=$account;PublicationReceiptPath=$receiptPath;OutputPath=$outputPath;UseExistingSession=(-not $legacy)}
         if ($maximum) { $parameters.MaximumEvidenceAgeHours = $maximum }
@@ -167,7 +182,8 @@ Describe 'Intune Santa health freshness' {
         $result.maximumEvidenceAgeHours | Should -Be ($maximum ?? 24)
         ([DateTimeOffset]$result.collectedUtc) | Should -BeGreaterOrEqual $now
         if ($state -ne 'absent') { $result.run.resultMessage | Should -BeExactly $message }
-        if ($marker -eq 'normal' -and $state -ne 'absent') {
+        if ($invalidCode) { $null -eq $result.run.errorCode | Should -BeTrue }
+        if ($marker -notin @('missing','malformed','duplicate') -and $state -ne 'absent') {
             $result.captureAgeSeconds | Should -Be (([DateTimeOffset]$result.collectedUtc - [DateTimeOffset]$time).TotalSeconds)
         } else {
             $result.captureAgeSeconds | Should -BeNullOrEmpty
