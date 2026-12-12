@@ -204,4 +204,67 @@ function Assert-SantaBaselineSyncRemoval {
     }
 }
 
-Export-ModuleMember -Function Get-SantaProviderProfilePlan
+function Get-SantaWorkshopProfileInspection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $ProfilePath,
+        [Parameter(Mandatory)][string] $ExpectedTenantHost
+    )
+    try {
+        # Take only the nonsecret canonical tenant hostname, never a credential URL.
+        if ($ExpectedTenantHost -notmatch '\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workshop\.cloud\z') {
+            throw 'SantaWorkshop.TenantHostRequired'
+        }
+        $inputFile = Read-SantaPlanInput $ProfilePath
+        $payload = Get-SantaPlanPayload (ConvertFrom-SantaPlanPlist $inputFile.text)
+        if ($payload.ContainsKey('ClientMode') -and ($payload['ClientMode'] -isnot [long] -or $payload['ClientMode'] -ne 1)) {
+            throw 'SantaWorkshop.MonitorRequired'
+        }
+
+        $url = $payload['SyncBaseURL']
+        $hostPattern = [regex]::Escape($ExpectedTenantHost)
+        if ($url -isnot [string] -or $url -cnotmatch "\Ahttps://(?i:(?<certificate>mtls\.)?$hostPattern)/santa/?\z") {
+            throw 'SantaWorkshop.SyncTargetMismatch'
+        }
+        $certificateEndpoint = -not [string]::IsNullOrEmpty($Matches['certificate'])
+        $headers = $payload['SyncExtraHeaders']
+        $hasCertificateSettings = @($payload.Keys | Where-Object { $_ -clike 'ClientAuthCertificate*' }).Count -gt 0
+        if ($certificateEndpoint) {
+            if ($payload.ContainsKey('SyncExtraHeaders')) { throw 'SantaWorkshop.CertificateAndHeadersRequireReview' }
+            $authentication = 'certificate-channel-review-required'
+        } else {
+            if ($hasCertificateSettings -or $headers -isnot [Collections.Generic.Dictionary[string,object]] -or
+                $headers.Count -ne 1 -or -not $headers.ContainsKey('Authorization') -or
+                $headers['Authorization'] -isnot [string] -or $headers['Authorization'] -cnotmatch '\ABearer [!-~]+\z') {
+                throw 'SantaWorkshop.TokenEnvelopeRequiresReview'
+            }
+            $authentication = 'bearer-header-observed'
+        }
+        if ($payload.ContainsKey('SyncEnableProtoTransfer') -and $payload['SyncEnableProtoTransfer'] -isnot [bool]) {
+            throw 'SantaWorkshop.InvalidTransferSetting'
+        }
+        $transfer = if (-not $payload.ContainsKey('SyncEnableProtoTransfer')) { 'unspecified' }
+            elseif ($payload['SyncEnableProtoTransfer']) { 'binary' }
+            else { 'json' }
+        $known = @('PayloadType','PayloadVersion','PayloadUUID','PayloadIdentifier','PayloadDisplayName',
+            'PayloadDescription','PayloadOrganization','PayloadEnabled','ClientMode','SyncBaseURL','SyncExtraHeaders','SyncEnableProtoTransfer')
+        $extra = @($payload.Keys | Where-Object { $_ -cnotin $known }).Count
+        $lock = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package/santa.lock.json') | ConvertFrom-Json
+        [pscustomobject]@{
+            state = 'review-required'
+            profileSha256 = $inputFile.sha256
+            pinnedClientVersion = $lock.package.packageVersion
+            expectedWorkshopTargetMatched = $true
+            clientMode = if ($payload.ContainsKey('ClientMode')) { 'monitor' } else { 'unspecified' }
+            authentication = $authentication
+            transferSetting = $transfer
+            additionalSettingCount = $extra
+            publicationAllowed = $false
+        }
+    } catch {
+        if ($_.Exception.Message -cmatch '\ASantaWorkshop\.[A-Za-z]+\z') { throw }
+        throw 'SantaWorkshop.ProfileUnreadableOrMalformed'
+    }
+}
+
+Export-ModuleMember -Function Get-SantaProviderProfilePlan,Get-SantaWorkshopProfileInspection
