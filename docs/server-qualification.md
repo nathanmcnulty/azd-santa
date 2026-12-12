@@ -140,8 +140,28 @@ comes from RPM headers and excludes two signing-key records. Each of the
 covers package-named directories under `/usr/share/licenses` and `/usr/share/doc`.
 A missing match means the search did not resolve a notice path. The readback
 also records hashes for the package databases and selected files, including
-application notices shipped with RabbitMQ and Elasticsearch. Components inside
-application archives remain outside this inventory.
+application notices shipped with RabbitMQ and Elasticsearch.
+
+### Application files shipped in the pinned images
+
+A second inspection of the pinned RabbitMQ and Elasticsearch layers extended
+the installed inventory to application files. It read ZIP metadata and Erlang
+application descriptors directly from the final layer contents.
+
+| Scope | Readback |
+|---|---|
+| Elasticsearch JARs under `lib`, `modules` and `plugins` | 571 paths and 399 distinct SHA-256 digests |
+| Embedded Elasticsearch JAR metadata | 342 paths contain Maven version metadata, including prefixed resources, yielding 338 distinct group, artifact and version combinations |
+| Embedded Elasticsearch JAR notices | 349 paths contain one or more license- or notice-named entries, with 714 such entries after excluding compiled classes |
+| RabbitMQ plug-in and library directories | 75 distinct application names and their declared versions read from 75 Erlang `.app` descriptors |
+
+The Elasticsearch counts use file paths so that duplicate copies remain
+visible. The image includes the shipped `x-pack-core` archive. Embedded Maven
+records can include bundled dependencies and do not
+map one-to-one to JARs. Notice entry names and hashes do not establish license
+coverage. The RabbitMQ inventory describes shipped applications without
+identifying which plug-ins were enabled. Java class contents, compiled Erlang
+modules, management web assets and the bundled JDK remain outside this readback.
 
 The core Dockerfile still starts from the movable `python:3.14-trixie` and
 `python:3.14-slim-trixie` tags and resolves OS packages during the build. The
