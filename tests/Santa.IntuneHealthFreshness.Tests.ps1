@@ -103,7 +103,7 @@ Describe 'Intune Santa health freshness' {
         @{fault='legacy assignment page';error='assignment readback is incomplete';reads=4}
         @{fault='run page';error='run state readback is incomplete';reads=5}
     ) {
-        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $caseOutput -UseExistingSession } |
+        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $caseOutput -UseExistingSession -AllowGraphReauthentication } |
             Should -Throw "*$error*"
         Should -Invoke Invoke-MgGraphRequest -Times $reads -Exactly
         $caseOutput | Should -Not -Exist
@@ -118,6 +118,7 @@ Describe 'Intune Santa health freshness' {
         @{fault='script inventory';error='script inventory is incomplete';reads=3}
         @{fault='assignment page';error='assignment readback is incomplete';reads=4}
         @{fault='legacy assignment page';error='assignment readback is incomplete';reads=4}
+        @{fault='no interaction approval';error='SantaGraph.SilentReuseUnavailable';reads=0;denyInteraction=$true}
         @{fault='complete target';error='Complete target reached health inventory';reads=3}
     ) {
         Mock Get-MgContext -ModuleName Santa.GraphReadContext {
@@ -131,7 +132,7 @@ Describe 'Intune Santa health freshness' {
             TenantId=$tenant; PilotGroupId=$groupId; ExpectedGroupDisplayName='Pilot'
             ExpectedDeviceName='Pilot Mac'; ExpectedAccount=$account; ReceiptPath=$caseOutput
         }
-        { & "$root/scripts/Publish-SantaIntuneHealthScript.ps1" @parameters -Apply -Confirm:$false } |
+        { & "$root/scripts/Publish-SantaIntuneHealthScript.ps1" @parameters -AllowGraphReauthentication:(-not $denyInteraction) -Apply -Confirm:$false } |
             Should -Throw "*$error*"
         Should -Invoke Invoke-MgGraphRequest -Times $reads -Exactly -ParameterFilter { $Method -eq 'GET' }
         Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly -ParameterFilter { $Method -ne 'GET' }
@@ -214,7 +215,7 @@ Describe 'Intune Santa health freshness' {
             if ($invalidCode -eq 'fraction') { $run.errorCode = 0.25 }
             $run
         })
-        $parameters = @{TenantId=$tenant;ExpectedAccount=$account;PublicationReceiptPath=$receiptPath;OutputPath=$outputPath;UseExistingSession=(-not $legacy)}
+        $parameters = @{TenantId=$tenant;ExpectedAccount=$account;PublicationReceiptPath=$receiptPath;OutputPath=$outputPath;UseExistingSession=(-not $legacy);AllowGraphReauthentication=$true}
         if ($maximum) { $parameters.MaximumEvidenceAgeHours = $maximum }
         & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" @parameters
         Should -Invoke Connect-MgGraph -Times 0 -Exactly
@@ -236,9 +237,17 @@ Describe 'Intune Santa health freshness' {
         $clientId = '55555555-5555-4555-8555-555555555555'
         $runs = @()
         & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account `
-            -PublicationReceiptPath $receiptPath -OutputPath $outputPath -GraphClientId $clientId
+            -PublicationReceiptPath $receiptPath -OutputPath $outputPath -GraphClientId $clientId -AllowGraphReauthentication
         Should -Invoke Connect-MgGraph -Times 0 -Exactly
         (Get-Content -LiteralPath $outputPath -Raw | ConvertFrom-Json).status | Should -BeExactly 'pending'
+    }
+
+    It 'treats the legacy existing-session switch as insufficient authorization to prompt' {
+        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $caseOutput -UseExistingSession } |
+            Should -Throw '*SantaGraph.SilentReuseUnavailable*'
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        $caseOutput | Should -Not -Exist
     }
 
     It 'refuses a missing SDK context without prompting or making a Graph request' {
@@ -259,6 +268,31 @@ Describe 'Intune Santa health freshness' {
         Should -Invoke Connect-MgGraph -Times 0 -Exactly
         Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
         $missingSessionOutput | Should -Not -Exist
+    }
+
+    It 'rejects a noncanonical <Field> after explicit interaction approval' -ForEach @(
+        @{ Field = 'Account'; ErrorId = 'WrongAccount' }
+        @{ Field = 'Environment'; ErrorId = 'IncompatibleSession' }
+        @{ Field = 'TokenCredentialType'; ErrorId = 'IncompatibleSession' }
+        @{ Field = 'ContextScope'; ErrorId = 'WrongContextScope' }
+        @{ Field = 'Scopes'; ErrorId = 'MissingScope' }
+    ) {
+        $noncanonicalOutput = Join-Path $TestDrive "noncanonical-$Field.json"
+        $candidate = @{
+            TenantId = $tenant; Account = $account; Environment = 'Global'; AuthType = 'Delegated'
+            ClientId = $clientId; ContextScope = 'Process'; TokenCredentialType = 'InteractiveBrowser'; Scopes = @(
+                'DeviceManagementScripts.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All'
+            )
+        }
+        if ($Field -eq 'Scopes') { $candidate.Scopes[0] = $candidate.Scopes[0].Insert(2, [char]0x00ad) }
+        else { $candidate[$Field] = $candidate[$Field].Insert(2, [char]0x00ad) }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext { [pscustomobject]$candidate }
+
+        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $noncanonicalOutput -UseExistingSession -AllowGraphReauthentication } |
+            Should -Throw "*SantaGraph.$ErrorId*"
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        $noncanonicalOutput | Should -Not -Exist
     }
 
     It 'refuses a cached context with <reason> before sending a request' -ForEach @(

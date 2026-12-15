@@ -7,6 +7,7 @@ param(
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json'),
     [string] $OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profile-status.json'),
     [switch] $UseExistingSession,
+    [switch] $AllowGraphReauthentication,
     [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e',
     [ValidateSet('CurrentUser', 'Process')][string] $GraphContextScope = 'CurrentUser'
 )
@@ -91,7 +92,7 @@ $requiredScopes = @('DeviceManagementConfiguration.Read.All','DeviceManagementMa
 # Existing-session readback can use the SDK environment already selected by the operator.
 $expectedGraphEnvironment = if ($UseExistingSession) { '' } else { 'Global' }
 $context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $requiredScopes `
-    -ContextScope $GraphContextScope -GraphClientId $GraphClientId -Environment $expectedGraphEnvironment
+    -ContextScope $GraphContextScope -AllowGraphReauthentication:$AllowGraphReauthentication -GraphClientId $GraphClientId -Environment $expectedGraphEnvironment
 $graphEnvironment = @(Get-MgEnvironment | Where-Object Name -CEQ $context.Environment)
 if ($graphEnvironment.Count -ne 1) { throw "The selected Graph environment '$($context.Environment)' is unavailable." }
 $graphBaseUri = [uri] $graphEnvironment[0].GraphEndpoint

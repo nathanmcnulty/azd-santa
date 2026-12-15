@@ -103,6 +103,9 @@ Describe 'Intune pilot exact target enumeration' {
     }
 
     It '<Path> handles the exact target boundary for <Scenario>' -ForEach @(
+        @{ Path = 'profiles'; Scenario = 'no interaction approval'; NoInteractionApproval = $true; Calls = 0; ErrorText = '*SantaGraph.SilentReuseUnavailable*' }
+        @{ Path = 'package'; Scenario = 'no interaction approval'; NoInteractionApproval = $true; Calls = 0; ErrorText = '*SantaGraph.SilentReuseUnavailable*' }
+        @{ Path = 'collector'; Scenario = 'no interaction approval'; NoInteractionApproval = $true; Calls = 0; ErrorText = '*SantaGraph.SilentReuseUnavailable*' }
         @{ Path = 'profiles'; Scenario = 'group continuation'; Link = 'https://graph.microsoft.com/next'; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
         @{ Path = 'profiles'; Scenario = 'complete target'; StopAt = '/deviceConfigurations\?'; Calls = 3; ErrorText = '*Reached downstream inventory*' }
         @{ Path = 'package'; Scenario = 'group continuation'; Link = $false; StopAt = '/members\?'; Calls = 2; ErrorText = '*membership is incomplete*' }
@@ -204,10 +207,12 @@ Describe 'Intune pilot exact target enumeration' {
             $candidateStatus | ConvertTo-Json -Depth 30 | Set-Content $candidateStatusPath
         }
 
+        $interactionPolicy = @{}
+        if (-not $NoInteractionApproval) { $interactionPolicy.AllowGraphReauthentication = $true }
         {
             switch ($Path) {
                 'profiles' {
-                    & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName -Organization 'Example Corp'
+                    & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish @interactionPolicy -ExpectedGroupDisplayName $status.pilotGroup.displayName -Organization 'Example Corp'
                 }
                 'package' {
                     if ($Scenario -like '*uppercase*') {
@@ -215,10 +220,10 @@ Describe 'Intune pilot exact target enumeration' {
                         $member.deviceId = $member.deviceId.ToUpperInvariant()
                         $managedDevices.value[0].azureADDeviceId = $member.deviceId
                     }
-                    & (Join-Path $pilot 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName -ProfileStatusPath $candidateStatusPath -PackagePath (Join-Path $root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $root 'package/verification/santa-2026.8.json')
+                    & (Join-Path $pilot 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish @interactionPolicy -ExpectedPilotGroupName $status.pilotGroup.displayName -ProfileStatusPath $candidateStatusPath -PackagePath (Join-Path $root 'package/vendor/santa-2026.8.pkg') -PackageVerificationReceiptPath (Join-Path $root 'package/verification/santa-2026.8.json')
                 }
                 'collector' {
-                    & (Join-Path $pilot 'scripts/Get-SantaIntuneProfileStatus.ps1') @target -ReceiptPath $inputReceiptPath -OutputPath $outputPath
+                    & (Join-Path $pilot 'scripts/Get-SantaIntuneProfileStatus.ps1') @target @interactionPolicy -ReceiptPath $inputReceiptPath -OutputPath $outputPath
                 }
             }
         } | Should -Throw $ErrorText
@@ -283,7 +288,7 @@ Describe 'Intune pilot exact target enumeration' {
                     default { throw "Unexpected request $Method $Uri" }
                 }
             }
-            $run = { & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -ExpectedGroupDisplayName $status.pilotGroup.displayName }
+            $run = { & (Join-Path $pilot 'scripts/Invoke-SantaIntuneProfiles.ps1') @target @publish -AllowGraphReauthentication -ExpectedGroupDisplayName $status.pilotGroup.displayName }
             if ($Scenario -eq 'complete page') {
                 (& $run | ConvertFrom-Json).profiles.Count | Should -Be 5
             } else {
@@ -402,7 +407,7 @@ Describe 'Intune pilot exact target enumeration' {
                     }
                 }
                 $run = {
-                    & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -ExpectedPilotGroupName $status.pilotGroup.displayName `
+                    & (Join-Path $sandbox 'scripts/Invoke-SantaIntunePackage.ps1') @target @publish -AllowGraphReauthentication -ExpectedPilotGroupName $status.pilotGroup.displayName `
                         -ProfileStatusPath $statusPath -PackagePath './local-copy.pkg' -PackageVerificationReceiptPath $testReceiptPath
                 }
                 Push-Location $sandbox

@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory)][string] $ExpectedAccount,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-package-receipt.json'),
     [switch] $Apply,
+    [switch] $AllowGraphReauthentication,
     [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 )
 
@@ -176,7 +177,7 @@ if (-not $PSCmdlet.ShouldProcess("Intune tenant $TenantId, group $PilotGroupId",
 $scopes = @('DeviceManagementApps.ReadWrite.All','Group.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All')
 Import-Module (Join-Path $PSScriptRoot 'Santa.GraphReadContext.psm1')
 $context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $scopes `
-    -ContextScope Process -GraphClientId $GraphClientId
+    -ContextScope Process -AllowGraphReauthentication:$AllowGraphReauthentication -GraphClientId $GraphClientId
 
 $group = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/${PilotGroupId}?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule"
 if ($group.displayName -ne $ExpectedPilotGroupName) { throw "Pilot group display name mismatch: $($group.displayName)" }
