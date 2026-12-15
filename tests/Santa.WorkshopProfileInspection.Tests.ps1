@@ -25,6 +25,22 @@ Describe 'Workshop profile inspection' {
         $json | Should -Not -Match ([regex]::Escape($fixtureHost))
     }
 
+    It 'counts ordinally distinct setting names without exposing their names or values' {
+        [IO.File]::WriteAllText($profilePath, $base)
+        $baseline = & $command -ProfilePath $profilePath -ExpectedTenantHost $fixtureHost | ConvertFrom-Json
+
+        $fixture = $base.Replace('<key>ClientMode</key><integer>1</integer>',
+            '<key>ClientMode</key><integer>1</integer><key>Clie&#173;ntMode</key><string>UNFAMILIAR-SETTING-VALUE</string>' +
+            '<key>clientmode</key><integer>1</integer>')
+        [IO.File]::WriteAllText($profilePath, $fixture)
+        $json = & $command -ProfilePath $profilePath -ExpectedTenantHost $fixtureHost
+        $result = $json | ConvertFrom-Json
+        $result.additionalSettingCount | Should -Be ($baseline.additionalSettingCount + 2)
+        $result.clientMode | Should -BeExactly 'monitor'
+        $result.publicationAllowed | Should -BeFalse
+        $json | Should -Not -MatchExactly ('UNFAMILIAR-SETTING-VALUE|clientmode|Clie{0}ntMode' -f [char]0x00ad)
+    }
+
     It 'reports unspecified client mode and transfer when both settings are absent' {
         $fixture = $base.Replace('<key>ClientMode</key><integer>1</integer>', '')
         [IO.File]::WriteAllText($profilePath, $fixture)

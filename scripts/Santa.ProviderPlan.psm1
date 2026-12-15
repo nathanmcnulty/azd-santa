@@ -277,9 +277,11 @@ function Get-SantaWorkshopProfileInspection {
         $transfer = if (-not $payload.ContainsKey('SyncEnableProtoTransfer')) { 'unspecified' }
             elseif ($payload['SyncEnableProtoTransfer']) { 'binary' }
             else { 'json' }
-        $known = @('PayloadType','PayloadVersion','PayloadUUID','PayloadIdentifier','PayloadDisplayName',
-            'PayloadDescription','PayloadOrganization','PayloadEnabled','ClientMode','SyncBaseURL','SyncExtraHeaders','SyncEnableProtoTransfer')
-        $extra = @($payload.Keys | Where-Object { $_ -cnotin $known }).Count
+        $known = [Collections.Generic.HashSet[string]]::new([string[]]@(
+            'PayloadType','PayloadVersion','PayloadUUID','PayloadIdentifier','PayloadDisplayName','PayloadDescription',
+            'PayloadOrganization','PayloadEnabled','ClientMode','SyncBaseURL','SyncExtraHeaders','SyncEnableProtoTransfer'
+        ), [StringComparer]::Ordinal)
+        $extra = @($payload.Keys | Where-Object { -not $known.Contains($_) }).Count
         $lock = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package/santa.lock.json') | ConvertFrom-Json
         [pscustomobject]@{
             state = 'review-required'
