@@ -52,6 +52,31 @@ Endpoint Security, TCC, background-service and notification requirements. Do not
 add the Workshop network extension merely to enable sync. Configuration downloaded
 from a live tenant is credential-bearing material, not a repository fixture.
 
+Run a local inspection of a vendor-generated XML profile before planning
+the pilot. Pass the expected hostname from the approved Workshop tenant
+separately from the profile path.
+
+```powershell
+./scripts/Get-SantaWorkshopProfileInspection.ps1 `
+    -ExpectedTenantHost '<tenant>.workshop.cloud' `
+    -ProfilePath '<private-local-profile-path>'
+```
+
+The inspection checks the selected HTTPS `/santa` endpoint and refuses an
+explicit mode other than Monitor. It summarizes the bearer or certificate
+channel, the profile's transfer setting, and the number of additional
+settings without emitting their values. Review any additional settings
+against the effective Monitor baseline. For mTLS, review the managed
+certificate channel separately. Custom hosts or additional authentication
+headers need separate review. Keep vendor profiles in private storage and
+use a newly approved configuration if inspection finds a mismatch.
+
+A matching profile still requires a review of the tenant and pilot tag's
+effective mode, supported client version, credentials, and sync behavior.
+The inspector does not assign a profile, establish a protocol version, or
+extend the Zentral publisher to Workshop. Complete the existing one-Mac
+sync and rollback qualification before claiming telemetry works.
+
 ## Existing Zentral setup packet
 
 Following the [Zentral Santa guide](https://www.zentral.com/docs/zentral/apps/santa/),
