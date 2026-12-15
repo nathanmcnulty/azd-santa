@@ -71,8 +71,10 @@ operation. A compatible context can satisfy a request from cache, but
 `Get-MgContext` reports session metadata and cannot guarantee silent token
 acquisition for the first request or later requests. Without the switch, a
 compatible context stops with `SantaGraph.SilentReuseUnavailable` before the
-first Graph request. Preview and WhatIf still work offline. The existing
-`-UseExistingSession` switch confers no permission for reauthentication.
+first Graph request. To preview without Graph access, omit `-Apply`.
+Profile publication with `-Apply -WhatIf` still reads Graph before it
+previews changes. The existing `-UseExistingSession` switch confers no
+permission for reauthentication.
 
 Santa leaves sign-in and Graph preferences under operator control. Graph
 PowerShell 2.41.2 and 2.42.0 can retry a failed initial browser launch using
