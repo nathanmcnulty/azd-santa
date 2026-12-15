@@ -1,6 +1,11 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
 
+function Test-SantaGraphContextLabel($Value, [string] $Expected) {
+    return ($Value -is [string] -or $Value -is [Enum]) -and
+        [string]::Equals([string]$Value, $Expected, [StringComparison]::Ordinal)
+}
+
 function Assert-SantaGraphReadContext {
     [CmdletBinding()]
     param(
@@ -19,20 +24,30 @@ function Assert-SantaGraphReadContext {
             throw 'SantaGraph.IncompatibleSession: The session does not report the delegated Graph context required for this read.'
         }
     }
-    if ($Context.TenantId -isnot [string] -or $Context.TenantId -ine $TenantId) {
+    if ($Context.TenantId -isnot [string] -or -not [string]::Equals($Context.TenantId, $TenantId, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'SantaGraph.WrongTenant: Use the session for the selected tenant.'
     }
-    if ($Context.Account -isnot [string] -or $Context.Account -ine $ExpectedAccount) {
+    if ($Context.Account -isnot [string] -or -not [string]::Equals($Context.Account, $ExpectedAccount, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'SantaGraph.WrongAccount: Use the session for the selected account.'
     }
-    if ($Context.AuthType -is [array] -or [string]$Context.AuthType -cne 'Delegated' -or
-        $Context.TokenCredentialType -is [array] -or [string]$Context.TokenCredentialType -cne 'InteractiveBrowser' -or
+    if (-not (Test-SantaGraphContextLabel $Context.AuthType 'Delegated') -or
+        -not (Test-SantaGraphContextLabel $Context.TokenCredentialType 'InteractiveBrowser') -or
         $Context.Environment -isnot [string] -or [string]::IsNullOrWhiteSpace($Context.Environment) -or
-        ($Environment -and $Context.Environment -cne $Environment)) {
+        ($Environment -and -not [string]::Equals($Context.Environment, $Environment, [StringComparison]::Ordinal))) {
         throw 'SantaGraph.IncompatibleSession: Use a delegated browser or broker Graph session for the selected cloud.'
     }
+    if ($Context.Scopes -isnot [System.Collections.IEnumerable] -or $Context.Scopes -is [string]) {
+        throw 'SantaGraph.IncompatibleSession: The session does not report a collection of delegated scopes.'
+    }
+    $observedScopes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($observedScope in $Context.Scopes) {
+        if ($observedScope -isnot [string] -or [string]::IsNullOrWhiteSpace($observedScope)) {
+            throw 'SantaGraph.IncompatibleSession: The session reports an invalid delegated scope.'
+        }
+        [void]$observedScopes.Add($observedScope)
+    }
     foreach ($scope in $Scopes) {
-        if ($scope -notin $Context.Scopes) {
+        if (-not $observedScopes.Contains($scope)) {
             throw "SantaGraph.MissingScope: The session lacks the required delegated scope '$scope'."
         }
     }
@@ -65,7 +80,7 @@ function Get-SantaGraphSession {
         throw 'SantaGraph.WrongClient: Use the context for the approved Microsoft Graph application.'
     }
     $scopeProperty = $context.PSObject.Properties['ContextScope']
-    if (-not $scopeProperty -or $scopeProperty.Value -is [array] -or [string]$scopeProperty.Value -cne $ContextScope) {
+    if (-not $scopeProperty -or -not (Test-SantaGraphContextLabel $scopeProperty.Value $ContextScope)) {
         throw "SantaGraph.WrongContextScope: Use an approved Graph context with the '$ContextScope' session lifetime."
     }
     if (-not $AllowGraphReauthentication) {

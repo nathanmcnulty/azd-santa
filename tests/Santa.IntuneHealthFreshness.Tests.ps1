@@ -270,6 +270,31 @@ Describe 'Intune Santa health freshness' {
         $missingSessionOutput | Should -Not -Exist
     }
 
+    It 'rejects a noncanonical <Field> after explicit interaction approval' -ForEach @(
+        @{ Field = 'Account'; ErrorId = 'WrongAccount' }
+        @{ Field = 'Environment'; ErrorId = 'IncompatibleSession' }
+        @{ Field = 'TokenCredentialType'; ErrorId = 'IncompatibleSession' }
+        @{ Field = 'ContextScope'; ErrorId = 'WrongContextScope' }
+        @{ Field = 'Scopes'; ErrorId = 'MissingScope' }
+    ) {
+        $noncanonicalOutput = Join-Path $TestDrive "noncanonical-$Field.json"
+        $candidate = @{
+            TenantId = $tenant; Account = $account; Environment = 'Global'; AuthType = 'Delegated'
+            ClientId = $clientId; ContextScope = 'Process'; TokenCredentialType = 'InteractiveBrowser'; Scopes = @(
+                'DeviceManagementScripts.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All'
+            )
+        }
+        if ($Field -eq 'Scopes') { $candidate.Scopes[0] = $candidate.Scopes[0].Insert(2, [char]0x00ad) }
+        else { $candidate[$Field] = $candidate[$Field].Insert(2, [char]0x00ad) }
+        Mock Get-MgContext -ModuleName Santa.GraphReadContext { [pscustomobject]$candidate }
+
+        { & "$root/scripts/Get-SantaIntuneHealthStatus.ps1" -TenantId $tenant -ExpectedAccount $account -PublicationReceiptPath $receiptPath -OutputPath $noncanonicalOutput -UseExistingSession -AllowGraphReauthentication } |
+            Should -Throw "*SantaGraph.$ErrorId*"
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        $noncanonicalOutput | Should -Not -Exist
+    }
+
     It 'refuses a cached context with <reason> before sending a request' -ForEach @(
         @{ reason='wrong tenant'; field='TenantId'; value='44444444-4444-4444-8444-444444444444'; errorId='WrongTenant' }
         @{ reason='array tenant'; field='TenantId'; value=@(); errorId='WrongTenant' }
