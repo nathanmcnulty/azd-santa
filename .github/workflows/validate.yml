@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test mobileconfig semantics
-        run: python -B -m unittest discover -s tests -p test_mobileconfig.py -v
+        run: python -B -m scripts.ci.run_required_unittest test_mobileconfig.py
 
   macos-shell:
     runs-on: macos-15
@@ -99,7 +99,7 @@ jobs:
 
           "$compiler" build infra/main.bicep --stdout > "$work/root.json"
           python scripts/ci/validate_root_arm.py "$work/root.json"
-          python -B -m unittest discover -s tests -p test_root_arm.py -v
+          python -B -m scripts.ci.run_required_unittest test_root_arm.py
 
           for entry in experiments/backup-store/main.bicep experiments/vm/infra/main.bicep; do
             printf 'Compiling %s\n' "$entry"
@@ -152,8 +152,8 @@ jobs:
         shell: bash
         run: |
           python_runtime="$(python -c 'import sys; print(sys.executable)')"
-          sudo --non-interactive -- "$python_runtime" -I -B -m unittest discover -s tests \
-            -p test_restore_cipher.py -k test_linux_command_authenticates_real_portable_inputs -v
+          sudo --non-interactive -- "$python_runtime" -I -B scripts/ci/run_required_unittest.py test_restore_cipher.py \
+            --name test_restore_cipher.Authentication.test_linux_command_authenticates_real_portable_inputs
 
       - name: Verify an exact retained Docker image before loading
         if: runner.os == 'Linux'
