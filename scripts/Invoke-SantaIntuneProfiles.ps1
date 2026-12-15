@@ -11,6 +11,7 @@ param(
     [switch] $AllowSyncRemoval,
     [switch] $Apply,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json'),
+    [switch] $AllowGraphReauthentication,
     [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e',
     [ValidateSet('CurrentUser', 'Process')][string] $GraphContextScope = 'CurrentUser'
 )
@@ -89,7 +90,7 @@ if (-not $Apply) {
 $requiredScopes = @('DeviceManagementConfiguration.ReadWrite.All','Group.Read.All')
 Import-Module (Join-Path $PSScriptRoot 'Santa.GraphReadContext.psm1')
 $context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $requiredScopes `
-    -ContextScope $GraphContextScope -GraphClientId $GraphClientId
+    -ContextScope $GraphContextScope -AllowGraphReauthentication:$AllowGraphReauthentication -GraphClientId $GraphClientId
 
 $group = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/${PilotGroupId}?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule" -Body $null
 if ($group.displayName -ne $ExpectedGroupDisplayName) { throw "Pilot group name drift: expected '$ExpectedGroupDisplayName', found '$($group.displayName)'." }

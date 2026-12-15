@@ -530,6 +530,7 @@ Describe 'Cached Graph boundary for the Intune entry points' {
         $guard.Count | Should -Be 1
         $guard[0].Extent.Text | Should -Match "-ContextScope ${Scope}(?:\s|$)"
         $guard[0].Extent.Text | Should -Match '-GraphClientId \$GraphClientId'
+        $guard[0].Extent.Text | Should -Match '-AllowGraphReauthentication:\$AllowGraphReauthentication'
         if ($Name -match '^(Invoke|Publish)-') {
             $scriptAst.Extent.Text.IndexOf('if (-not $Apply)') | Should -BeLessThan $guard[0].Extent.StartOffset
         }

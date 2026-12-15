@@ -65,17 +65,28 @@ collector's `-UseExistingSession` option continues to use the cloud of the
 operator's existing SDK environment. Health readback accepts the switch for
 compatibility and always validates the Global cloud.
 
-Santa does not start a Graph sign-in. Graph PowerShell 2.41.2 and 2.42.0 can
-retry a failed browser launch with device-code authentication, and their
-connection API has no setting that disables that retry. An expired context
-can require the SDK to reauthenticate its existing browser or broker
-credential during a Graph request.
+For standalone Graph operations, pass `-AllowGraphReauthentication` only
+when the operator has approval for browser or broker interaction during the
+operation. A compatible context can satisfy a request from cache, but
+`Get-MgContext` reports session metadata and cannot guarantee silent token
+acquisition for the first request or later requests. Without the switch, a
+compatible context stops with `SantaGraph.SilentReuseUnavailable` before the
+first Graph request. Preview and WhatIf still work offline. The existing
+`-UseExistingSession` switch confers no permission for reauthentication.
+
+Santa leaves sign-in and Graph preferences under operator control. Graph
+PowerShell 2.41.2 and 2.42.0 can retry a failed initial browser launch using
+device-code authentication. The WAM option selects the credential path for
+applicable client IDs and persists as an SDK preference. For a window-handle
+failure, stop and consult the operator responsible for the approved desktop
+browser or broker context. An approved existing context is required before
+the standalone commands can run.
 [Graph SDK sign-in implementation](https://github.com/microsoftgraph/msgraph-sdk-powershell/blob/v2.41.2/src/Authentication/Authentication.Core/Utilities/AuthenticationHelpers.cs)
 
-A new `azd` hook process generally has no active Graph context, even if the
-SDK has cached tokens for the current user. In that case, use the standalone
-Intune commands in the approved PowerShell process. Leave optional Intune
-hook operations disabled when the hook cannot see that context.
+The optional Intune postprovision hook does not authorize request-time
+interaction. Leave those hook operations disabled and run the standalone
+commands in the approved PowerShell process. A new hook process generally
+cannot see the active SDK context even if current-user tokens are cached.
 
 ### 1. Preview and apply the prerequisite profiles
 
@@ -103,7 +114,7 @@ required for the package gate. The publisher also assigns the optional
 notifications profile.
 
 ```powershell
-./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization -GraphContextScope Process -Apply -Confirm
+./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization -GraphContextScope Process -Apply -AllowGraphReauthentication -Confirm
 ```
 
 The publisher checks the tenant, account, group, and sole macOS member and
@@ -119,7 +130,7 @@ The collector reads the group and device identities and the exact
 profiles from the apply receipt. It does not request a device sync.
 
 ```powershell
-$status = ./scripts/Get-SantaIntuneProfileStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount -ExpectedDeviceName $target.ExpectedDeviceName -GraphContextScope Process
+$status = ./scripts/Get-SantaIntuneProfileStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount -ExpectedDeviceName $target.ExpectedDeviceName -GraphContextScope Process -AllowGraphReauthentication
 $status.summary | Format-List deliveryReadiness, failures
 ```
 
@@ -175,7 +186,7 @@ identity and recomputes readiness before any authentication. After live
 authorization for package publication, run:
 
 ```powershell
-./scripts/Invoke-SantaIntunePackage.ps1 @target -ExpectedPilotGroupName $groupName -Apply -Confirm
+./scripts/Invoke-SantaIntunePackage.ps1 @target -ExpectedPilotGroupName $groupName -Apply -AllowGraphReauthentication -Confirm
 ```
 
 Apply rechecks the signed-in identity and one-device target before any write.
@@ -322,7 +333,7 @@ health script, use the exact one-member group and Mac in the
   -ExpectedGroupDisplayName '<exact-group-name>' `
   -ExpectedDeviceName '<exact-intune-device-name>' `
   -ExpectedAccount '<intune-admin-upn>' `
-  -EnvironmentName '<evidence-label>' -Apply -Confirm
+  -EnvironmentName '<evidence-label>' -Apply -AllowGraphReauthentication -Confirm
 ```
 
 **Defender Live Response.** With separate approval for the library upload
@@ -365,14 +376,14 @@ inner payload UUID; it does not print other installed profiles or replace
 Intune's per-device delivery evidence.
 
 After Intune has processed the assignment, collect its exact-device execution
-result without changing tenant state. `postprovision` does this once; this
-command refreshes the result after a later check-in:
+result without changing tenant state. Repeat this standalone command after a
+later check-in to refresh the result.
 
 ```powershell
 ./scripts/Get-SantaIntuneHealthStatus.ps1 `
   -TenantId '<tenant-id>' `
   -ExpectedAccount '<intune-reader-upn>' `
-  -EnvironmentName '<evidence-label>' -UseExistingSession
+  -EnvironmentName '<evidence-label>' -UseExistingSession -AllowGraphReauthentication
 ```
 
 The collector verifies the publication hash, the one-member pilot group, the

@@ -8,6 +8,7 @@ param(
     [string] $OutputPath,
     [ValidateRange(1,168)][int] $MaximumEvidenceAgeHours = 24,
     [switch] $UseExistingSession,
+    [switch] $AllowGraphReauthentication,
     [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 )
 
@@ -34,7 +35,7 @@ if ($publication.sha256 -cne $localHash) { throw 'Published health script hash d
 
 $scopes = @('DeviceManagementScripts.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All')
 $context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $scopes `
-    -ContextScope Process -GraphClientId $GraphClientId
+    -ContextScope Process -AllowGraphReauthentication:$AllowGraphReauthentication -GraphClientId $GraphClientId
 
 function Get-GraphObject {
     param([Parameter(Mandatory)][string] $Uri)

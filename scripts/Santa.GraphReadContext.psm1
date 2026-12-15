@@ -45,6 +45,7 @@ function Get-SantaGraphSession {
         [Parameter(Mandatory)][ValidatePattern('^[^@\s]+@[^@\s]+$')][string] $ExpectedAccount,
         [Parameter(Mandatory)][string[]] $Scopes,
         [Parameter(Mandatory)][ValidateSet('Process', 'CurrentUser')][string] $ContextScope,
+        [switch] $AllowGraphReauthentication,
         [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e',
         [string] $Environment = 'Global'
     )
@@ -66,6 +67,9 @@ function Get-SantaGraphSession {
     $scopeProperty = $context.PSObject.Properties['ContextScope']
     if (-not $scopeProperty -or $scopeProperty.Value -is [array] -or [string]$scopeProperty.Value -cne $ContextScope) {
         throw "SantaGraph.WrongContextScope: Use an approved Graph context with the '$ContextScope' session lifetime."
+    }
+    if (-not $AllowGraphReauthentication) {
+        throw 'SantaGraph.SilentReuseUnavailable: Graph PowerShell can prompt while authorizing a request. Run the standalone command with -AllowGraphReauthentication only when browser or broker interaction is approved for this operation.'
     }
     return $context
 }

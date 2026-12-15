@@ -10,6 +10,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string] $EnvironmentName = 'default',
     [string] $ReceiptPath,
     [switch] $Apply,
+    [switch] $AllowGraphReauthentication,
     [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'
 )
 
@@ -37,7 +38,7 @@ if (-not $PSCmdlet.ShouldProcess("$ExpectedDeviceName via $ExpectedGroupDisplayN
 $scopes = @('DeviceManagementScripts.ReadWrite.All','DeviceManagementConfiguration.ReadWrite.All','DeviceManagementManagedDevices.ReadWrite.All','Group.Read.All','Device.Read.All')
 Import-Module (Join-Path $PSScriptRoot 'Santa.GraphReadContext.psm1')
 $context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $scopes `
-    -ContextScope Process -GraphClientId $GraphClientId
+    -ContextScope Process -AllowGraphReauthentication:$AllowGraphReauthentication -GraphClientId $GraphClientId
 
 function Invoke-GraphJson {
     param([Parameter(Mandatory)][ValidateSet('GET','POST','PATCH')][string] $Method, [Parameter(Mandatory)][string] $Uri, [object] $Body)
