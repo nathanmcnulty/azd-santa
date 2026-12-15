@@ -83,6 +83,130 @@ artifacts private and retain upstream notices. A validated community-only image,
 its dependency inventory and allowed production feature set remain separate
 gates. Our own code's Unlicense does not replace third-party terms.
 
+### Dependency metadata for the pinned evaluation
+
+The Zentral source archive at `88e67b3ce49033aab028029937a6e14f7c489073`
+matches the SHA-256 in [the source lock](../experiments/server/zentral-source.lock.json).
+For each digest in the [dependency image lock](../experiments/server/dependency-images.lock.json),
+the registry index, Linux amd64 manifest and image config matched their
+expected SHA-256 digests. The version readbacks cover the evaluation images
+in that lock.
+
+| Dependency | Linux amd64 config version | Upstream license evidence |
+|---|---|---|
+| PostgreSQL | `18.6-1.pgdg13+2` | [PostgreSQL License](https://www.postgresql.org/about/licence/) |
+| Redis | `7.2.17` | [BSD 3-Clause for Redis 7.2](https://redis.io/legal/licenses/) |
+| RabbitMQ | `3.13.7` | [MPL 2.0 for server and core plug-in source, Apache 2.0 for some OCF files](https://github.com/rabbitmq/rabbitmq-server/blob/v3.13.7/LICENSE) |
+| Elasticsearch | `9.2.1` | Config label `Elastic-License-2.0` and [Elastic distribution licensing](https://www.elastic.co/licensing/elastic-license/faq) |
+
+The source lists 47 direct Python requirements and 159 constraint entries.
+PyPI returned version metadata for all 47 direct constraints. The readback
+found a license expression, legacy license name or license classifier for
+44. It found none of those fields for `cedarpy`, `cel-python` or
+`msgraph-sdk`. To verify installed Python licenses, match the wheel hashes
+and license files from the image to the build evidence.
+
+The npm lock contains 159 entries. Registry metadata matched each locked
+package name, version and integrity value and supplied a license declaration
+for each, including the 99 without a declaration in the lock. The final
+browser bundle still needs its own component and notice inventory.
+
+The builder produces `mkbom`, `xar` and `libxar.so.1` from two source
+revisions and copies them into the runtime image. The
+[bomutils pin](https://github.com/hogliux/bomutils/blob/c247002e2f49878bab32dd0fcf805810ae0992cb/LICENSE)
+contains the GPL version 2 text. The
+[XAR pin](https://github.com/zentralopensource/xar/blob/f1578944c4539960053b5902951dbe5643478fbc/xar/LICENSE)
+contains a three-clause BSD-style notice. Verify the installed binaries and
+retain their applicable notices with the image inventory.
+
+### Installed packages in the pinned dependency images
+
+Offline inspection verified all 39 Linux amd64 layers against the pinned
+manifest blob digests and the corresponding uncompressed layer digests in the
+image configs. The inventory applies layer deletions and replacements before
+reading the final package databases. No containers were started.
+
+| Dependency | Verified layers | Installed OS package records | Records with a matched packaged notice path |
+|---|---:|---:|---:|
+| PostgreSQL | 13 | 145 | 145 |
+| Redis | 7 | 89 | 89 |
+| RabbitMQ | 9 | 97 | 96 |
+| Elasticsearch | 10 | 114 | 85 |
+
+The first three counts come from installed records in `dpkg` status. Notice
+matching checks the standard package copyright path. The Elasticsearch count
+comes from RPM headers and excludes two signing-key records. Each of the
+114 package headers has a license declaration. The Elasticsearch notice count
+covers package-named directories under `/usr/share/licenses` and `/usr/share/doc`.
+A missing match means the search did not resolve a notice path. The readback
+also records hashes for the package databases and selected files, including
+application notices shipped with RabbitMQ and Elasticsearch.
+
+### Application files shipped in the pinned images
+
+A second inspection of the pinned RabbitMQ and Elasticsearch layers extended
+the installed inventory to application files. It read ZIP metadata and Erlang
+application descriptors directly from the final layer contents.
+
+| Scope | Readback |
+|---|---|
+| Elasticsearch JARs under `lib`, `modules` and `plugins` | 571 paths and 399 distinct SHA-256 digests |
+| Embedded Elasticsearch JAR metadata | 342 paths contain Maven version metadata, including prefixed resources, yielding 338 distinct group, artifact and version combinations |
+| Embedded Elasticsearch JAR notices | 349 paths contain one or more license- or notice-named entries, with 714 such entries after excluding compiled classes |
+| RabbitMQ plug-in and library directories | 75 distinct application names and their declared versions read from 75 Erlang `.app` descriptors |
+
+The Elasticsearch counts use file paths so that duplicate copies remain
+visible. The image includes the shipped `x-pack-core` archive. Embedded Maven
+records can include bundled dependencies and do not
+map one-to-one to JARs. Notice entry names and hashes do not establish license
+coverage. The RabbitMQ inventory describes shipped applications without
+identifying which plug-ins were enabled. Java class contents, compiled Erlang
+modules remain outside this readback. The management web assets are
+inventoried separately below.
+
+### Bundled JDK in the pinned Elasticsearch image
+
+A separate readback of the same ten verified layers found that
+`usr/share/elasticsearch/jdk/release` declares Oracle Corporation, Java
+25.0.1, runtime build `25.0.1+8-27` and 69 Java modules. The final image
+contains 462 regular-file or link paths under the JDK directory. Its
+`legal` tree contains 251 paths resolving to 46 distinct SHA-256 digests
+across the same 69 module directories. Some modules ship identical notice bytes
+at separate paths.
+
+The readback hashes the Java launcher, the `lib/modules` archive and the
+resolved notice files. It also confirms a later image layer replaces the
+bundled `lib/security/cacerts` file with a link to the image's
+`/etc/pki/ca-trust/extracted/java/cacerts`. No JDK executable was run.
+The inventory records shipped files and notices. Attribution of individual
+components inside the runtime archive and redistribution clearance remain
+open.
+
+### PostgreSQL, Redis and RabbitMQ runtime files
+
+A further readback verified all 29 layers in these three pinned Linux amd64
+images and hashed the files in the following scopes.
+
+| Scope | Final image findings |
+|---|---|
+| PostgreSQL `18.6-1.pgdg13+2` | 1,366 regular files under `/usr/lib/postgresql/18` and `/usr/share/postgresql/18/extension`. These include 81 shared objects, 1,014 LLVM bitcode files and 46 extension control files. Each file matches exactly one installed file list for `postgresql-18`, `postgresql-18-jit` or `postgresql-client-18`. |
+| Redis `7.2.17` | Six `redis-*` paths under `/usr/local/bin`. The server, CLI and benchmark are regular files. The AOF checker, RDB checker and Sentinel resolve to the same server binary. |
+| RabbitMQ `3.13.7` | 86 files under the management plug-in's `priv/www`, including 22 JavaScript files and 45 EJS templates. The shipped jQuery 3.5.1 and Flot 0.8.1 source files carry MIT license banners. The `oidc-client-ts` source map lists 49 source entries. |
+
+The PostgreSQL file lists establish package ownership for these paths.
+The Redis links describe the shipped filesystem. The RabbitMQ banners and
+source map identify selected browser assets. These findings leave individual
+bundled component attribution, loaded PostgreSQL extensions and active
+RabbitMQ plug-ins open. No service or image was started.
+
+The core Dockerfile still starts from the movable `python:3.14-trixie` and
+`python:3.14-slim-trixie` tags and resolves OS packages during the build. The
+source archive hash alone cannot reproduce the historical image. Use the
+retained Zentral evaluation image to verify its actual base-image digests,
+installed OS and Python packages, browser assets, copied native tools and
+applicable notices. Complete the component and notice inventory for the
+dependency images as well. Production and redistribution clearance remain open.
+
 The current canonical backlog validator caught an older in-progress item with
 no owner claim; a new truthful coordinator claim is now recorded, without
 rewriting its historical evidence. Markdown was rendered with the canonical
