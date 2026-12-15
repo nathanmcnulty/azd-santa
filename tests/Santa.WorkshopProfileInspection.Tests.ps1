@@ -54,6 +54,11 @@ Describe 'Workshop profile inspection' {
         @{Scenario='a boolean configuration PayloadType'; Old='<key>PayloadType</key><string>Configuration</string>'; New='<key>PayloadType</key><true/>'; Error='*ProfileUnreadableOrMalformed*'}
         @{Scenario='a boolean Santa PayloadType'; Old='<key>PayloadType</key><string>com.northpolesec.santa</string>'; New='<key>PayloadType</key><true/>'; Error='*ProfileUnreadableOrMalformed*'}
         @{Scenario='malformed destination key'; Old='<key>SyncBaseURL</key>'; New='<key>Sync<unexpected/>BaseURL</key>'; Error='*ProfileUnreadableOrMalformed*'}
+        @{Scenario='namespaced plist'; Old='<plist version="1.0">'; New='<plist version="1.0" xmlns="urn:synthetic">'; Error='*ProfileUnreadableOrMalformed*'}
+        @{Scenario='namespaced destination key'; Old='<key>SyncBaseURL</key>'; New='<key xmlns="urn:synthetic">SyncBaseURL</key>'; Error='*ProfileUnreadableOrMalformed*'}
+        @{Scenario='text between dictionary entries'; Old='<key>SyncBaseURL</key>'; New='unexpected<key>SyncBaseURL</key>'; Error='*ProfileUnreadableOrMalformed*'}
+        @{Scenario='nonordinal configuration PayloadType'; Old='<string>Configuration</string>'; New='<string>Confi&#173;guration</string>'; Error='*ProfileUnreadableOrMalformed*'}
+        @{Scenario='nonordinal Santa PayloadType'; Old='<string>com.northpolesec.santa</string>'; New='<string>com.northpolesec.san&#173;ta</string>'; Error='*ProfileUnreadableOrMalformed*'}
         @{Scenario='Lockdown'; Old='<key>ClientMode</key><integer>1</integer>'; New='<key>ClientMode</key><integer>2</integer>'; Error='*MonitorRequired*'}
         @{Scenario='unrecognized authentication'; Old='<key>Authorization</key>'; New='<key>Other-Authorization</key>'; Error='*TokenEnvelopeRequiresReview*'}
         @{Scenario='duplicate credential fields'; Old='<key>Authorization</key>'; New='<key>Authorization</key><string>Bearer other</string><key>Authorization</key>'; Error='*ProfileUnreadableOrMalformed*'}

@@ -27,23 +27,39 @@ function ConvertFrom-SantaPlanPlist {
     $reader = [Xml.XmlReader]::Create([IO.StringReader]::new($Text), $settings)
     $document = [Xml.XmlDocument]::new(); $document.XmlResolver = $null
     try { $document.Load($reader) } finally { $reader.Dispose() }
+    function Read-ContainerChildren($Node) {
+        foreach ($child in $Node.ChildNodes) {
+            if ($child.NodeType -eq [Xml.XmlNodeType]::Element) {
+                $child
+            } elseif ($child.NodeType -in @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA) -and
+                -not [string]::IsNullOrWhiteSpace($child.Value)) {
+                throw 'SantaPlan.MalformedContainer'
+            }
+        }
+    }
     function Read-Value($Node, [int]$Depth = 0) {
         if ($Depth -gt 32) { throw 'SantaPlan.ProfileTooDeep' }
+        if ($Node.NamespaceURI.Length -ne 0) { throw 'SantaPlan.UnsupportedPlistValue' }
         $children = @($Node.ChildNodes | Where-Object NodeType -eq ([Xml.XmlNodeType]::Element))
         switch -CaseSensitive ($Node.Name) {
             'dict' {
+                $children = @(Read-ContainerChildren $Node)
                 if ($children.Count % 2 -ne 0) { throw 'SantaPlan.MalformedDictionary' }
                 $result = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
                 for ($i = 0; $i -lt $children.Count; $i += 2) {
                     $key = $children[$i]
-                    if ($key.Name -cne 'key' -or $key.SelectSingleNode('*') -or $result.ContainsKey($key.InnerText)) {
+                    if ($key.NamespaceURI.Length -ne 0 -or -not [string]::Equals($key.Name, 'key', [StringComparison]::Ordinal) -or
+                        $key.SelectSingleNode('*') -or $result.ContainsKey($key.InnerText)) {
                         throw 'SantaPlan.DuplicateOrInvalidKey'
                     }
                     $result.Add($key.InnerText, (Read-Value $children[$i + 1] ($Depth + 1)))
                 }
                 return ,$result
             }
-            'array' { $values = @($children | ForEach-Object { Read-Value $_ ($Depth + 1) }); return ,$values }
+            'array' {
+                $values = @(Read-ContainerChildren $Node | ForEach-Object { Read-Value $_ ($Depth + 1) })
+                return ,$values
+            }
             'string' { if ($children.Count) { throw 'SantaPlan.MalformedScalar' }; return [string]$Node.InnerText }
             'integer' {
                 $integer = 0L
@@ -56,22 +72,27 @@ function ConvertFrom-SantaPlanPlist {
             default { throw 'SantaPlan.UnsupportedPlistValue' }
         }
     }
-    if ($document.DocumentElement.Name -cne 'plist') { throw 'SantaPlan.ProfileRequired' }
-    $rootNodes = @($document.DocumentElement.ChildNodes | Where-Object NodeType -eq ([Xml.XmlNodeType]::Element))
-    if ($rootNodes.Count -ne 1 -or $rootNodes[0].Name -cne 'dict') { throw 'SantaPlan.ProfileRequired' }
+    $root = $document.DocumentElement
+    if ($root.NamespaceURI.Length -ne 0 -or -not [string]::Equals($root.Name, 'plist', [StringComparison]::Ordinal)) {
+        throw 'SantaPlan.ProfileRequired'
+    }
+    $rootNodes = @(Read-ContainerChildren $root)
+    if ($rootNodes.Count -ne 1 -or -not [string]::Equals($rootNodes[0].Name, 'dict', [StringComparison]::Ordinal)) {
+        throw 'SantaPlan.ProfileRequired'
+    }
     return Read-Value $rootNodes[0]
 }
 
 function Get-SantaPlanPayload {
     param($Profile)
     if (-not $Profile.ContainsKey('PayloadType') -or $Profile['PayloadType'] -isnot [string] -or
-        $Profile['PayloadType'] -cne 'Configuration' -or -not $Profile.ContainsKey('PayloadContent')) { throw 'SantaPlan.ConfigurationProfileRequired' }
+        -not [string]::Equals($Profile['PayloadType'], 'Configuration', [StringComparison]::Ordinal) -or -not $Profile.ContainsKey('PayloadContent')) { throw 'SantaPlan.ConfigurationProfileRequired' }
     if ($Profile['PayloadContent'] -isnot [array]) { throw 'SantaPlan.PayloadArrayRequired' }
     if ($Profile.ContainsKey('PayloadEnabled') -and ($Profile['PayloadEnabled'] -isnot [bool] -or -not $Profile['PayloadEnabled'])) { throw 'SantaPlan.DisabledProfileRejected' }
     $payloads = @($Profile['PayloadContent'])
     if ($payloads.Count -ne 1 -or $payloads[0] -isnot [Collections.Generic.Dictionary[string,object]] -or
         -not $payloads[0].ContainsKey('PayloadType') -or $payloads[0]['PayloadType'] -isnot [string] -or
-        $payloads[0]['PayloadType'] -cne 'com.northpolesec.santa') { throw 'SantaPlan.SingleSantaPayloadRequired' }
+        -not [string]::Equals($payloads[0]['PayloadType'], 'com.northpolesec.santa', [StringComparison]::Ordinal)) { throw 'SantaPlan.SingleSantaPayloadRequired' }
     if ($payloads[0].ContainsKey('PayloadEnabled') -and ($payloads[0]['PayloadEnabled'] -isnot [bool] -or -not $payloads[0]['PayloadEnabled'])) { throw 'SantaPlan.DisabledProfileRejected' }
     return ,$payloads[0]
 }
