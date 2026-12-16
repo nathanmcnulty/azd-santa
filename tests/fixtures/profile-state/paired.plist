@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>_computerlevel</key>
+	<array>
+		<dict>
+			<key>ProfileIdentifier</key>
+			<string>com.contoso.santa.configuration</string>
+			<key>ProfileItems</key>
+			<array>
+				<dict>
+					<key>PayloadIdentifier</key>
+					<string>com.contoso.santa.configuration.settings</string>
+					<key>PayloadType</key>
+					<string>com.northpolesec.santa</string>
+					<key>PayloadUUID</key>
+					<string>6E70B113-0DD0-4A3D-8A8B-43BC077071ED</string>
+				</dict>
+			</array>
+			<key>ProfileType</key>
+			<string>Configuration</string>
+			<key>ProfileUUID</key>
+			<string>4D0DFE79-A7B0-4D0E-91AF-B9C7286DE299</string>
+		</dict>
+		<dict>
+			<key>ProfileDescription</key>
+			<string>PRIVATE-SYNTHETIC-DO-NOT-ECHO</string>
+			<key>ProfileIdentifier</key>
+			<string>com.example.unrelated</string>
+			<key>ProfileItems</key>
+			<array/>
+			<key>ProfileType</key>
+			<string>Configuration</string>
+			<key>ProfileUUID</key>
+			<string>AAAABBBB-CCCC-4444-8888-FFFFEEEEAAAA</string>
+		</dict>
+	</array>
+</dict>
+</plist>

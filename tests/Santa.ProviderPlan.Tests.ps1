@@ -99,6 +99,16 @@ Describe 'Offline provider-profile planning' {
         $script:params.ProviderProfilePath = 'https://synthetic.invalid/PRIVATE-CANARY'
         { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*LocalInputRequired*'
     }
+    It 'requires a string <PayloadType> PayloadType' -ForEach @(
+        @{ PayloadType = 'Configuration'; Error = '*ConfigurationProfileRequired*' }
+        @{ PayloadType = 'com.northpolesec.santa'; Error = '*SingleSantaPayloadRequired*' }
+    ) {
+        $fixture = (Get-Content $script:provider -Raw).Replace(
+            "<key>PayloadType</key><string>$PayloadType</string>", '<key>PayloadType</key><true/>')
+        [IO.File]::WriteAllText($script:provider, $fixture)
+        Write-Qualification
+        { Get-SantaProviderProfilePlan @script:params } | Should -Throw $Error
+    }
     It 'requires PayloadContent to be an array' {
         (Get-Content $script:provider -Raw).Replace('<array>','').Replace('</array>','') | Set-Content $script:provider
         Write-Qualification

@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test mobileconfig semantics
-        run: python -B -m unittest discover -s tests -p test_mobileconfig.py -v
+        run: python -B -m scripts.ci.run_required_unittest test_mobileconfig.py
 
   macos-shell:
     runs-on: macos-15
@@ -84,13 +84,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compile Santa Bicep entry points and validate the root ARM template
+        id: compile-bicep
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           work="$(mktemp -d "$RUNNER_TEMP/santa-bicep.XXXXXXXX")"
-          trap 'rm -rf -- "$work"' EXIT
-
           # https://github.com/nathanmcnulty/azd-reference/blob/41db690e0cdb769aef5b8f4748ffa50c6c3db5bf/.github/workflows/validate.yml#L102-L103
           compiler="$work/bicep"
           curl --fail --location --silent --show-error --output "$compiler" 'https://github.com/Azure/bicep/releases/download/v0.42.1/bicep-linux-x64'
@@ -100,12 +99,13 @@ jobs:
 
           "$compiler" build infra/main.bicep --stdout > "$work/root.json"
           python scripts/ci/validate_root_arm.py "$work/root.json"
-          python -B -m unittest discover -s tests -p test_root_arm.py -v
+          python -B -m scripts.ci.run_required_unittest test_root_arm.py
 
           for entry in experiments/backup-store/main.bicep experiments/vm/infra/main.bicep; do
             printf 'Compiling %s\n' "$entry"
             "$compiler" build "$entry" --stdout > /dev/null
           done
+          printf 'compiler=%s\n' "$compiler" >> "$GITHUB_OUTPUT"
 
       - name: Select PowerShell 7.6.6
         shell: bash
@@ -152,8 +152,8 @@ jobs:
         shell: bash
         run: |
           python_runtime="$(python -c 'import sys; print(sys.executable)')"
-          sudo --non-interactive -- "$python_runtime" -I -B -m unittest discover -s tests \
-            -p test_restore_cipher.py -k test_linux_command_authenticates_real_portable_inputs -v
+          sudo --non-interactive -- "$python_runtime" -I -B scripts/ci/run_required_unittest.py test_restore_cipher.py \
+            --name test_restore_cipher.Authentication.test_linux_command_authenticates_real_portable_inputs
 
       - name: Verify an exact retained Docker image before loading
         if: runner.os == 'Linux'
@@ -171,12 +171,22 @@ jobs:
         run: bash tests/Test-SantaRuleReceipt.sh
 
       - name: Generate and validate offline artifacts
+        env:
+          SANTA_BICEP_EXE: ${{ steps.compile-bicep.outputs.compiler }}
         run: |
+          if ($IsLinux -and (-not $env:SANTA_BICEP_EXE -or -not (Test-Path -LiteralPath $env:SANTA_BICEP_EXE -PathType Leaf))) {
+            throw 'The checksum-verified Bicep compiler is required for Linux validation.'
+          }
           Import-Module Pester -RequiredVersion 6.2.0 -Force
           Get-Module Pester | Select-Object Name, Version, Path
           ./scripts/New-DeploymentPlan.ps1 -Organization 'Contoso'
           ./scripts/Test-SantaTemplate.ps1
-          Invoke-Pester ./tests -CI
+          $result = Invoke-Pester ./tests -CI -PassThru
+          if ($null -eq $result -or $result.Result -ne 'Passed' -or $result.PassedCount -eq 0 -or
+              $result.FailedCount -gt 0 -or $result.FailedBlocksCount -gt 0 -or $result.FailedContainersCount -gt 0 -or
+              $result.InconclusiveCount -gt 0 -or $result.NotRunCount -gt 0) {
+            throw 'Santa validation requires passing tests and no failed, inconclusive, or unexecuted tests.'
+          }
 
       - name: Confirm committed generated profiles are reproducible
         run: git diff --exit-code -- profiles/generated
