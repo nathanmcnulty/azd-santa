@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $ExpectedDeviceName,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json'),
     [string] $OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profile-status.json'),
+    [switch] $GroupScoped,
     [switch] $UseExistingSession
 )
 
@@ -230,7 +231,7 @@ foreach ($spec in @($manifest.profiles | Sort-Object order)) {
         })
     }
 }
-$report.summary = Test-SantaIntuneProfileReport -State ([pscustomobject] $report)
+$report.summary = Test-SantaIntuneProfileReport -State ([pscustomobject] $report) -GroupScoped:$GroupScoped
 $json = ([pscustomobject] $report) | ConvertTo-Json -Depth 20
 if (-not ($json | Test-Json -SchemaFile (Join-Path $root 'schemas/intune-profile-status.schema.json') -ErrorAction Stop)) {
     throw 'Generated Intune profile status report does not satisfy its schema.'
