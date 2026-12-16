@@ -508,6 +508,40 @@ Describe 'Provider-neutral evidence contracts' {
     }
 }
 
+Describe 'Cached Graph boundary for the Intune entry points' {
+    It 'validates the cached context here: <Name>' -ForEach @(
+        @{ Name = 'Get-SantaIntuneHealthStatus'; Scope = 'Process' }
+        @{ Name = 'Get-SantaIntuneProfileStatus'; Scope = '\$GraphContextScope' }
+        @{ Name = 'Invoke-SantaIntunePackage'; Scope = 'Process' }
+        @{ Name = 'Invoke-SantaIntuneProfiles'; Scope = '\$GraphContextScope' }
+        @{ Name = 'Publish-SantaIntuneHealthScript'; Scope = 'Process' }
+    ) {
+        $path = Join-Path $script:root "scripts/$Name.ps1"
+        $tokens = $null
+        $errors = $null
+        $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+        $errors.Count | Should -Be 0
+        $commands = $scriptAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)
+        $names = @($commands | ForEach-Object GetCommandName)
+        $names | Should -Not -Contain 'Connect-MgGraph'
+        $names | Should -Not -Contain 'Disconnect-MgGraph'
+        $names | Should -Not -Contain 'Set-MgGraphOption'
+        $guard = @($commands | Where-Object { $_.GetCommandName() -eq 'Get-SantaGraphSession' })
+        $guard.Count | Should -Be 1
+        $guard[0].Extent.Text | Should -Match "-ContextScope ${Scope}(?:\s|$)"
+        $guard[0].Extent.Text | Should -Match '-GraphClientId \$GraphClientId'
+        if ($Name -match '^(Invoke|Publish)-') {
+            $scriptAst.Extent.Text.IndexOf('if (-not $Apply)') | Should -BeLessThan $guard[0].Extent.StartOffset
+        }
+    }
+
+    It 'uses one process-scoped context for mixed-workload postprovision' {
+        $post = Get-Content -Raw (Join-Path $script:root 'scripts/Post-Provision.ps1')
+        $post | Should -Match '\$profileGraphScope = if \(\$deployPackage -or \$publishIntune\) \{ ''Process'' \} else \{ ''CurrentUser'' \}'
+        ([regex]::Matches($post, '-GraphContextScope \$profileGraphScope')).Count | Should -Be 2
+    }
+}
+
 Describe 'Guarded Intune package apply' {
     It 'has an explicit apply boundary and no device-code authentication fallback' {
         $scriptText = Get-Content -Raw (Join-Path $script:root 'scripts/Invoke-SantaIntunePackage.ps1')

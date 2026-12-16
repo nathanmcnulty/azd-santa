@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory)][string] $ExpectedDeviceName,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json'),
     [string] $OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profile-status.json'),
-    [switch] $UseExistingSession
+    [switch] $UseExistingSession,
+    [guid] $GraphClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e',
+    [ValidateSet('CurrentUser', 'Process')][string] $GraphContextScope = 'CurrentUser'
 )
 
 Set-StrictMode -Version Latest
@@ -86,22 +88,10 @@ if ([string]::IsNullOrWhiteSpace([string] $receipt.pilotGroup.memberId)) {
 }
 
 $requiredScopes = @('DeviceManagementConfiguration.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All','Group.Read.All')
-if ($UseExistingSession) {
-    try { $context = Get-MgContext -ErrorAction Stop }
-    catch { throw 'SantaGraph.ContextUnavailable: Check Microsoft.Graph.Authentication in the existing signed-in PowerShell session.' }
-    Assert-SantaGraphReadContext -Context $context -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $requiredScopes
-} else {
-    $context = Get-MgContext -ErrorAction SilentlyContinue
-    if (-not $context -or $context.TenantId -ne $TenantId -or @($requiredScopes | Where-Object { $_ -notin $context.Scopes }).Count -gt 0) {
-        Connect-MgGraph -TenantId $TenantId -Scopes $requiredScopes -ContextScope CurrentUser -NoWelcome
-        $context = Get-MgContext
-    }
-    if ($context.TenantId -ne $TenantId) { throw "Authenticated tenant '$($context.TenantId)' does not match '$TenantId'." }
-    if ($context.Account -ine $ExpectedAccount) { throw "Authenticated account '$($context.Account)' does not match '$ExpectedAccount'." }
-    foreach ($requiredScope in $requiredScopes) {
-        if ($requiredScope -notin $context.Scopes) { throw "Missing required delegated scope '$requiredScope'." }
-    }
-}
+# Existing-session readback can use the SDK environment already selected by the operator.
+$expectedGraphEnvironment = if ($UseExistingSession) { '' } else { 'Global' }
+$context = Get-SantaGraphSession -TenantId $TenantId -ExpectedAccount $ExpectedAccount -Scopes $requiredScopes `
+    -ContextScope $GraphContextScope -GraphClientId $GraphClientId -Environment $expectedGraphEnvironment
 $graphEnvironment = @(Get-MgEnvironment | Where-Object Name -CEQ $context.Environment)
 if ($graphEnvironment.Count -ne 1) { throw "The selected Graph environment '$($context.Environment)' is unavailable." }
 $graphBaseUri = [uri] $graphEnvironment[0].GraphEndpoint
