@@ -554,6 +554,7 @@ Describe 'Intune pilot exact target enumeration' {
                 @{ Stage = 'published'; Scenario = 'stage'; Action = 'verified-unassigned' }
                 @{ Stage = 'published'; Scenario = 'stage-existing-session'; Action = 'verified-unassigned' }
                 @{ Stage = 'published'; Scenario = 'attach'; Action = 'assigned-staged' }
+                @{ Stage = 'published'; Scenario = 'attach from receipt ID'; Action = 'assigned-staged' }
                 @{ Stage = 'published'; Scenario = 'wrong staged group'; Failure = '*stage receipt does not match*' }
                 @{ Stage = 'published'; Scenario = 'missing staged app'; Failure = '*exact staged Intune app is missing*' }
                 @{ Stage = 'published'; Scenario = 'changed membership'; Failure = '*not the exact one-device*' }
@@ -573,7 +574,7 @@ Describe 'Intune pilot exact target enumeration' {
                 }
                 $staging = $Scenario -in @('stage','stage-existing-session','interrupted stage')
                 $verify = $Scenario -eq 'verify'
-                $deploy = $Scenario -in @('attach','wrong staged group','missing staged app','changed membership')
+                $deploy = $Scenario -in @('attach','attach from receipt ID','wrong staged group','missing staged app','changed membership')
                 $scoped = $staging -or $deploy -or $verify
                 $stagedPath = Join-Path $TestDrive 'stage-app.json'
                 if ($scoped) {
@@ -623,12 +624,13 @@ Describe 'Intune pilot exact target enumeration' {
                     switch -Regex ("$Method $Uri") {
                         '^GET .*/mobileApps\?' {
                             if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
-                            if ($Stage -eq 'new' -or $Scenario -eq 'missing staged app') { return [pscustomobject]@{ value = @() } }
+                            if ($Stage -eq 'new' -or $Scenario -in @('missing staged app','attach from receipt ID')) { return [pscustomobject]@{ value = @() } }
                             return [pscustomobject]@{ value = @($ownedApp) }
                         }
                         '^POST .*/mobileApps$' { $capture.app = ConvertFrom-Json $Body; return $ownedApp }
                         '^GET .*/mobileApps/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)$' {
                             if ($Scenario -eq 'changed membership') { $members.value = @() }
+                            if ($Scenario -eq 'missing staged app') { return $null }
                             return $ownedApp
                         }
                         '^GET .*/contentVersions$' {
@@ -648,7 +650,7 @@ Describe 'Intune pilot exact target enumeration' {
                         '^PATCH .*/mobileApps/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)$' { $ownedApp.committedContentVersion = '1'; return }
                         '^POST .*/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)/assignments$' { $capture.assigned = $true; return }
                         '^GET .*/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)/assignments$' {
-                            if (($Stage -eq 'uncommitted' -or $Scenario -eq 'attach') -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
+                            if (($Stage -eq 'uncommitted' -or $Scenario -in @('attach','attach from receipt ID')) -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
                             return $page
                         }
                         default { throw "Unexpected request $Method $Uri" }
