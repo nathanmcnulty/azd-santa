@@ -18,6 +18,12 @@ The user selected VM-first testing followed by a Container Apps comparison.
 
 ## Host and boundaries
 
+This lab provisions an Azure VM with a persistent OS disk for Zentral, its
+workers, and its data services. It has no Azure Functions app or hosting plan.
+The [Y1 to FC1 migration](https://learn.microsoft.com/en-us/azure/azure-functions/migration/migrate-plan-consumption-to-flex)
+applies to existing Functions apps. The VM remains Santa's private backend
+qualification path while Container Apps parity is open.
+
 - Ubuntu 24.04 LTS Gen2, immutable Marketplace image
   `Canonical:ubuntu-24_04-lts:server:24.04.202610160`.
 - `Standard_B2als_v2`: two credit-based burstable vCPUs and 4 GiB RAM;
