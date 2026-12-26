@@ -148,6 +148,28 @@ Describe 'Single owned sync profile publisher (offline)' {
         Test-Path $script:params.CheckpointPath | Should -BeTrue
         Test-Path ($script:params.CheckpointPath+'.result.json') | Should -BeFalse
     }
+    It 'removes only the sync settings with the same guarded write and Observe path' {
+        $applied=Invoke-SantaIntuneSyncProfile @script:params
+        foreach($key in @('ProviderProfilePath','QualificationPath','ReviewEvidencePath','ExpectedSyncOrigin')){
+            $script:params.Remove($key)
+        }
+        $script:params.Action='Remove'
+        $script:params.ExpectedCurrentProfileSha256=$applied.profileSha256
+        $script:params.CheckpointPath+='.remove'
+        $removed=Invoke-SantaIntuneSyncProfile @script:params
+        $removed.nativeAcceptance|Should -BeFalse
+        $script:patches|Should -Be 2
+        $xml=[xml][Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:remote.payload))
+        $xml.DocumentElement.OuterXml|Should -BeExactly ([xml]$script:remoteText).DocumentElement.OuterXml
+        $script:params.Action='Observe'
+        (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'payload-readback-verified'
+        $script:patches|Should -Be 2
+    }
+    It 'does not patch a validated profile with sync settings already absent' {
+        $script:params.Action='Remove'
+        (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'sync-settings-absent'
+        $script:patches|Should -Be 0
+    }
     It 'requires a separate explicit removal flag for baseline updates to active sync' {
         $module=& (Get-Module Santa.SyncProfilePublisher) {$script:provider}
         & $module {param($p) Assert-SantaBaselineSyncRemoval $p $false} $script:remote.payload
