@@ -43,13 +43,14 @@ if ($deployProfiles) {
     $organization = Assert-Setting 'AZD_SANTA_ORGANIZATION'
     $allowProfileUpdate = Test-Enabled (Get-AzdSetting 'AZD_SANTA_ALLOW_PROFILE_UPDATE')
     $profileReceipt = Join-Path (Split-Path -Parent $PSScriptRoot) ".azure/$environmentName/santa-intune-profiles-receipt.json"
+    $profileGraphScope = if ($deployPackage -or $publishIntune) { 'Process' } else { 'CurrentUser' }
     & (Join-Path $PSScriptRoot 'Invoke-SantaIntuneProfiles.ps1') `
         -TenantId $tenantId -PilotGroupId $pilotGroupId -ExpectedGroupDisplayName $pilotGroupName `
         -ExpectedDeviceName $deviceName -ExpectedAccount $intuneAccount -Organization $organization `
-        -ReceiptPath $profileReceipt -AllowProfileUpdate:$allowProfileUpdate -Apply -Confirm:$false
+        -ReceiptPath $profileReceipt -GraphContextScope $profileGraphScope -AllowProfileUpdate:$allowProfileUpdate -Apply -Confirm:$false
     & (Join-Path $PSScriptRoot 'Get-SantaIntuneProfileStatus.ps1') `
         -TenantId $tenantId -ExpectedAccount $intuneAccount -ExpectedDeviceName $deviceName `
-        -ReceiptPath $profileReceipt -OutputPath $profileStatus
+        -ReceiptPath $profileReceipt -OutputPath $profileStatus -GraphContextScope $profileGraphScope
 }
 
 if ($deployPackage) {

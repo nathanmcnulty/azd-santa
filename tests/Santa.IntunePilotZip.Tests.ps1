@@ -35,6 +35,9 @@ Describe 'Offline Intune-only pilot ZIP' {
         $guide | Should -Match '(?m)^\| Apply prerequisite profiles \| .*DeviceManagementConfiguration\.ReadWrite\.All'
         $guide | Should -Match '(?m)^\| Read exact-device profile status \| .*DeviceManagementConfiguration\.Read\.All'
         $guide | Should -Match '(?m)^\| Publish the PKG \| .*DeviceManagementApps\.ReadWrite\.All'
+        $guide | Should -Match 'Santa does not start a Graph sign-in'
+        $guide | Should -Match 'Invoke-SantaIntuneProfiles\.ps1 .* -GraphContextScope Process -Apply'
+        $guide | Should -Match 'Get-SantaIntuneProfileStatus\.ps1 .* -GraphContextScope Process'
         $guide | Should -Match 'one content version with no\s+staged file'
         $guide | Should -Match 'already a staged file, more than one content version'
         @(Get-ChildItem -LiteralPath $scratch -Force -Name | Sort-Object) | Should -Be @(
