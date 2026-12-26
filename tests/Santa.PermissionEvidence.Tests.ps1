@@ -89,23 +89,26 @@ Describe 'Current permission evidence inventory' {
         $connect = @($ast.FindAll({ param($node)
             $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Connect-MgGraph'
         }, $true))
-        $connect.Count | Should -Be 1
-        $elements = $connect[0].CommandElements
-        $scopeParameters = @($elements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Scopes' })
-        $scopeParameters.Count | Should -Be 1
-        $index = $elements.IndexOf($scopeParameters[0])
-        $value = $elements[$index + 1]
-        if ($value -is [System.Management.Automation.Language.VariableExpressionAst]) {
-            $scopeName = $value.VariablePath.UserPath
-            $assignment = @($ast.FindAll({ param($node)
-                $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-                $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                $node.Left.VariablePath.UserPath -eq $scopeName
-            }, $true))
-            $assignment.Count | Should -Be 1
-            $value = $assignment[0].Right.Expression
+        $connect.Count | Should -Be $(if ($feature -eq 'intune-package-publication') { 2 } else { 1 })
+        $scopeSets = foreach ($command in $connect) {
+            $elements = $command.CommandElements
+            $scopeParameters = @($elements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Scopes' })
+            $scopeParameters.Count | Should -Be 1
+            $index = $elements.IndexOf($scopeParameters[0])
+            $value = $elements[$index + 1]
+            if ($value -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                $scopeName = $value.VariablePath.UserPath
+                $assignment = @($ast.FindAll({ param($node)
+                    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                    $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $node.Left.VariablePath.UserPath -eq $scopeName
+                }, $true))
+                $assignment.Count | Should -Be 1
+                $value = $assignment[0].Right.Expression
+            }
+            $value.SafeGetValue()
         }
-        $requested = @($value.SafeGetValue() | Sort-Object -Unique)
+        $requested = @($scopeSets | Sort-Object -Unique)
         $requested.Count | Should -BeGreaterThan 0
         $inventoried = @($manifest.requirements | Where-Object { $_.feature -eq $feature -and $_.resource -eq 'Microsoft Graph' -and $_.kind -eq 'delegated' })
         (($inventoried.permission | Sort-Object -Unique) -join '|') | Should -BeExactly ($requested -join '|')
