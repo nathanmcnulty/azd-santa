@@ -5,7 +5,7 @@
       "id": "deployment-validation",
       "version": "2.0.0",
       "sourceRepository": "https://github.com/nathanmcnulty/azd-reference",
-      "sourceRevision": "fbb521e468ed129f951e7e13ecf0134986fdbd75",
+      "sourceRevision": "bb4d9a26a093d6ee16b3b19f73619a70aecb3592",
       "files": [
         {
           "source": "components/powershell/deployment-validation/Azd.DeploymentValidation.psd1",

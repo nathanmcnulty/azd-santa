@@ -40,7 +40,7 @@ Describe 'Supported management and development baseline' {
         $component = $lock.components[0]
         $component.id | Should -BeExactly 'deployment-validation'
         $component.version | Should -BeExactly '2.0.0'
-        $component.sourceRevision | Should -BeExactly 'fbb521e468ed129f951e7e13ecf0134986fdbd75'
+        $component.sourceRevision | Should -BeExactly 'bb4d9a26a093d6ee16b3b19f73619a70aecb3592'
         @($component.files).Count | Should -Be 3
         foreach ($file in $component.files) {
             (Get-FileHash -LiteralPath (Join-Path $script:root $file.target) -Algorithm SHA256).Hash.ToLowerInvariant() | Should -BeExactly $file.sha256

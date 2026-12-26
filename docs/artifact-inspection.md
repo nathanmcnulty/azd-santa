@@ -54,4 +54,4 @@ SANTA-005 is a local discovery/adaptation item: separate the four domains, compa
 
 Immutable component sources: [validation1.1.1](https://github.com/nathanmcnulty/azd-reference/blob/df93f3ea099780c3767068ecf6b6ab44af8f7440/components/powershell/deployment-validation/component.json), [candidate receipt0.2.1](https://github.com/nathanmcnulty/azd-reference/blob/df93f3ea099780c3767068ecf6b6ab44af8f7440/components/powershell/deployment-receipt/component.json), [notification contracts1.0.0](https://github.com/nathanmcnulty/azd-reference/blob/df93f3ea099780c3767068ecf6b6ab44af8f7440/components/contracts/notification-contracts/component.json).
 
-Current consumed source: [deployment-validation 2.0.0](https://github.com/nathanmcnulty/azd-reference/blob/fbb521e468ed129f951e7e13ecf0134986fdbd75/components/powershell/deployment-validation/component.json).
+Current consumed source: [deployment-validation 2.0.0](https://github.com/nathanmcnulty/azd-reference/blob/bb4d9a26a093d6ee16b3b19f73619a70aecb3592/components/powershell/deployment-validation/component.json).
