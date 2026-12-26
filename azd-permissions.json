@@ -695,12 +695,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "Reads profile configuration and delivery status, including a read-only POST to getConfigurationPoliciesReportForDevice when deviceConfigurationStates returns HTTP 429. UseExistingSession checks the delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -718,7 +718,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -736,7 +736,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -754,7 +754,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },

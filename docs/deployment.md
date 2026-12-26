@@ -97,6 +97,16 @@ a successful configuration state on the bound Intune device and a matching
 success row reported after the profile's last modification, with no failed
 or error count. Use a report collected within 30 minutes of package publication.
 
+If the device configuration state lookup returns HTTP 429, the collector
+queries `getConfigurationPoliciesReportForDevice` once for the bound enrollment.
+The read-only POST must return a complete report within 50 rows. Status format
+1.3 records these rows under `pilotDevice.configurationPoliciesReport` and
+counts zero legacy device configuration states. Format 1.2 remains valid.
+Each required policy needs one exact ID and name match with numeric
+`PolicyStatus` 2 and `ReportStatus` `Succeeded`. A mismatch produces
+`profile:<id>:device-policy-report`. Only the separate device status row
+establishes freshness. Template version and report event time do not.
+
 If readiness is false, use `summary.failures` to choose the next check:
 
 - `profile:<id>:pilot-device-state` means the bound Mac's configuration states
@@ -104,7 +114,7 @@ If readiness is false, use `summary.failures` to choose the next check:
   `profile:<id>:fresh-device-status` means there is no single qualifying
   delivery row. Check `deviceStatuses` for exactly one row whose ID ends in
   `_<objectId>_<managedDeviceId>` and whose device name matches exactly. Check
-  that its status is `succeeded` or `remediated` and its
+  that its status is `compliant`, `succeeded` or `remediated` and its
   `lastReportedDateTime` is at or after the profile's `lastModifiedDateTime`.
   Wait for normal check-in and rerun only the status read when the only
   remaining issue is an expected missing or stale check-in record.

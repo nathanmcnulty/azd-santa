@@ -404,7 +404,8 @@ Describe 'Mutation boundary' {
         $scriptText = Get-Content -Raw (Join-Path $script:root 'scripts/Get-SantaIntuneProfileStatus.ps1')
         $scriptText | Should -Match "DeviceManagementConfiguration.Read.All"
         $scriptText | Should -Match "DeviceManagementManagedDevices.Read.All"
-        $scriptText | Should -Not -Match "(?i)-Method\s+(POST|PATCH|DELETE)|syncDevice|UseDevice(Code|Authentication)"
+        $readReport = "-Method POST -Uri '/beta/deviceManagement/reports/getConfigurationPoliciesReportForDevice'"
+        $scriptText.Replace($readReport, '') | Should -Not -Match "(?i)-Method\s+(POST|PATCH|DELETE)|syncDevice|UseDevice(Code|Authentication)"
     }
 
     It 'includes a pilot status from the second Graph page in readiness evidence' {
