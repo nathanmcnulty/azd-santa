@@ -193,6 +193,15 @@ Describe 'Optional private VM azd installation' {
             }
             Should -Invoke Complete-SantaBackendInstallation -Times 1 -Exactly -ParameterFilter { $InstallationOutputs.Origin -ceq $script:origin }
         }
+        It 'requires the installed instance and origin before a restricted window' {
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            Mock Get-SantaHttpsEndpointFacts { @{ Fqdn = 'pilot.westus2.cloudapp.azure.com' } }
+            Mock Test-PrivateVmSavedEvidence { $false }
+            { Invoke-PrivateVmRestrictedHttpsWindow synthetic '1.1.1.1/32' -WhatIf } | Should -Throw '*operator binding*'
+            Should -Invoke Test-PrivateVmSavedEvidence -Times 1 -Exactly -ParameterFilter {
+                $ExpectedOrigin -ceq 'https://pilot.westus2.cloudapp.azure.com' -and $Target.VmInstanceId -eq $script:target.VmInstanceId
+            }
+        }
         It 'validates the staged guest proof through the selected azd environment' {
             $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
             $root = '/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-azd-santa-vm-synthetic/providers'

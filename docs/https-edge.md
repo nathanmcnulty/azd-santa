@@ -205,3 +205,61 @@ proxy/firewall active, all seven original containers preserved, and the saved
 synthetic database projection unchanged at SHA256
 `83fdb03336b3c791b41eaf5d68a6ea0ea59c2628a6d08c5a3c031054def49c81`.
 No public ingress was opened by this repair or reboot test.
+
+## Restricted one-Mac application window
+
+Use only with separate authorization for one Monitor-mode Mac, after a successful
+held production certificate trial and verified NSG restoration. Use the original
+nested azd environment with the running VM, HTTPS backend, installation receipt
+and operator binding intact. Resolve any previous uncertain attempt first.
+Run one window at a time. Both the operator and Mac must leave through the same
+trusted, stable public IPv4. A shared NAT admits every client behind that address
+to the normal Zentral application routes. The address does not identify a Mac.
+
+From `experiments/vm` in PowerShell 7.6+, supply the existing environment name
+and the authorized egress IPv4 with a literal `/32` suffix. No discovery service
+is used. Even `-WhatIf` reads the Azure selection.
+
+```powershell
+./Invoke-SantaRestrictedHttpsWindow.ps1 -EnvironmentName $environment -SourceCidr $approvedIPv4Cidr
+```
+
+Wait for the restricted URL and remaining seconds. Keep this terminal running.
+In a second terminal use the existing `Invoke-PrivateBackendOperatorSetup.ps1`
+workflow for that environment if setup is pending. Finish browser MFA over
+the exact HTTPS hostname. Never skip trust checks or repeat a reserved bootstrap.
+Use the same origin for the separately authorized pilot Mac's Santa sync. Check
+actual login and sync results separately. This command changes no assignments,
+rules, authentication settings or device configuration.
+
+The controller allows up to four minutes including preparation. A temporary
+systemd override under `/run/systemd/system/azd-santa-pilot-https-held.service.d`
+runs the pinned Caddy application renderer on the selected private IPv4 with
+the verified existing leaf and key. Automatic issuance is disabled. The NSG
+and Caddy transport peer must both match the one source. The disabled unit
+retains its independent five-minute runtime limit and no restart policy.
+
+Let the command finish. In the reported `restricted-*` directory require
+`ingress-outcome.json` with `verified_closed: true` and `guest-stop.json` for the
+selected instance. Cleanup restores only the matching temporary policy using
+the observed ETag, verifies the original policy, stops Caddy, removes the
+attempt's runtime files and rechecks held readiness.
+
+Cleanup intentionally retains the restrictive 16-connection TCP443 firewall
+cap. It grants no access and starts no listener. Held readiness accepts the
+static firewall unit as active or inactive and requires the held unit to be
+inactive, disabled and free of overrides, with TCP443 unbound. The next start
+verifies the kernel cap before starting Caddy.
+
+If the opening PUT is interrupted, a read may show the original policy before
+Azure applies the change. Even with `original_observed: true` and a successful
+guest stop, `verified_closed: false` means the NSG outcome is uncertain. Treat
+missing evidence as unresolved too. The guest timeout cannot restore the NSG.
+
+Do not restart the unit or replay the opening. Preserve the attempt directory.
+Use `endpoint.json` and `ingress-intent.json` to reconcile the same instance,
+runtime override and NSG. Establish the opening's final disposition and re-read
+the NSG. If the exact temporary policy remains, restore the saved original
+conditionally against the current ETag. Stop for review on unrelated changes.
+Confirm the original deny-all policy and run `Get-SantaHeldHttpsReadiness.ps1`
+for the same environment before another trial.

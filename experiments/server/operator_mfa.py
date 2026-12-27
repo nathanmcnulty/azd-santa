@@ -504,29 +504,34 @@ def _entra_callback(request, config):
         return denied
 
     username = _entra_identity(config)
-    user, _ = get_user_model().objects.get_or_create(username=username, defaults={
-        'email': username + '@example.invalid', 'is_remote': True, 'is_superuser': True,
-    })
-    if not _entra_user(user, config):
-        return denied
-    expiry = min(int(claims['exp']), int(time.time()) + OIDC_SESSION_SECONDS)
-    remaining = expiry - int(time.time())
-    if remaining <= 0:
-        return denied
-    # The login signal writes last_login with update_fields. Zentral regenerates
-    # the remote user's unusable password in memory without persisting it here.
-    stamp = _stamp(user)
-    evidence_key = _entra_evidence_key(user, config)
-    request.session.flush()
+    anonymous = request.user
     try:
-        login(request, user, backend=LOCAL_BACKEND)
-        request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
-                                          origin=config['origin'])
-        request.session.set_expiry(remaining)
-        request.session.save()
-        _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
-                         evidence_key, remaining)
+        # A persisted human account closes local bootstrap. Keep the account,
+        # last_login and DB session provisional until Redis confirms evidence.
+        with transaction.atomic():
+            user, _ = get_user_model().objects.get_or_create(username=username, defaults={
+                'email': username + '@example.invalid', 'is_remote': True, 'is_superuser': True,
+            })
+            expiry = min(int(claims['exp']), int(time.time()) + OIDC_SESSION_SECONDS)
+            remaining = expiry - int(time.time())
+            if remaining <= 0 or not _entra_user(user, config):
+                transaction.set_rollback(True)
+                return denied
+            # The login signal writes last_login with update_fields. Zentral regenerates
+            # the remote user's unusable password in memory without persisting it here.
+            stamp = _stamp(user)
+            evidence_key = _entra_evidence_key(user, config)
+            request.session.flush()
+            login(request, user, backend=LOCAL_BACKEND)
+            request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
+                                              origin=config['origin'])
+            request.session.set_expiry(remaining)
+            request.session.save()
+            if not _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
+                                    evidence_key, remaining):
+                raise RuntimeError('Entra enrollment evidence was not confirmed')
     except Exception:
+        request.user = anonymous
         request.session.flush()
         return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
     return HttpResponseRedirect('/')

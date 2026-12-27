@@ -49,12 +49,6 @@ if ($Reason -eq 'simulated unknown') { throw 'Synthetic unknown outcome.' }
             Mock Assert-PrivateOperatorHttps {}
         }
 
-        It 'checks the local recovery form before bootstrap on Entra installs' {
-            $values.SANTA_PRIVATE_ENTRA = 'true'
-            $null = Invoke-PrivateVmOperatorSetup @arguments
-            Should -Invoke Assert-PrivateOperatorHttps -Times 1 -Exactly -ParameterFilter { $LocalRecovery }
-        }
-
         It 'uses the selected binding and reserves bootstrap once per immutable VM' {
             $result = Invoke-PrivateVmOperatorSetup @arguments
             $result.Binding | Should -BeExactly $bindingPath
@@ -62,7 +56,7 @@ if ($Reason -eq 'simulated unknown') { throw 'Synthetic unknown outcome.' }
             $result.Username | Should -BeExactly 'admin'
             $result.Email | Should -BeExactly 'admin@example.invalid'
             $result.Directory | Should -BeExactly (Join-Path $directory "operator-$instance-bootstrap")
-            Should -Invoke Assert-PrivateOperatorHttps -Times 1 -Exactly -ParameterFilter { $Origin.AbsoluteUri -ceq 'https://localhost:8000/' }
+            Should -Invoke Assert-PrivateOperatorHttps -Times 1 -Exactly -ParameterFilter { $Login.AbsoluteUri -ceq 'https://localhost:8000/accounts/login/?recovery=1' }
             Should -Invoke Invoke-PrivateAzd -Times 1 -Exactly -ParameterFilter {
                 ($Arguments -join ' ') -ceq 'env get-values --environment synthetic --output json' -and $Json
             }
@@ -84,6 +78,9 @@ if ($Reason -eq 'simulated unknown') { throw 'Synthetic unknown outcome.' }
             $arguments.Reason = 'Verified loss of second factor'
             $result = Invoke-PrivateVmOperatorSetup @arguments
             $result.Mode | Should -BeExactly 'recover'
+            Should -Invoke Assert-PrivateOperatorHttps -Times 2 -Exactly -ParameterFilter {
+                $Login.AbsoluteUri -ceq 'https://localhost:8000/accounts/login/?recovery=1'
+            }
             $result.Directory | Should -BeExactly (Join-Path $directory "operator-$instance-recover-reviewedsecond")
         }
 
