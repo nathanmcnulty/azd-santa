@@ -138,7 +138,9 @@ ownership plan. Revoke only
 the exact enrollment/token/certificate selected for this pilot, after confirming
 it is not shared. Verify server rule/configuration rollback and effective client
 state independently; do not assume that disabling sync removes previously
-downloaded rules. Preserve SANTA-002 and the broader live gates until proven.
+downloaded rules. SANTA-002 confirmed only baseline profile receipt on the
+Monitor pilot Mac. Revision transitions, provider qualification and broader
+live checks remain open.
 
 ## Offline planning helper
 
