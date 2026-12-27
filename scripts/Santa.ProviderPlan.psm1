@@ -27,41 +27,72 @@ function ConvertFrom-SantaPlanPlist {
     $reader = [Xml.XmlReader]::Create([IO.StringReader]::new($Text), $settings)
     $document = [Xml.XmlDocument]::new(); $document.XmlResolver = $null
     try { $document.Load($reader) } finally { $reader.Dispose() }
+    function Read-ContainerChildren($Node) {
+        foreach ($child in $Node.ChildNodes) {
+            if ($child.NodeType -eq [Xml.XmlNodeType]::Element) {
+                $child
+            } elseif ($child.NodeType -in @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA) -and
+                -not [string]::IsNullOrWhiteSpace($child.Value)) {
+                throw 'SantaPlan.MalformedContainer'
+            }
+        }
+    }
     function Read-Value($Node, [int]$Depth = 0) {
         if ($Depth -gt 32) { throw 'SantaPlan.ProfileTooDeep' }
+        if ($Node.NamespaceURI.Length -ne 0) { throw 'SantaPlan.UnsupportedPlistValue' }
         $children = @($Node.ChildNodes | Where-Object NodeType -eq ([Xml.XmlNodeType]::Element))
         switch -CaseSensitive ($Node.Name) {
             'dict' {
+                $children = @(Read-ContainerChildren $Node)
                 if ($children.Count % 2 -ne 0) { throw 'SantaPlan.MalformedDictionary' }
                 $result = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
                 for ($i = 0; $i -lt $children.Count; $i += 2) {
-                    if ($children[$i].Name -cne 'key' -or $result.ContainsKey($children[$i].InnerText)) { throw 'SantaPlan.DuplicateOrInvalidKey' }
-                    $result.Add($children[$i].InnerText, (Read-Value $children[$i + 1] ($Depth + 1)))
+                    $key = $children[$i]
+                    if ($key.NamespaceURI.Length -ne 0 -or -not [string]::Equals($key.Name, 'key', [StringComparison]::Ordinal) -or
+                        $key.SelectSingleNode('*') -or $result.ContainsKey($key.InnerText)) {
+                        throw 'SantaPlan.DuplicateOrInvalidKey'
+                    }
+                    $result.Add($key.InnerText, (Read-Value $children[$i + 1] ($Depth + 1)))
                 }
                 return ,$result
             }
-            'array' { $values = @($children | ForEach-Object { Read-Value $_ ($Depth + 1) }); return ,$values }
+            'array' {
+                $values = @(Read-ContainerChildren $Node | ForEach-Object { Read-Value $_ ($Depth + 1) })
+                return ,$values
+            }
             'string' { if ($children.Count) { throw 'SantaPlan.MalformedScalar' }; return [string]$Node.InnerText }
-            'integer' { if ($children.Count) { throw 'SantaPlan.MalformedScalar' }; return [long]::Parse($Node.InnerText, [Globalization.CultureInfo]::InvariantCulture) }
+            'integer' {
+                $integer = 0L
+                if ($children.Count -or -not [long]::TryParse($Node.InnerText, [Globalization.NumberStyles]::Integer,
+                        [Globalization.CultureInfo]::InvariantCulture, [ref]$integer)) { throw 'SantaPlan.MalformedScalar' }
+                return $integer
+            }
             'true' { if ($Node.InnerText.Trim() -or $children.Count) { throw 'SantaPlan.MalformedScalar' }; return $true }
             'false' { if ($Node.InnerText.Trim() -or $children.Count) { throw 'SantaPlan.MalformedScalar' }; return $false }
             default { throw 'SantaPlan.UnsupportedPlistValue' }
         }
     }
-    if ($document.DocumentElement.Name -cne 'plist') { throw 'SantaPlan.ProfileRequired' }
-    $rootNodes = @($document.DocumentElement.ChildNodes | Where-Object NodeType -eq ([Xml.XmlNodeType]::Element))
-    if ($rootNodes.Count -ne 1 -or $rootNodes[0].Name -cne 'dict') { throw 'SantaPlan.ProfileRequired' }
+    $root = $document.DocumentElement
+    if ($root.NamespaceURI.Length -ne 0 -or -not [string]::Equals($root.Name, 'plist', [StringComparison]::Ordinal)) {
+        throw 'SantaPlan.ProfileRequired'
+    }
+    $rootNodes = @(Read-ContainerChildren $root)
+    if ($rootNodes.Count -ne 1 -or -not [string]::Equals($rootNodes[0].Name, 'dict', [StringComparison]::Ordinal)) {
+        throw 'SantaPlan.ProfileRequired'
+    }
     return Read-Value $rootNodes[0]
 }
 
 function Get-SantaPlanPayload {
     param($Profile)
-    if (-not $Profile.ContainsKey('PayloadType') -or $Profile['PayloadType'] -cne 'Configuration' -or -not $Profile.ContainsKey('PayloadContent')) { throw 'SantaPlan.ConfigurationProfileRequired' }
+    if (-not $Profile.ContainsKey('PayloadType') -or $Profile['PayloadType'] -isnot [string] -or
+        -not [string]::Equals($Profile['PayloadType'], 'Configuration', [StringComparison]::Ordinal) -or -not $Profile.ContainsKey('PayloadContent')) { throw 'SantaPlan.ConfigurationProfileRequired' }
     if ($Profile['PayloadContent'] -isnot [array]) { throw 'SantaPlan.PayloadArrayRequired' }
     if ($Profile.ContainsKey('PayloadEnabled') -and ($Profile['PayloadEnabled'] -isnot [bool] -or -not $Profile['PayloadEnabled'])) { throw 'SantaPlan.DisabledProfileRejected' }
     $payloads = @($Profile['PayloadContent'])
     if ($payloads.Count -ne 1 -or $payloads[0] -isnot [Collections.Generic.Dictionary[string,object]] -or
-        -not $payloads[0].ContainsKey('PayloadType') -or $payloads[0]['PayloadType'] -cne 'com.northpolesec.santa') { throw 'SantaPlan.SingleSantaPayloadRequired' }
+        -not $payloads[0].ContainsKey('PayloadType') -or $payloads[0]['PayloadType'] -isnot [string] -or
+        -not [string]::Equals($payloads[0]['PayloadType'], 'com.northpolesec.santa', [StringComparison]::Ordinal)) { throw 'SantaPlan.SingleSantaPayloadRequired' }
     if ($payloads[0].ContainsKey('PayloadEnabled') -and ($payloads[0]['PayloadEnabled'] -isnot [bool] -or -not $payloads[0]['PayloadEnabled'])) { throw 'SantaPlan.DisabledProfileRejected' }
     return ,$payloads[0]
 }
@@ -201,6 +232,71 @@ function Assert-SantaBaselineSyncRemoval {
     } catch {
         if($_.Exception.Message -ceq 'SantaPlan.ExplicitSyncRemovalRequired') { throw 'SantaPlan.ExplicitSyncRemovalRequired' }
         throw 'SantaPlan.RemoteConfigurationRejected'
+    }
+}
+
+function Get-SantaWorkshopProfileInspection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $ProfilePath,
+        [Parameter(Mandatory)][string] $ExpectedTenantHost
+    )
+    try {
+        # Take only the nonsecret canonical tenant hostname, never a credential URL.
+        if ($ExpectedTenantHost -notmatch '\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workshop\.cloud\z') {
+            throw 'SantaWorkshop.TenantHostRequired'
+        }
+        $inputFile = Read-SantaPlanInput $ProfilePath
+        $payload = Get-SantaPlanPayload (ConvertFrom-SantaPlanPlist $inputFile.text)
+        if ($payload.ContainsKey('ClientMode') -and ($payload['ClientMode'] -isnot [long] -or $payload['ClientMode'] -ne 1)) {
+            throw 'SantaWorkshop.MonitorRequired'
+        }
+
+        $url = $payload['SyncBaseURL']
+        $hostPattern = [regex]::Escape($ExpectedTenantHost)
+        if ($url -isnot [string] -or $url -cnotmatch "\Ahttps://(?i:(?<certificate>mtls\.)?$hostPattern)/santa/?\z") {
+            throw 'SantaWorkshop.SyncTargetMismatch'
+        }
+        $certificateEndpoint = -not [string]::IsNullOrEmpty($Matches['certificate'])
+        $headers = $payload['SyncExtraHeaders']
+        $hasCertificateSettings = @($payload.Keys | Where-Object { $_ -clike 'ClientAuthCertificate*' }).Count -gt 0
+        if ($certificateEndpoint) {
+            if ($payload.ContainsKey('SyncExtraHeaders')) { throw 'SantaWorkshop.CertificateAndHeadersRequireReview' }
+            $authentication = 'certificate-channel-review-required'
+        } else {
+            if ($hasCertificateSettings -or $headers -isnot [Collections.Generic.Dictionary[string,object]] -or
+                $headers.Count -ne 1 -or -not $headers.ContainsKey('Authorization') -or
+                $headers['Authorization'] -isnot [string] -or $headers['Authorization'] -cnotmatch '\ABearer [!-~]+\z') {
+                throw 'SantaWorkshop.TokenEnvelopeRequiresReview'
+            }
+            $authentication = 'bearer-header-observed'
+        }
+        if ($payload.ContainsKey('SyncEnableProtoTransfer') -and $payload['SyncEnableProtoTransfer'] -isnot [bool]) {
+            throw 'SantaWorkshop.InvalidTransferSetting'
+        }
+        $transfer = if (-not $payload.ContainsKey('SyncEnableProtoTransfer')) { 'unspecified' }
+            elseif ($payload['SyncEnableProtoTransfer']) { 'binary' }
+            else { 'json' }
+        $known = [Collections.Generic.HashSet[string]]::new([string[]]@(
+            'PayloadType','PayloadVersion','PayloadUUID','PayloadIdentifier','PayloadDisplayName','PayloadDescription',
+            'PayloadOrganization','PayloadEnabled','ClientMode','SyncBaseURL','SyncExtraHeaders','SyncEnableProtoTransfer'
+        ), [StringComparer]::Ordinal)
+        $extra = @($payload.Keys | Where-Object { -not $known.Contains($_) }).Count
+        $lock = Get-Content -Raw -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'package/santa.lock.json') | ConvertFrom-Json
+        [pscustomobject]@{
+            state = 'review-required'
+            profileSha256 = $inputFile.sha256
+            pinnedClientVersion = $lock.package.packageVersion
+            expectedWorkshopTargetMatched = $true
+            clientMode = if ($payload.ContainsKey('ClientMode')) { 'monitor' } else { 'unspecified' }
+            authentication = $authentication
+            transferSetting = $transfer
+            additionalSettingCount = $extra
+            publicationAllowed = $false
+        }
+    } catch {
+        if ($_.Exception.Message -cmatch '\ASantaWorkshop\.[A-Za-z]+\z') { throw }
+        throw 'SantaWorkshop.ProfileUnreadableOrMalformed'
     }
 }
 

@@ -313,6 +313,14 @@ if ($StageOnly -or $GroupScoped) { Assert-SantaAssignmentCollection -Response $e
 $existingApps = @($existing.value)
 $file = $null
 $assignmentAction = 'uploaded'
+$app = $null
+if ($GroupScoped -and -not $StageOnly -and $existingApps.Count -eq 0) {
+    # Intune can omit a published macOS PKG from a display-name query.
+    # The stage receipt pins its ID and the checks below verify its content and ownership.
+    $app = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($staged.app.id)"
+    if ($app.id -ine $staged.app.id) { throw 'The exact staged Intune app is missing or has been replaced.' }
+    $existingApps = @($app)
+}
 if ($GroupScoped -and -not $StageOnly -and
     ($existingApps.Count -ne 1 -or $existingApps[0].id -ine $staged.app.id)) {
     throw 'The exact staged Intune app is missing or has been replaced.'
@@ -321,7 +329,9 @@ if ($existingApps.Count -gt 1) {
     throw "An app named '$displayName' already exists and is not an uncommitted template-owned object; refusing to overwrite or duplicate it."
 }
 if ($existingApps.Count -eq 1) {
-    $app = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($existingApps[0].id)"
+    if (-not $app) {
+        $app = Invoke-GraphJson -Method GET -Uri "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/$($existingApps[0].id)"
+    }
     if ($app.'@odata.type' -ne '#microsoft.graph.macOSPkgApp' -or $app.displayName -ne $displayName -or
         $app.notes -ne $ownershipMarker -or $app.owner -ne 'azd-santa' -or
         $app.primaryBundleId -ne $lock.package.bundleIdentifier -or $app.primaryBundleVersion -ne $lock.package.bundleShortVersion) {

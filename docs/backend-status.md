@@ -35,6 +35,9 @@ The evidence below includes the native pilot follow-up and the isolated Zentral 
 | Native Mac | Intune reported the app installed and all five Santa profiles succeeded for the pilot. The Monitor-mode Mac enrolled, synced and received a synthetic rule. A separate signed test executable ran before the fixture rule, was denied after sync, and ran after removal. The backend verified the committed rule, one matching blocked-event counter and an empty fixture ledger after rollback. The listener was stopped, deny-all was restored and the VM was deallocated. | Full installed payload evidence, event indexing and retention, credential rotation and recovery on the selected Mac |
 | Container Apps | Tracked comparison requirements | Equivalent full backend deployment, persistence/failure tests and measured cost comparison |
 
+Use the [offline backend cost worksheet](backend-cost-worksheet.md) to record
+monthly cost and operator effort under one shared scenario for #46.
+
 Detailed evidence: [private installation](private-vm-installation.md),
 [fresh hostname/TLS policy loop](fresh-https-qualification.md),
 [Azure-hostname certificate trials](azure-hostname-tls-qualification.md),

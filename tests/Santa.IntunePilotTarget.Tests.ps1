@@ -46,6 +46,13 @@ Describe 'Intune pilot exact target enumeration' {
         function Invoke-MgGraphRequest {
             param($Method, $Uri, $OutputType, $Body, $ContentType)
             $requests.Add($Uri)
+            if ($stateFailure -and $Uri -match '/deviceConfigurationStates\?') { throw $stateFailure }
+            if ($stateFailure -and $Uri -ceq '/beta/deviceManagement/reports/getConfigurationPoliciesReportForDevice') {
+                $Method | Should -BeExactly 'POST'
+                $OutputType | Should -BeExactly 'Json'
+                (ConvertFrom-Json $Body).filter | Should -BeExactly "(IntuneDeviceId eq '$deviceId') and (PolicyBaseTypeName eq 'Microsoft.Management.Services.Api.DeviceConfiguration')"
+                return $inline | ConvertTo-Json -Depth 8
+            }
             if ($publisherGraph -and $Uri -match '/(mobileApps|deviceConfigurations)(?:[/?]|$)') {
                 return & $publisherGraph $Method $Uri $Body
             }
@@ -71,6 +78,7 @@ Describe 'Intune pilot exact target enumeration' {
     }
 
     BeforeEach {
+        $stateFailure = $null
         $publisherGraph = $null
         $status | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $statusPath
         $requests = [System.Collections.Generic.List[string]]::new()
@@ -99,6 +107,85 @@ Describe 'Intune pilot exact target enumeration' {
         $deviceStates = [pscustomobject]@{ value = @() }
         $target = @{ TenantId = $status.tenantId; ExpectedAccount = $status.account; ExpectedDeviceName = $member.displayName }
         $publish = @{ PilotGroupId = $status.pilotGroup.id; ReceiptPath = $outputPath; Apply = $true; Confirm = $false }
+    }
+
+    It 'uses a complete device policy report only on explicit throttling for <Scenario>' -ForEach @(
+        @{ Scenario = 'fresh compliant'; Ready = $true }
+        @{ Scenario = 'mixed retries'; Reject = '*429 in message*' }
+        @{ Scenario = 'wrong code'; Reject = '*429 in message*' }
+        @{ Scenario = 'message only'; Reject = '*429 in message*' }
+        @{ Scenario = 'partial'; Reject = '*Incomplete device policy report*' }
+        @{ Scenario = 'string count'; Reject = '*Incomplete device policy report*' }
+        @{ Scenario = 'duplicate column'; Reject = '*Invalid device policy report column*' }
+        @{ Scenario = 'short row'; Reject = '*Malformed device policy report row*' }
+        @{ Scenario = 'wrong enrollment'; Reject = '*Invalid device policy status or enrollment*' }
+        @{ Scenario = 'string status'; Reject = '*Invalid device policy status or enrollment*' }
+        @{ Scenario = 'duplicate policy' }
+        @{ Scenario = 'missing policy' }
+        @{ Scenario = 'wrong name' }
+        @{ Scenario = 'unknown status' }
+        @{ Scenario = 'conflicting result' }
+        @{ Scenario = 'stale' }
+        @{ Scenario = 'overview error' }
+        @{ Scenario = 'legacy error' }
+    ) {
+        param($Scenario, $Reject, $Ready = $false)
+        $outputPath = Join-Path $TestDrive "inline-$Scenario.json"
+        $fixtures = (Get-Content -Raw $statusPath | ConvertFrom-Json -DateKind String).profiles
+        $deviceId = $managedDevices.value[0].id
+        $columns = 'PolicyName','PolicyId','DeviceName','IntuneDeviceId','PolicyStatus','ReportStatus','TemplateVersion','PspdpuLastModifiedTimeUtc'
+        $inline = @{
+            Schema = @($columns | ForEach-Object { @{ Column = $_ } })
+            TotalRowCount = 5
+            Values = @(foreach ($profile in $fixtures) {
+                foreach ($row in $profile.deviceStatuses) { $row.status = 'compliant' }
+                ,@($profile.displayName,$profile.objectId,$member.displayName,$deviceId,2,'Succeeded',0,'2026-09-21T19:00:00')
+            })
+        }
+        $cause = [Exception]::new('429 in message')
+        if ($Scenario -ne 'message only') {
+            $cause | Add-Member NoteProperty ResponseStatusCode ($Scenario -eq 'wrong code' ? 403 : 429)
+        }
+        $lastCause = $Scenario -eq 'mixed retries' ? [Exception]::new('unknown') : $cause
+        $stateFailure = [AggregateException]::new([Exception[]]@($cause,$cause,$cause,$lastCause))
+        switch ($Scenario) {
+            'partial' { $inline.TotalRowCount++ }
+            'string count' { $inline.TotalRowCount = '5' }
+            'duplicate column' { $inline.Schema[0].Column = 'PolicyId' }
+            'short row' { $inline.Values[0] = @(1) }
+            'wrong enrollment' { $inline.Values[0][3] = $member.id }
+            'string status' { $inline.Values[0][4] = '2' }
+            'duplicate policy' { $inline.Values += ,$inline.Values[0]; $inline.TotalRowCount++ }
+            'missing policy' { $inline.Values = $inline.Values[1..4]; $inline.TotalRowCount-- }
+            'wrong name' { $inline.Values[0][0] = 'Other' }
+            'unknown status' { $inline.Values[0][4] = 3 }
+            'conflicting result' { $inline.Values[0][5] = 'Error' }
+            'stale' { $fixtures[0].deviceStatuses[0].lastReportedDateTime = '2026-09-21T19:00:00Z' }
+            'overview error' { $fixtures[0].overview.errorCount = 1 }
+            'legacy error' { $fixtures[0].deviceStatuses[0].status = 'error' }
+        }
+        $publisherGraph = {
+            param($Method, $Uri, $Body)
+            $fixture = $fixtures | Where-Object { $Uri.Contains($_.objectId) }
+            if ($Uri -like '*/assignments?*') {
+                return [pscustomobject]@{ value = @(@{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $inputReceipt.pilotGroup.id } }) }
+            }
+            if ($Uri -like '*/deviceStatusOverview') { return $fixture.overview }
+            if ($Uri -like '*/deviceStatuses?*') { return [pscustomobject]@{ value = $fixture.deviceStatuses } }
+            return [pscustomobject]@{ id = $fixture.objectId; displayName = $fixture.displayName; description = $fixture.description; lastModifiedDateTime = $fixture.lastModifiedDateTime }
+        }
+        $collect = { & (Join-Path $pilot 'scripts/Get-SantaIntuneProfileStatus.ps1') @target -ReceiptPath $inputReceiptPath -OutputPath $outputPath }
+        if ($Reject) {
+            $collect | Should -Throw $Reject
+            $requests.Count | Should -Be ($Scenario -in 'wrong code','message only','mixed retries' ? 5 : 6)
+        } else {
+            $result = & $collect
+            $result.summary.deliveryReadiness | Should -Be $Ready
+            $result.summary.pilotDeviceConfigurationStateCount | Should -Be 0
+            $result.schemaVersion | Should -BeExactly '1.3'
+            $saved = Get-Content -Raw $outputPath | ConvertFrom-Json
+            (Test-SantaIntuneProfileReport -State $saved).deliveryReadiness | Should -Be $Ready
+        }
     }
 
     It '<Path> handles the exact target boundary for <Scenario>' -ForEach @(
@@ -554,6 +641,7 @@ Describe 'Intune pilot exact target enumeration' {
                 @{ Stage = 'published'; Scenario = 'stage'; Action = 'verified-unassigned' }
                 @{ Stage = 'published'; Scenario = 'stage-existing-session'; Action = 'verified-unassigned' }
                 @{ Stage = 'published'; Scenario = 'attach'; Action = 'assigned-staged' }
+                @{ Stage = 'published'; Scenario = 'attach from receipt ID'; Action = 'assigned-staged' }
                 @{ Stage = 'published'; Scenario = 'wrong staged group'; Failure = '*stage receipt does not match*' }
                 @{ Stage = 'published'; Scenario = 'missing staged app'; Failure = '*exact staged Intune app is missing*' }
                 @{ Stage = 'published'; Scenario = 'changed membership'; Failure = '*not the exact one-device*' }
@@ -573,7 +661,7 @@ Describe 'Intune pilot exact target enumeration' {
                 }
                 $staging = $Scenario -in @('stage','stage-existing-session','interrupted stage')
                 $verify = $Scenario -eq 'verify'
-                $deploy = $Scenario -in @('attach','wrong staged group','missing staged app','changed membership')
+                $deploy = $Scenario -in @('attach','attach from receipt ID','wrong staged group','missing staged app','changed membership')
                 $scoped = $staging -or $deploy -or $verify
                 $stagedPath = Join-Path $TestDrive 'stage-app.json'
                 if ($scoped) {
@@ -623,12 +711,13 @@ Describe 'Intune pilot exact target enumeration' {
                     switch -Regex ("$Method $Uri") {
                         '^GET .*/mobileApps\?' {
                             if ($Scenario -eq 'replaced bytes') { [IO.File]::WriteAllText($pkg, 'forged test package') }
-                            if ($Stage -eq 'new' -or $Scenario -eq 'missing staged app') { return [pscustomobject]@{ value = @() } }
+                            if ($Stage -eq 'new' -or $Scenario -in @('missing staged app','attach from receipt ID')) { return [pscustomobject]@{ value = @() } }
                             return [pscustomobject]@{ value = @($ownedApp) }
                         }
                         '^POST .*/mobileApps$' { $capture.app = ConvertFrom-Json $Body; return $ownedApp }
                         '^GET .*/mobileApps/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)$' {
                             if ($Scenario -eq 'changed membership') { $members.value = @() }
+                            if ($Scenario -eq 'missing staged app') { return $null }
                             return $ownedApp
                         }
                         '^GET .*/contentVersions$' {
@@ -648,7 +737,7 @@ Describe 'Intune pilot exact target enumeration' {
                         '^PATCH .*/mobileApps/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)$' { $ownedApp.committedContentVersion = '1'; return }
                         '^POST .*/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)/assignments$' { $capture.assigned = $true; return }
                         '^GET .*/(?:app|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa)/assignments$' {
-                            if (($Stage -eq 'uncommitted' -or $Scenario -eq 'attach') -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
+                            if (($Stage -eq 'uncommitted' -or $Scenario -in @('attach','attach from receipt ID')) -and $capture.assigned) { return [pscustomobject]@{ value = @($pilotAssignment) } }
                             return $page
                         }
                         default { throw "Unexpected request $Method $Uri" }

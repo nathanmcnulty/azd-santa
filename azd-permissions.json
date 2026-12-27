@@ -586,7 +586,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "4b661ac346ed16e305442330c0ee9ac7b6402c0f2a015135afbc7d49a406ac04",
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -605,7 +605,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "4b661ac346ed16e305442330c0ee9ac7b6402c0f2a015135afbc7d49a406ac04",
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -624,7 +624,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "4b661ac346ed16e305442330c0ee9ac7b6402c0f2a015135afbc7d49a406ac04",
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -643,7 +643,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "4b661ac346ed16e305442330c0ee9ac7b6402c0f2a015135afbc7d49a406ac04",
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
@@ -767,12 +767,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "Reads profile configuration and delivery status, including a read-only POST to getConfigurationPoliciesReportForDevice when deviceConfigurationStates returns HTTP 429. UseExistingSession checks the delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -790,7 +790,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -808,7 +808,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -826,7 +826,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "8f01642995869414d8c53a0649ac4459f88ac5ba08f32eaae249984c11ee2c80"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -843,7 +843,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "1d183be5d7a08d27e72c336203d531fdbf001506cecec7d91ee23bfa949229cd",
+          "sha256": "0782642ff714d16d270be515eedd103eb59bdd5e9bc67bd9bbaa460c6baf9e2d",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -869,7 +869,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "1d183be5d7a08d27e72c336203d531fdbf001506cecec7d91ee23bfa949229cd",
+          "sha256": "0782642ff714d16d270be515eedd103eb59bdd5e9bc67bd9bbaa460c6baf9e2d",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -895,7 +895,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "1d183be5d7a08d27e72c336203d531fdbf001506cecec7d91ee23bfa949229cd",
+          "sha256": "0782642ff714d16d270be515eedd103eb59bdd5e9bc67bd9bbaa460c6baf9e2d",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
