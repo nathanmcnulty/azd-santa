@@ -416,9 +416,9 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "da76fdb29c6d8923c7f71d5f423b9fe84ca96e8198454a8dde8ef20ae469bbb3" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "3f5cb4e1917123f2af598e88a62a00b9c41b8f3218f6c0e8578f4424e2df349a" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
-        { "path": "experiments/server/held_https_readiness.py", "sha256": "566c608869634be643d8e8597e729e4aa45f947b68913d8d3ace39b2729bdd93" },
+        { "path": "experiments/server/held_https_readiness.py", "sha256": "97ab973935a71d579b1f821a54ac9393038305e44eae1711fb6862d57c500d36" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
         { "path": "experiments/server/private_install.py", "sha256": "c54f31dc114ac81610dac0d8b15f7e6a6fbd4bc316179e24d3fe5ae3018ff706" },
         { "path": "experiments/server/private_install_transport.py", "sha256": "04d3c6e2df4034983ab63308531c094e017faad6b4d6328dc8cfad90b40bc7af" },
@@ -437,11 +437,12 @@
       "feature": "optional-held-certificate-trial",
       "defaultEnabled": false,
       "scope": "Selected owned VM and its existing NSG on the single host subnet",
-      "rationale": "The explicit issuance or renewal trial verifies the staged held-only service and its TCP cap, then attempts one ETag-bound temporary TCP443 opening to the selected private address. It saves the attempt and restores the original policy only from the exact temporary state. The launcher does not grant rights or run through the Intune lifecycle.",
+      "rationale": "The explicit issuance or renewal trial verifies the staged held-only service and its TCP cap, then attempts one ETag-bound temporary TCP443 opening to the selected private address. The separate restricted application window reuses these rights after issuance with one public IPv4 /32, a runtime-only guest override and the existing five-minute limit. Both paths save the attempt and restore the original policy only from the exact temporary state. The launcher does not grant rights or run through the Intune lifecycle.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/vm/Invoke-SantaRestrictedHttpsWindow.ps1", "sha256": "b88d378f3f0f7ef7d4f50bf9156d6c2a6c4bdf4a9b593b8c74c582db34dcd7c2" },
         { "path": "experiments/vm/Invoke-SantaHeldCertificateTrial.ps1", "sha256": "d8f6c0f834d60be9b18ae0aa8202f5f1eb844dae71ed76eb41517dd3ee570c50" },
-        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "3680b442d03d0bd148ca3b8039a9c446f358c2824988e9d37f85027d4ba00ec2" },
+        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "cd5202f45436ff91821b996cb6a892a6ebd3eaa2bacb8b2d8decff6f96760de1" },
         { "path": "experiments/server/certificate_ingress.py", "sha256": "44d505927d7c0789fe2e405de0712d6c4f954ca77f1fe96b85709c1ae31921d7" }
       ]
     },
@@ -458,7 +459,7 @@
       "evidenceState": "code",
       "evidence": [
         {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
-        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "da76fdb29c6d8923c7f71d5f423b9fe84ca96e8198454a8dde8ef20ae469bbb3"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "3f5cb4e1917123f2af598e88a62a00b9c41b8f3218f6c0e8578f4424e2df349a"},
         {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}
       ]
     },

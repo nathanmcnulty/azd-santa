@@ -129,7 +129,7 @@ function Assert-PrivateStatusBinding($Binding, [hashtable]$Target) {
     }
 }
 
-function Test-PrivateVmSavedEvidence([hashtable]$Values, [hashtable]$Target) {
+function Test-PrivateVmSavedEvidence([hashtable]$Values, [hashtable]$Target, [string]$ExpectedOrigin) {
     try {
         $directory = Get-PrivateEnvironmentDirectory $Target.EnvironmentName
         Assert-SantaStatusKeys $Values @('SANTA_OPERATOR_BINDING_PATH')
@@ -143,6 +143,7 @@ function Test-PrivateVmSavedEvidence([hashtable]$Values, [hashtable]$Target) {
         Assert-SantaPrivateDestination (Join-Path $directory ('status-path-check-' + [guid]::NewGuid().ToString('N')))
         $binding = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $path 4096)
         Assert-PrivateStatusBinding $binding $Target
+        if ($ExpectedOrigin -and $binding.Origin -cne $ExpectedOrigin) { return $false }
         $receipt = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $receiptPath 16384)
         Assert-SantaStatusKeys $receipt @('schemaVersion', 'scope', 'state', 'deploymentId', 'outputs') -Exact
         if ($receipt['schemaVersion'] -isnot [long] -or $receipt['schemaVersion'] -ne 1 -or
@@ -297,7 +298,7 @@ function Assert-PrivateOperatorHttps {
     } finally { $client.Dispose() }
 }
 
-function Get-PrivateHeldHttpsSelection([string]$EnvironmentName) {
+function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restricted) {
     $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $EnvironmentName, '--output', 'json') -Json
     if ($values['AZURE_ENV_NAME'] -cne $EnvironmentName -or $values['SANTA_PRIVATE_BACKEND_INSTALL'] -cne 'true' -or
         $values['SANTA_PRIVATE_HTTPS_ORIGIN'] -cne 'true') { throw 'Select the azd environment with the fresh HTTPS service staged.' }
@@ -305,6 +306,9 @@ function Get-PrivateHeldHttpsSelection([string]$EnvironmentName) {
     Assert-PrivateProvisionedVmOutputs $values $target
     $facts = Get-SantaHttpsEndpointFacts -TenantId $target.TenantId -SubscriptionId $target.SubscriptionId `
         -VmInstanceId $target.VmInstanceId -EnvironmentName $EnvironmentName
+    if ($Restricted -and -not (Test-PrivateVmSavedEvidence $values $target ("https://" + $facts.Fqdn))) {
+        throw 'The saved installation and operator binding must match the selected instance and HTTPS origin.'
+    }
     @{ Target = $target; Facts = $facts }
 }
 
@@ -363,6 +367,21 @@ function Invoke-PrivateVmHeldCertificateTrial {
     $output = ($selection.Facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory $Mode.ToLowerInvariant()
     if ($LASTEXITCODE -or -not $output) { throw "Certificate trial did not complete. Inspect the selected NSG and '$directory' before another action." }
     [pscustomobject]@{ AttemptDirectory = $directory; Certificate = ($output -join "`n") | ConvertFrom-Json }
+}
+
+function Invoke-PrivateVmRestrictedHttpsWindow {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+    param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
+        [Parameter(Mandatory)][ValidatePattern('^([0-9]{1,3}\.){3}[0-9]{1,3}/32$')][string]$SourceCidr)
+    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -Restricted
+    if (-not $PSCmdlet.ShouldProcess($selection.Facts.Fqdn, "Allow application TCP443 from $SourceCidr for up to five minutes")) { return }
+    $directory = Join-Path (Get-PrivateEnvironmentDirectory $EnvironmentName) ('restricted-' + [guid]::NewGuid().ToString('N'))
+    Assert-SantaPrivateDestination $directory
+    $null = [IO.Directory]::CreateDirectory($directory)
+    Write-Host "Restricted window evidence in '$directory'. Wait for the opening notice."
+    $PSNativeCommandUseErrorActionPreference = $false
+    ($selection.Facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory restricted $SourceCidr
+    if ($LASTEXITCODE) { throw "Restricted window uncertain. Inspect guest, NSG and '$directory' before retrying." }
 }
 
 function Invoke-PrivateVmOperatorSetup {
@@ -581,4 +600,4 @@ function Invoke-PrivateVmAzdHook {
     Write-Host 'Private backend initialized and binding recorded. Native HTTPS/browser/MFA acceptance remains pending.'
 }
 
-Export-ModuleMember -Function Get-PrivateVmStatus, Invoke-PrivateVmAzdHook, Invoke-PrivateVmOperatorSetup, Get-PrivateVmHeldHttpsReadiness, Invoke-PrivateVmHeldCertificateTrial
+Export-ModuleMember -Function Get-PrivateVmStatus, Invoke-PrivateVmAzdHook, Invoke-PrivateVmOperatorSetup, Get-PrivateVmHeldHttpsReadiness, Invoke-PrivateVmHeldCertificateTrial, Invoke-PrivateVmRestrictedHttpsWindow

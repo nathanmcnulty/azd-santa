@@ -100,7 +100,124 @@ class CertificateWindow(unittest.TestCase):
     def test_controller_compares_renewal_against_the_stored_certificate(self):
         self.exercise_controller('renew')
 
-    def exercise_controller(self, mode):
+    def test_restricted_window(self):
+        self.exercise_controller('restricted')
+        rule = self.calls[0][0]['properties']['securityRules'][0]
+        self.assertRegex(rule['name'], '^allow-santa-restricted-[a-f0-9]{32}$')
+        self.assertEqual(rule['properties'], dict(self.intent['temporary']['properties']['securityRules'][0]['properties'],
+                                                sourceAddressPrefix='1.1.1.1/32'))
+
+    def test_restricted_source_and_static_certificate(self):
+        for bad in (None, '', '*', '0.0.0.0/0', '1.1.1.1', '1.1.1.0/24', '10.0.0.1/32',
+                    '127.0.0.1/32', '100.64.0.1/32', '224.1.2.3/32', '::1/128', '192.0.2.1/32'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                readiness.public_source(bad)
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.10.0.4')
+        apps = readiness.application_config(request)['apps']
+        host = self.selected['Fqdn']
+        server = apps['http']['servers']['https']
+        self.assertEqual(server['listen'], ['10.10.0.4:443'])
+        self.assertEqual(server['routes'][0]['match'], [{'host': [host], 'remote_ip': {'ranges': ['1.1.1.1/32']}}])
+        self.assertEqual(server['routes'][0]['handle'][-1]['upstreams'], [{'dial': '127.0.0.1:8000'}])
+        self.assertTrue(server['automatic_https']['disable_certificates'])
+        self.assertNotIn('automation', apps['tls'])
+        certificate = Path(apps['tls']['certificates']['load_files'][0]['certificate'])
+        self.assertEqual(certificate.parts[-2:], (host, host + '.crt'))
+        with patch.object(readiness, 'stored_certificate'), patch.object(readiness, 'command', return_value='DNS:wrong'):
+            with self.assertRaisesRegex(ValueError, 'issued hostname'):
+                readiness.stage_window(request)
+
+    def test_restricted_preflight_rejects_replacement_vm_and_empty_store(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
+             patch.object(trial.arm, 'cached_cli', return_value=dict(tenant=self.selected['TenantId'],
+                 subscription=self.selected['SubscriptionId'], accessToken='fixture')), \
+             patch.object(trial.arm, 'https', return_value={'properties': {'vmId': 'replacement'}}), \
+             patch.object(trial.arm, 'bounded_cli') as guest:
+            with self.assertRaisesRegex(ValueError, 'instance changed'):
+                trial.run(self.selected, Path(folder), 'restricted', '1.1.1.1/32')
+            guest.assert_not_called()
+        with patch.object(readiness, 'observe', return_value={'acme_empty': True}), \
+             patch.object(readiness, 'command') as command:
+            with self.assertRaisesRegex(ValueError, 'issued certificate'):
+                readiness.trial_guest(dict(facts=self.selected, mode='restricted', action='start'))
+            command.assert_not_called()
+
+    def test_runtime_override_cleanup_and_held_recheck(self):
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.10.0.4')
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'unit.d'
+            paths = (base / 'window.json', base / 'window.conf')
+            unit = dict(RuntimeMaxUSec='5min', ActiveState='inactive', UnitFileState='disabled')
+            with patch.object(readiness, 'window_paths', return_value=paths), patch.object(readiness, 'stored_certificate'), \
+                 patch.object(readiness, 'command', return_value='DNS:' + self.selected['Fqdn']) as command, \
+                 patch.object(readiness.subprocess, 'run') as access, \
+                 patch.object(readiness, 'unit_properties', return_value=unit), patch.object(readiness, 'observe') as check:
+                readiness.stage_window(request)
+                access.assert_called_once()
+                self.assertEqual(access.call_args.args[0][-1], str(paths[0]))
+                for key, value in dict(user='azd-santa-https', group='azd-santa-https', extra_groups=[], check=True).items():
+                    self.assertEqual(access.call_args.kwargs[key], value)
+                self.assertIn(str(paths[0]), paths[1].read_text())
+                self.assertNotIn('RuntimeMaxSec', paths[1].read_text())
+                readiness.close_window(request)
+                command.assert_any_call('/usr/bin/systemctl', 'stop', readiness.HELD_UNIT)
+                check.assert_called_once_with(request)
+                self.assertFalse(base.exists())
+
+    def test_unreadable_config_fails_before_installing_override(self):
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.10.0.4')
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'unit.d'
+            paths = (base / 'window.json', base / 'window.conf')
+            denied = readiness.subprocess.CalledProcessError(1, 'read config')
+            with patch.object(readiness, 'window_paths', return_value=paths), patch.object(readiness, 'stored_certificate'), \
+                 patch.object(readiness, 'command', return_value='DNS:' + self.selected['Fqdn']), \
+                 patch.object(readiness.subprocess, 'run', side_effect=denied), self.assertRaises(type(denied)):
+                readiness.stage_window(request)
+            self.assertFalse(paths[1].exists())
+
+    def test_second_override_survives_cleanup_and_reload_without_success(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'unit.d'
+            base.mkdir()
+            config, override, other = (base / name for name in ('window.json', 'window.conf', 'other.conf'))
+            config.touch()
+            override.touch()
+            other.write_text('unrelated')
+            with patch.object(readiness, 'window_paths', return_value=(config, override)), \
+                 patch.object(readiness, 'command') as command, patch.object(readiness, 'observe') as check:
+                with self.assertRaises(OSError):
+                    readiness.close_window({})
+                self.assertEqual(command.call_args_list, [
+                    unittest.mock.call('/usr/bin/systemctl', 'stop', readiness.HELD_UNIT),
+                    unittest.mock.call('/usr/bin/systemctl', 'daemon-reload')])
+                check.assert_not_called()
+            self.assertEqual(list(base.iterdir()), [other])
+            self.assertEqual(other.read_text(), 'unrelated')
+
+    def test_regular_window_has_fresh_restore_budget_after_full_sleep(self):
+        now = 1000
+        sleeps = []
+        def advance(seconds):
+            nonlocal now
+            sleeps.append(seconds)
+            now += seconds
+            if len(sleeps) == 1:
+                # Wake late, well beyond the 45-second opening budget.
+                now += 1
+                self.view['properties']['provisioningState'] = 'Updating'
+            else:
+                self.view['properties']['provisioningState'] = 'Succeeded'
+        with patch.object(trial.time, 'monotonic', side_effect=lambda: now):
+            self.exercise_controller('restricted', sleep=advance)
+        self.assertEqual(sleeps, [240, 2, 2])
+        self.assertEqual(self.calls[-1][0], self.intent['original'])
+
+    def test_interrupted_restricted_put_can_take_effect_after_original_readback(self):
+        self.exercise_controller('restricted', interrupt_put=True)
+
+    def exercise_controller(self, mode, *, interrupt_put=False, sleep=None):
+        pending = []
         history = []
         selected = self.selected
         previous = {'certificate_sha256': 'a' * 64, 'certificate_expires_utc': '2030-01-02T00:00:00+00:00'}
@@ -120,7 +237,10 @@ class CertificateWindow(unittest.TestCase):
             return dict(value=[dict(code='ComponentStatus/StdOut/succeeded', message=f'SANTA_HELD_READY:{proof}\n{nonce}')])
         def write(request, **kwargs):
             body = json.loads(request.data)
-            history.append('open' if body == self.intent['temporary'] else 'restore')
+            history.append('restore' if body == self.intent['original'] else 'open')
+            if interrupt_put:
+                pending.append((self.intent['resource_id'], body, request.get_header('If-match')))
+                raise KeyboardInterrupt
             self.put(self.intent['resource_id'], body, request.get_header('If-match'))
             return unittest.mock.MagicMock(**{'__enter__.return_value.status': 202})
         def observe(*args):
@@ -130,7 +250,30 @@ class CertificateWindow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
              patch.object(trial.arm, 'cached_cli', return_value=credentials), patch.object(trial.arm, 'https', side_effect=read), \
              patch.object(trial.arm, 'bounded_cli', side_effect=guest), patch.object(trial.probe, 'observe', side_effect=observe), \
-             patch.object(ingress.time, 'sleep'), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+             patch.object(ingress.time, 'sleep', side_effect=sleep), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+            if interrupt_put:
+                with self.assertRaisesRegex(ValueError, 'Opening outcome is uncertain'):
+                    trial.run(selected, Path(folder), mode, '1.1.1.1/32')
+                self.assertEqual(history, ['start', 'open', 'stop'])
+                outcome = json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())
+                self.assertTrue(outcome['original_observed'])
+                self.assertFalse(outcome['verified_closed'])
+                self.assertIsNone(outcome['opening_http_status'])
+                self.assertTrue((Path(folder) / 'guest-stop.json').is_file())
+                # Only now does the simulated provider apply the outstanding PUT.
+                self.put(*pending.pop())
+                intent = json.loads((Path(folder) / 'ingress-intent.json').read_bytes())
+                self.assertEqual(self.calls, [(intent['temporary'], intent['opening_etag'])])
+                return
+            if mode == 'restricted':
+                if sleep is None:
+                    with patch.object(trial.time, 'sleep', side_effect=[KeyboardInterrupt, None]), self.assertRaises(KeyboardInterrupt):
+                        trial.run(selected, Path(folder), mode, '1.1.1.1/32')
+                else:
+                    trial.run(selected, Path(folder), mode, '1.1.1.1/32')
+                self.assertEqual(history, ['start', 'open', 'restore', 'stop'])
+                self.assertTrue(json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())['verified_closed'])
+                return
             result = trial.run(selected, Path(folder), mode)
             expected = {'http_status': 503}
             if mode == 'renew':
