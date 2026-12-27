@@ -82,6 +82,8 @@ class Staging(unittest.TestCase):
         if args[3:5] == ['image', 'inspect']:
             labels = {'org.opencontainers.image.revision': runtime.COMMIT, 'io.azd-santa.variant': 'core-experiment'}
             output = json.dumps([{'Id': self.image, 'Config': {'Labels': {} if self.failure == 'image-label' else labels}}])
+        elif self.failure == 'entra-import' and 'jwt.PyJWK.from_dict' in args[-1]:
+            status = 1
         elif args[-1] == '--help':
             output = '--env' if self.failure == 'compose-capability' else '--env-from-file'
         elif args[3] == 'ps' and self.failure == 'namespace':
@@ -166,6 +168,7 @@ class Staging(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             result = self.run_stage()
         self.assertFalse(result['listener_started'])
+        self.assertFalse(any('oauthlib' in args[-1] for args in self.calls))
         owners = [args for args in self.calls if '--env-from-file' in args]
         self.assertEqual(len(owners), 1)
         owner = owners[0]
@@ -223,6 +226,21 @@ class Staging(unittest.TestCase):
             'AZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=33333333-3333-4333-8333-333333333333\n'
             'AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret\n')
         return path
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Entra staging requires POSIX mode and group semantics')
+    def test_missing_entra_import_stops_before_dependency_creation(self):
+        self.failure = 'entra-import'
+        info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        with patch.object(entra_runtime.os, 'fstat', return_value=info):
+            with self.assertRaisesRegex(RuntimeError, 'image-body'):
+                self.run_stage(https_origin=origin, entra_env=self.entra_input())
+        probe = self.calls[-1]
+        self.assertEqual(probe[probe.index('--network') + 1], 'none')
+        for symbol in ('requests', 'WebApplicationClient', 'OAuth2Error', 'RS256'):
+            self.assertIn(symbol, probe[-1])
+        self.assertFalse(any('create' in args or 'up' in args for args in self.calls))
+        self.assertFalse((self.destination / 'stage-receipt.json').exists())
 
     @unittest.skipUnless(sys.platform == 'linux', 'Entra staging tests require POSIX mode and group semantics')
     def test_entra_fresh_staging_creates_stopped_apps_after_credential_free_jobs(self):

@@ -258,6 +258,24 @@ class Entra(SimpleTestCase):
             self.assertEqual(policy.RequireOperatorMFA(downstream)(
                 self.request('/santa/sync/synthetic')).content, b'downstream')
 
+    @override_settings(AZD_SANTA_ENTRA=CONFIG, ALLOWED_HOSTS=[ORIGIN.removeprefix("https://")])
+    def test_authenticated_login_with_next_passes_through_without_new_flow(self):
+        self.session['_auth_user_backend'] = policy.LOCAL_BACKEND
+        self.session[policy.OIDC_PROOF] = dict(policy._stamp(self.user), expires=time.time() + 60,
+                                               client=CLIENT, origin=ORIGIN)
+        request = self.request('/accounts/login/?next=/', user=self.user)
+        self.assertTrue(policy._entra_session(request, CONFIG))
+        downstream = Mock(return_value=HttpResponse('login view'))
+        with patch.object(policy, 'check_security_store'), patch.object(policy, '_entra_start') as start:
+            response = policy.RequireOperatorMFA(downstream)(request)
+        downstream.assert_called_once_with(request)
+        start.assert_not_called()
+        self.assertIs(response, downstream.return_value)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('Location', response)
+        self.assertNotIn(policy.OIDC_FLOW, self.session)
+        self.assertTrue(policy._entra_session(request, CONFIG))
+
     def test_failed_returning_login_does_not_refresh_enrollment_evidence(self):
         from django.contrib.auth.signals import user_logged_in
 

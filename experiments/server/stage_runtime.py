@@ -196,6 +196,12 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     from runtime_service import WORKER_HASHES
     for file, digest in WORKER_HASHES.items():
         probe += f"; assert hashlib.sha256(Path('/zentral/server/{file}').read_bytes()).hexdigest()=={digest!r}"
+    if entra is not None:
+        probe += ("; import requests, jwt; from oauthlib.oauth2 import WebApplicationClient, OAuth2Error"
+                  "; from jwt.algorithms import get_default_algorithms"
+                  "; client = WebApplicationClient('probe')"
+                  "; assert client.create_code_challenge(client.create_code_verifier(64), 'S256')"
+                  "; assert callable(jwt.PyJWK.from_dict) and 'RS256' in get_default_algorithms()")
     run('image-body', DOCKER + ['run', '--rm', '--network', 'none', '--pull', 'never', '--entrypoint', 'python', image_id, '-I', '-c', probe])
     run('compose-config', compose + ['config', '--quiet'])
     run('dependency-pull', compose + ['pull', '--policy', 'missing', 'db', 'redis', 'rabbitmq', 'elastic'], timeout=300)

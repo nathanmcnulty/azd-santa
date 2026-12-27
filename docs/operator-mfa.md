@@ -64,8 +64,10 @@ private setup-link delivery flow remain separate implementation work.
 ## Entra operator onboarding
 
 Local MFA remains the default. The optional VM installer does not configure
-Entra through `azd`. This candidate requires separate fresh staging with a
-selected HTTPS origin and a single-tenant Microsoft Entra web application.
+Entra through `azd`. This candidate supports only a **fresh, separate private
+deployment** with a selected HTTPS origin and a single-tenant Microsoft Entra
+web application. In-place conversion or rebinding of a populated runtime is
+unsupported.
 Use a disposable user only in a separately approved lab rehearsal.
 The Entra app requires a **Web** redirect URI of
 `https://<selected-host>/accounts/entra/callback/`, a confidential client secret,
@@ -105,8 +107,19 @@ helpers in the root-owned qualification bundle. Use this entry point for
 Entra runtime installation. On startup and restart, it verifies the root-owned
 mode-0440 credential and bound hash, and checks the declared and actual
 supplemental groups of the exact container generation before starting the
-application. Use the existing bounded HTTPS setup for the selected runtime. Open
-`/accounts/login/` on that origin to sign in. Successful sign-in creates an
+application. Use the existing bounded HTTPS setup for the selected runtime.
+
+**Decide on local recovery before the first Entra sign-in.**
+
+- If local recovery is required, [bootstrap the local operator](operator-recovery.md)
+  **before the first Entra login**. Complete MFA enrollment and verify local
+  sign-in at `/accounts/login/?recovery=1`, then sign out. Bootstrap requires
+  zero human accounts, including inactive and remote accounts. The first
+  successful Entra login creates a remote human account and closes bootstrap.
+- For a disposable Entra-only lab, skip local setup. Loss of Entra access
+  means discarding the lab. The recovery URL cannot create a local operator.
+
+Open `/accounts/login/` on the selected origin. Successful Entra sign-in creates an
 operator record named `entra-<tenant UUID>-<user object UUID>` with an unusable
 password and a record address of that name followed by `@example.invalid`.
 The `Santa.Operator` role and exact object ID together authorize the one
@@ -121,21 +134,17 @@ selected runtime before enrollment. The worker checks a short-lived record in
 the same guarded security store before it can create the Monitor enrollment.
 The existing deployment binding and encrypted recipient checks still apply.
 
-For recovery, `/accounts/login/?recovery=1` opens the local password and MFA
-form. Keep the tested local recovery path available during migration. For
-rollback, quiesce the private runtime and use the previously validated
-local-only generation, or rebuild the runtime binding without the four Entra
-settings and recreate the web container. Do not edit a running generation's
-bound files in place. Verify local MFA, session rejection for the remote
-identity, and device-sync behavior before reopening the bounded listener.
-The pinned physical backup and restore workflow uses the previously qualified
-local-only generation and its exact control files. Use a separate fresh
-runtime for this Entra pilot until the added credential configuration has its
-own backup and restore qualification.
+For rollback, close access to the Entra deployment. Return only to a separate,
+previously qualified local-MFA runtime, or discard the disposable lab. Verify
+local MFA and device sync on the prior runtime before reopening access. The
+pinned physical backup and restore procedure covers only the qualified local
+generation and its exact control files. Entra restore remains unqualified.
 
-Revoke the rehearsal secret and remove the disposable assignment, enterprise
-application, registration, and user once verification is complete. Confirm
-absence and remove owner-private rehearsal files.
+Limit cleanup to resources created exclusively for the approved rehearsal.
+Revoke the disposable credential and assignment, remove lab-only application
+objects and private rehearsal files, and verify cleanup. Preserve existing
+operators and shared directory objects. Never delete an operator to reopen
+bootstrap.
 
 Recovery ciphertext custody is separate from this browser flow. For a
 synthetic rehearsal, use a disposable recovery recipient and deliver its
