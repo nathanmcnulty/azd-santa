@@ -835,7 +835,7 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "2b6f463da3bcb149da6baf10959d03bb39bae79c517860881252054f2968c6f5",
+          "sha256": "61159918e961850a6596724a43e93f53cd8208473a8dc6bbcf6d4eaf7ee368c9",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
@@ -843,7 +843,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "0782642ff714d16d270be515eedd103eb59bdd5e9bc67bd9bbaa460c6baf9e2d",
+          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -861,7 +861,7 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "2b6f463da3bcb149da6baf10959d03bb39bae79c517860881252054f2968c6f5",
+          "sha256": "61159918e961850a6596724a43e93f53cd8208473a8dc6bbcf6d4eaf7ee368c9",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
@@ -869,7 +869,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "0782642ff714d16d270be515eedd103eb59bdd5e9bc67bd9bbaa460c6baf9e2d",
+          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -887,7 +887,7 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "2b6f463da3bcb149da6baf10959d03bb39bae79c517860881252054f2968c6f5",
+          "sha256": "61159918e961850a6596724a43e93f53cd8208473a8dc6bbcf6d4eaf7ee368c9",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
@@ -895,7 +895,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "0782642ff714d16d270be515eedd103eb59bdd5e9bc67bd9bbaa460c6baf9e2d",
+          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],

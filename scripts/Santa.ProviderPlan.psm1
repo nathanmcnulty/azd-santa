@@ -100,7 +100,8 @@ function Get-SantaPlanPayload {
 function ConvertTo-SantaPlanCanonicalValue {
     param($Value)
     if ($Value -is [Collections.IDictionary] -or $Value -is [Collections.Generic.Dictionary[string,object]]) {
-        $result = [ordered]@{}; $keys = [string[]]@($Value.Keys); [Array]::Sort($keys, [StringComparer]::Ordinal)
+        $result = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
+        $keys = [string[]]@($Value.Keys); [Array]::Sort($keys, [StringComparer]::Ordinal)
         foreach ($key in $keys) { $result[$key] = ConvertTo-SantaPlanCanonicalValue $Value[$key] }
         return $result
     }

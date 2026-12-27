@@ -1,15 +1,14 @@
 # Publishing the owned Santa sync profile
 
 `scripts/Invoke-SantaIntuneSyncProfile.ps1` defaults to `-Action Disabled` and
-makes no requests. `Inspect`, `Apply`, `Restore`, and `Observe` use an already authenticated
-Microsoft Graph delegated context; this command never signs in or requests consent.
-Use PowerShell 7.6 and Microsoft.Graph.Authentication in a dedicated process with
-no concurrent Graph work. Inspect and Observe leave SDK request settings unchanged.
-For Apply and Restore, prefer setting `Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30`
-before connecting because changing settings after connection can break authenticated
-GETs. The publisher changes settings only when needed, verifies zero retries and
-a 30-second timeout with `Get-MgRequestContext` before writing, and restores
-settings only if it changed them. Install/import the SDK separately if unavailable.
+makes no requests. Other actions use an existing delegated Graph session without
+sign-in or consent prompts. `Inspect` and `Observe` leave request settings unchanged.
+For `Apply` and `Restore`, use a fresh, dedicated PowerShell 7.6 process. Run
+`Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30` immediately after the approved
+`Connect-MgGraph` sign-in, before any Graph request, including `/me`.
+Microsoft.Graph.Authentication 2.41.2 reset settings at sign-in, and changing
+them after the first request broke authentication. The publisher verifies both
+settings before writing and restores them only if it changed them.
 
 Supply the exact expected tenant/account, static pilot group ID/name, Entra device
 **object ID and deviceId**/name, existing configuration object ID, and original

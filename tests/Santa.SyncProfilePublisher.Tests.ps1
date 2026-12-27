@@ -159,6 +159,27 @@ Describe 'Single owned sync profile publisher (offline)' {
         (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'payload-readback-verified'
         $script:patches|Should -Be 2
     }
+    It 'preserves case-distinct keys and scalar types in canonical JSON' {
+        $json=& (Get-Module Santa.SyncProfilePublisher) {
+            Sync-Json (Sync-Parse '<plist version="1.0"><dict><key>a</key><string>1</string><key>A</key><integer>1</integer><key>b</key><true/></dict></plist>')
+        }
+        $json|Should -BeExactly '{"A":1,"a":"1","b":true}'
+    }
+    It 'restores a hash-matched backup with reordered dictionary entries' {
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $path=$script:params.CheckpointPath
+        $backup=$path+'.original.mobileconfig'
+        $mode='<key>ClientMode</key><integer>1</integer>'
+        $silent='<key>EnableSilentMode</key><false/>'
+        $reordered=$script:remoteText.Replace($mode+$silent,$silent+$mode)
+        $reordered|Should -Not -BeExactly $script:remoteText
+        [IO.File]::WriteAllText($backup,$reordered)
+        $intent=Get-Content $path -Raw|ConvertFrom-Json
+        $intent.previousProfileSha256=(Get-FileHash $backup).Hash.ToLowerInvariant()
+        $intent|ConvertTo-Json -Depth 10|Set-Content $path
+        $script:params.Action='Restore'
+        (Invoke-SantaIntuneSyncProfile @script:params).profileSha256|Should -BeExactly $intent.previousProfileSha256
+    }
     It 'rejects Restore on <_>' -ForEach @('backupHash','mode','metadata','credential','liveDrift','scope','ownership','target') {
         $null=Invoke-SantaIntuneSyncProfile @script:params
         $path=$script:params.CheckpointPath

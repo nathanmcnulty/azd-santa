@@ -159,9 +159,8 @@ function Get-SyncRestoreProfile($Current,$Intent,[string]$Path) {
         $headers['Zentral-Authorization'] -is [string] -and $headers['Zentral-Authorization'] -cmatch '\ABearer [A-Za-z0-9]{64}\z')
     $null=$active.Remove('SyncBaseURL')
     $null=$active.Remove('SyncExtraHeaders')
-    # Apply appends the two keys, preserving the order of every other plist entry.
-    Assert-Sync ([string]::Equals((ConvertTo-Json $live -Depth 40 -Compress),
-        (ConvertTo-Json $profile -Depth 40 -Compress),[StringComparison]::Ordinal))
+    # Both byte hashes are pinned above. Ignore dictionary order but preserve array order, case and types.
+    Assert-Sync ([string]::Equals((Sync-Json $live),(Sync-Json $profile),[StringComparison]::Ordinal))
     [pscustomobject]@{payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original.text));hash=$original.sha256}
 }
 function Write-SyncRecord([string]$Path,$Value) {
