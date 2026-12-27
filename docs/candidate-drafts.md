@@ -103,6 +103,11 @@ keys, validates the 1.1 schema and requires the exact canonical encoding. It
 returns the recomputed `candidateId` and `outputDigest` when both match the
 embedded values. A failure raises a terminating error.
 
+Even without evidence, observation times must be ordered and no later than
+evaluation. A single event has identical first and last times. Device count
+cannot exceed event count, which is capped at 256. Review expiry must fall
+after evaluation and within 30 days of it.
+
 By default this checks internal consistency only. Anyone who can edit the
 draft can recompute both hashes. To also check reproducibility against the
 private normalized input, supply the event array used for generation.
@@ -119,6 +124,25 @@ match, including the evidence digest, observation times and counts, adds
 projection only. It establishes no independent provenance, current validity,
 human approval, counterfactual result, publication authority, delivery or active
 rule status.
+
+## Review a current draft
+
+For a draft in its review window, run the checker with its private evidence.
+
+```powershell
+./scripts/Test-SantaRuleCandidate.ps1 -InputPath ./out/candidate.json `
+  -EvidencePath ./tests/fixtures/candidates/events.json -ForReview
+```
+
+`-ForReview` requires `-EvidencePath`. After exact replay, the current UTC time
+must be at or after `evaluationTime` and strictly before `reviewExpiresAt`.
+Omit `-ForReview` for historical replay, including the dated example above
+once it expires.
+
+The result adds the proposed policy and binary SHA-256, evidence digest,
+event and device counts, first and last observation times, review expiry and
+outstanding risk flags to the verified identity and replay result. This summary
+grants no approval and publishes nothing.
 
 ## Review, conflicts and publication gates
 
