@@ -1,14 +1,21 @@
 #Requires -Version 7.6
 Set-StrictMode -Version Latest
 
-function Read-SantaPlanInput {
-    param([string] $Path)
+function Resolve-SantaPlanPath {
+    param([string] $Path, [switch] $NewFile)
     if (-not $Path -or $Path -match '^[a-zA-Z]+:' -and $Path -notmatch '^[a-zA-Z]:[\\/]' -or $Path.StartsWith('\\') -or $Path.StartsWith('//')) { throw 'SantaPlan.LocalInputRequired' }
     $full = [IO.Path]::GetFullPath($Path)
-    if (-not [IO.File]::Exists($full)) { throw 'SantaPlan.InputUnavailable' }
-    for ($cursor = $full; $cursor; $cursor = [IO.Path]::GetDirectoryName($cursor)) {
+    if (-not $NewFile -and -not [IO.File]::Exists($full)) { throw 'SantaPlan.InputUnavailable' }
+    $cursor = if ($NewFile) { [IO.Path]::GetDirectoryName($full) } else { $full }
+    for (; $cursor; $cursor = [IO.Path]::GetDirectoryName($cursor)) {
         if ([IO.File]::GetAttributes($cursor) -band [IO.FileAttributes]::ReparsePoint) { throw 'SantaPlan.ReparseInputRejected' }
     }
+    return $full
+}
+
+function Read-SantaPlanInput {
+    param([string] $Path)
+    $full = Resolve-SantaPlanPath $Path
     $stream = [IO.File]::Open($full, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
         if ($stream.Length -gt 1MB) { throw 'SantaPlan.InputTooLarge' }
@@ -119,8 +126,12 @@ function Get-SantaProviderProfilePlan {
         [string] $OwnedReceiptPath,
         [string] $ExpectedTenantId,
         [string] $ExpectedGroupId,
-        [string] $ExpectedConfigurationObjectId
+        [string] $ExpectedConfigurationObjectId,
+        [switch] $PrepareZentralReview,
+        [string] $ExpectedSyncOrigin
     )
+    if ($PSBoundParameters.ContainsKey('ExpectedSyncOrigin') -and -not $PrepareZentralReview) { throw 'SantaPlan.UnexpectedSyncOrigin' }
+    if ($PrepareZentralReview -and -not $EnablePlanning) { throw 'SantaPlan.EnablePlanningRequired' }
     if (-not $EnablePlanning) {
         return [pscustomobject]@{ schemaVersion = '1.0'; state = 'disabled'; syncEnabled = $false; publicationAllowed = $false }
     }
@@ -131,13 +142,32 @@ function Get-SantaProviderProfilePlan {
             if (-not [guid]::TryParse($id, [ref]$parsed) -or $parsed -eq [guid]::Empty) { throw 'SantaPlan.ExactTargetRequired' }
         }
         $providerInput = Read-SantaPlanInput $ProviderProfilePath
-        $qualificationInput = Read-SantaPlanInput $QualificationPath
         $receiptInput = Read-SantaPlanInput $OwnedReceiptPath
         $reviewInput = Read-SantaPlanInput $ReviewEvidencePath
+        $lock = Get-Content -LiteralPath (Join-Path $root 'package/santa.lock.json') -Raw | ConvertFrom-Json
+        $baselineInput = Read-SantaPlanInput (Join-Path $root 'profiles/generated/40-configuration.mobileconfig')
+        if ($PrepareZentralReview) {
+            $outputPath = Resolve-SantaPlanPath $QualificationPath -NewFile
+            if ([string]::IsNullOrWhiteSpace($reviewInput.text) -or $reviewInput.sha256 -in @($providerInput.sha256, $receiptInput.sha256, $baselineInput.sha256)) {
+                throw 'SantaPlan.ReviewEvidenceRequired'
+            }
+            $pin = Get-Content -LiteralPath (Join-Path $root 'experiments/server/zentral-source.lock.json') -Raw | ConvertFrom-Json
+            $json = [ordered]@{
+                schemaVersion = '1.0'; clientVersion = $lock.package.packageVersion; clientSourceCommit = $lock.release.sourceCommit
+                providerRevision = $pin.commit; protocol = 'public-v1-json'; authMode = 'header-token'
+                authHeaderName = 'Zentral-Authorization'; secretReferenceId = 'zentral-enrollment'
+                profileSha256 = $providerInput.sha256; baselineSha256 = $baselineInput.sha256
+                reviewEvidenceSha256 = $reviewInput.sha256; evidenceKind = 'offline-source-review'
+                configurationDisposition = 'replace-owned-preserve-baseline'
+            } | ConvertTo-Json
+            $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+            $qualificationInput = @{ text = $json; sha256 = [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes)) }
+        } else {
+            $qualificationInput = Read-SantaPlanInput $QualificationPath
+        }
         # Schema validation emits no raw input or parser diagnostics to callers.
         if (-not (Test-Json -Json $qualificationInput.text -SchemaFile (Join-Path $root 'schemas/provider-plan-qualification.schema.json') -ErrorAction SilentlyContinue)) { throw 'SantaPlan.UnqualifiedContract' }
         $qualification = ConvertFrom-Json -InputObject $qualificationInput.text -AsHashtable -DateKind String
-        $lock = Get-Content -LiteralPath (Join-Path $root 'package/santa.lock.json') -Raw | ConvertFrom-Json
         if ($qualification.clientVersion -cne $lock.package.packageVersion -or $qualification.clientSourceCommit -cne $lock.release.sourceCommit) { throw 'SantaPlan.UnqualifiedClientVersion' }
         if ($qualification.providerRevision -match '^0+$' -or $qualification.reviewEvidenceSha256 -match '^0+$') { throw 'SantaPlan.UnqualifiedProviderVersion' }
         if ($qualification.reviewEvidenceSha256 -cne $reviewInput.sha256) { throw 'SantaPlan.ReviewEvidenceBindingMismatch' }
@@ -155,7 +185,6 @@ function Get-SantaProviderProfilePlan {
         if (@($canonicalObjectIds | Sort-Object -Unique).Count -ne 5) { throw 'SantaPlan.OwnershipSetMismatch' }
         $owned = @($receipt.profiles | Where-Object id -eq 'configuration')
         if ($owned.Count -ne 1 -or $owned[0].objectId -ine $ExpectedConfigurationObjectId) { throw 'SantaPlan.OwnershipTargetMismatch' }
-        $baselineInput = Read-SantaPlanInput (Join-Path $root 'profiles/generated/40-configuration.mobileconfig')
         if ($qualification.baselineSha256 -cne $baselineInput.sha256) { throw 'SantaPlan.BaselineReviewBindingMismatch' }
         $baseline = Get-SantaPlanPayload (ConvertFrom-SantaPlanPlist $baselineInput.text)
         if (-not $baseline.ContainsKey('ClientMode') -or $baseline['ClientMode'] -isnot [long] -or $baseline['ClientMode'] -ne 1 -or $baseline.ContainsKey('SyncBaseURL')) { throw 'SantaPlan.UnsafeBaseline' }
@@ -171,6 +200,13 @@ function Get-SantaProviderProfilePlan {
         $headers = $payload['SyncExtraHeaders']
         if ($headers -isnot [Collections.Generic.Dictionary[string,object]] -or $headers.Count -ne 1 -or -not $headers.ContainsKey($qualification.authHeaderName) -or
             $headers[$qualification.authHeaderName] -isnot [string] -or $headers[$qualification.authHeaderName] -cnotmatch '\ABearer [^\s]+\z') { throw 'SantaPlan.AmbiguousOrIncompleteAuthentication' }
+        if ($PrepareZentralReview) {
+            $origin = $uri.GetLeftPart([UriPartial]::Authority)
+            if (-not $origin.Equals($ExpectedSyncOrigin) -or -not $payload['SyncBaseURL'].Equals($origin + '/public/santa/sync/')) {
+                throw 'SantaPlan.SyncTargetMismatch'
+            }
+            if ($headers[$qualification.authHeaderName] -cnotmatch '\ABearer [A-Za-z0-9]{64}\z') { throw 'SantaPlan.InvalidZentralTokenFormat' }
+        }
         if ($payload.ContainsKey('ClientMode') -and ($payload['ClientMode'] -isnot [long] -or $payload['ClientMode'] -ne 1)) { throw 'SantaPlan.ModeChangeRejected' }
         $effective = [ordered]@{}; $overlaps = @()
         foreach ($key in $baseline.Keys) { if ($key -cnotin $metadata) { $effective[$key] = $baseline[$key] } }
@@ -187,6 +223,10 @@ function Get-SantaProviderProfilePlan {
         # Only a digest of the in-memory effective settings leaves this function.
         $canonical = ConvertTo-Json -InputObject (ConvertTo-SantaPlanCanonicalValue $effective) -Depth 32 -Compress
         $effectiveDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
+        if ($PrepareZentralReview) {
+            $stream = [IO.File]::Open($outputPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+        }
         [pscustomobject][ordered]@{
             schemaVersion = '1.0'; state = 'draft-native-qualification-required'; syncEnabled = $false; publicationAllowed = $false; providerSelection = 'unresolved'
             target = [ordered]@{ tenantId = $ExpectedTenantId; groupId = $ExpectedGroupId; configurationObjectId = $ExpectedConfigurationObjectId }

@@ -137,4 +137,59 @@ Describe 'Offline provider-profile planning' {
         'PRIVATE-CANARY <bad>' | Set-Content $script:provider; Write-Qualification
         { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.InvalidInputOrUnavailableFile*'
     }
+    It 'rejects an explicit origin on ordinary replay' {
+        { Get-SantaProviderProfilePlan @script:params -ExpectedSyncOrigin 'https://other.invalid' } | Should -Throw '*UnexpectedSyncOrigin*'
+    }
+    Context 'Zentral review preparation' {
+        BeforeEach {
+            $script:params.PrepareZentralReview = $true
+            $script:params.ExpectedSyncOrigin = 'https://synthetic-provider.invalid'
+            $script:params.QualificationPath = Join-Path $TestDrive ([guid]::NewGuid().ToString() + '.json')
+            $script:token = 'A1' * 32
+            (Get-Content $script:provider -Raw).Replace('/santa/', '/public/santa/sync/').Replace(
+                'Authorization', 'Zentral-Authorization').Replace('SYNTHETIC-CANARY-NOT-A-CREDENTIAL', $script:token) | Set-Content $script:provider
+        }
+        It 'creates a redacted qualification once and round trips through ordinary planning' {
+            $output = & "$script:root/scripts/Get-SantaProviderProfilePlan.ps1" @script:params
+            $path = $script:params.QualificationPath
+            $json = Get-Content $path -Raw
+            "$output$json" | Should -Not -Match "$script:token|synthetic-provider|Synthetic offline review|Bearer"
+            $contract = $json | ConvertFrom-Json
+            $contract.providerRevision | Should -BeExactly (Get-Content "$script:root/experiments/server/zentral-source.lock.json" -Raw | ConvertFrom-Json).commit
+            $contract.evidenceKind | Should -Be 'offline-source-review'
+            $plan = $output | ConvertFrom-Json
+            $plan.publicationAllowed | Should -BeFalse
+            $plan.syncEnabled | Should -BeFalse
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            (Get-Content $path -Raw) | Should -BeExactly $json
+            $script:params.Remove('PrepareZentralReview')
+            $script:params.Remove('ExpectedSyncOrigin')
+            (Get-SantaProviderProfilePlan @script:params).fingerprints.qualification | Should -BeExactly $plan.fingerprints.qualification
+        }
+        It 'requires <_> before writing' -ForEach @('EnablePlanning','ExpectedSyncOrigin','ReviewEvidencePath','ProviderProfilePath','ExpectedGroupId','OwnedReceiptPath','QualificationPath') {
+            $path = $script:params.QualificationPath
+            $script:params.Remove($_)
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            $path | Should -Not -Exist
+        }
+        It 'rejects empty review evidence' {
+            '   ' | Set-Content $script:reviewPath
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*ReviewEvidenceRequired*'
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+        It 'rejects <Old> changes before writing' -ForEach @(
+            @{ Old = 'https:'; New = 'http:' }
+            @{ Old = '.invalid'; New = '.invalid.example' }
+            @{ Old = '/public/'; New = '/other/../public/' }
+            @{ Old = 'Zentral-Authorization'; New = 'Authorization' }
+            @{ Old = 'Zentral-Authorization'; New = 'Other</key><string>x</string><key>Zentral-Authorization' }
+            @{ Old = 'Bearer A'; New = 'Bearer -' }
+            @{ Old = 'Bearer A'; New = 'Bearer ' }
+            @{ Old = '<integer>1'; New = '<integer>2' }
+        ) {
+            (Get-Content $script:provider -Raw).Replace($Old,$New) | Set-Content $script:provider
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+    }
 }

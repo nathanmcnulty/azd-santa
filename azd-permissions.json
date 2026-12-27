@@ -847,7 +847,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
+          "sha256": "07dda8b533e3dfda67e04e176e413497d0b3dd1a9b2ae0e6b6f6d54d52a9573d",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -873,7 +873,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
+          "sha256": "07dda8b533e3dfda67e04e176e413497d0b3dd1a9b2ae0e6b6f6d54d52a9573d",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -899,7 +899,7 @@
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
+          "sha256": "07dda8b533e3dfda67e04e176e413497d0b3dd1a9b2ae0e6b6f6d54d52a9573d",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],

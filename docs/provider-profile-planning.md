@@ -25,7 +25,10 @@ Use private local paths, never inline enrollment data or complete profiles in
 commands, issues or Git. Inputs are bounded to 1 MiB each; remote paths and
 reparse-point inputs are rejected. This is not a secure storage or secret-manager
 implementation. Keep source files and the target-bearing plan in private storage.
-The script prints JSON to standard output; it writes no files.
+The script prints JSON to standard output. Ordinary planning reads an existing
+qualification and writes no files. Only [Zentral review preparation](intune-sync-profile-publisher.md#prepare-the-zentral-qualification-offline)
+creates a new qualification. Omit both `-PrepareZentralReview` and
+`-ExpectedSyncOrigin` when replaying it.
 
 This initial planning slice supports only HTTPS plus one explicit Bearer token
 header (`Authorization` or `Zentral-Authorization`), public-v1 JSON and the pinned
