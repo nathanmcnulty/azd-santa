@@ -5,6 +5,7 @@ identity. This module never authenticates, changes ingress or publishes to MDM.
 Only recipient-encrypted credentials may leave the worker. Original Unlicense.
 """
 import base64
+from datetime import timezone
 import hashlib
 import json
 import os
@@ -152,7 +153,7 @@ def check_runtime(request):
                                         or WebAuthn.objects.filter(user=user).exists()))
 
 
-def projection(request):
+def projection(request, status=False):
     _, _, _, _, MBU, Secret, Configuration, Enrollment, Machine, Rule = models()
     name = 'azd-santa-pilot-' + request['nonce']
     configuration = Configuration.objects.get(name=name)
@@ -160,7 +161,8 @@ def projection(request):
          and configuration.get_local_config() == {'ClientMode': 1}
          and not configuration.client_certificate_auth
          and configuration.allowed_path_regex == '' and configuration.blocked_path_regex == '')
-    need(not Rule.objects.filter(configuration=configuration).exists())
+    if not status:
+        need(not Rule.objects.filter(configuration=configuration).exists())
     mbu = MBU.objects.get(name=name)
     enrollment = Enrollment.objects.get(configuration=configuration)
     secret = Secret.objects.get(pk=enrollment.secret_id)
@@ -168,16 +170,30 @@ def projection(request):
          and secret.udids == [str(uuid.UUID(request['hardware_uuid']))] and secret.quota == 1
          and secret.revoked_at is None and secret.expired_at is None
          and secret.request_count in (0, 1))
-    machines = list(Machine.objects.filter(enrollment=enrollment).values('serial_number', 'hardware_uuid'))
+    fields = ['serial_number', 'hardware_uuid']
+    if status:
+        fields.extend(['client_mode', 'last_preflight_at', 'last_postflight_at', 'sync_session'])
+    machines = list(Machine.objects.filter(enrollment=enrollment).values(*fields))
     need(len(machines) <= 1 and all(m['serial_number'] == request['serial']
          and str(m['hardware_uuid']).upper() == request['hardware_uuid'] for m in machines))
-    return configuration, enrollment, secret
+    if status and machines:
+        need(machines[0]['client_mode'] == Configuration.MONITOR_MODE)
+    return configuration, enrollment, machines
+
+
+def observed_utc(value):
+    if value is not None:
+        if value.utcoffset() is None:
+            from django.conf import settings
+            need(settings.USE_TZ is False and settings.TIME_ZONE == 'UTC')
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
 
 def run(request, checkpoint_root, operation):
     """create is once-only; observe never creates or reissues a credential."""
     digest, _ = validate(request)
-    need(operation in ('create', 'observe'))
+    need(operation in ('create', 'observe', 'status'))
     root = private_directory(checkpoint_root)
     check_runtime(request)
     folder = root / digest
@@ -209,6 +225,13 @@ def run(request, checkpoint_root, operation):
     else:
         private_directory(folder)
         need(read_private(folder / 'request.json') == request)
-    configuration, enrollment, _ = projection(request)
+    configuration, enrollment, machines = projection(request, status=operation == 'status')
     envelope = read_private(folder / 'sealed.json')
-    return validate_envelope(envelope, request, configuration.pk, enrollment.pk)
+    validate_envelope(envelope, request, configuration.pk, enrollment.pk)
+    if operation == 'status':
+        machine = machines[0] if machines else {}
+        return dict(scope='azd-santa-pilot-status-v1', context_sha256=digest,
+                    session_active=machine.get('sync_session') is not None,
+                    preflight_utc=observed_utc(machine.get('last_preflight_at')),
+                    postflight_utc=observed_utc(machine.get('last_postflight_at')))
+    return envelope

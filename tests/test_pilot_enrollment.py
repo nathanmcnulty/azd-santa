@@ -1,5 +1,6 @@
 """Offline crypto and irreversible-boundary tests; no Django/cloud side effects."""
 import base64
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -84,7 +85,55 @@ class EnrollmentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pilot.seal(self.request(), 'x' * 129, 3, 7)
 
-    def test_projection_accepts_real_django_uuid_values_and_rejects_foreign_machine(self):
+    def test_observed_utc_requires_known_timezone(self):
+        stamp = datetime(2026, 1, 1, microsecond=123456)
+        settings = SimpleNamespace(USE_TZ=False, TIME_ZONE='UTC')
+        with patch.dict(sys.modules, {'django.conf': SimpleNamespace(settings=settings)}):
+            self.assertEqual(pilot.observed_utc(stamp), '2026-01-01T00:00:00.123456Z')
+            settings.USE_TZ = None
+            with self.assertRaises(ValueError):
+                pilot.observed_utc(stamp)
+            settings.USE_TZ = True
+            with self.assertRaises(ValueError):
+                pilot.observed_utc(stamp)
+            settings.USE_TZ, settings.TIME_ZONE = False, 'America/New_York'
+            with self.assertRaises(ValueError):
+                pilot.observed_utc(stamp)
+
+    def test_status_rejects_unknown_server_before_reading_observations(self):
+        settings = SimpleNamespace(DEBUG=False, USE_TZ=False, TIME_ZONE='UTC')
+        modules = {'django.conf': SimpleNamespace(settings=settings),
+                   'base.deployment': SimpleNamespace(version='unknown'),
+                   'zentral.conf': SimpleNamespace(api_base_url=lambda: self.request()['origin']),
+                   'azd_santa_admission': MagicMock(), 'azd_santa_operator': MagicMock()}
+        with patch.dict(sys.modules, modules), patch.object(pilot, 'private_directory'), \
+             patch.object(pilot, 'read_private') as read, patch.object(pilot, 'models') as models:
+            with self.assertRaises(ValueError):
+                pilot.run(self.request(), '/unused', 'status')
+            read.assert_not_called()
+            models.assert_not_called()
+
+    def test_create_and_observe_still_require_zero_rules(self):
+        request = self.request()
+        types = [MagicMock() for _ in range(10)]
+        _, _, _, _, mbu, _, config, _, machine, rule = types
+        config.MONITOR_MODE = 1
+        config.objects.get.return_value = SimpleNamespace(
+            client_mode=1, get_local_config=lambda: {'ClientMode': 1},
+            client_certificate_auth=False, allowed_path_regex='', blocked_path_regex='')
+        for model in (config, mbu, machine):
+            model.objects.filter.return_value.exists.return_value = False
+        rule.objects.filter.return_value.exists.return_value = True
+        with patch.object(pilot, 'models', return_value=types), patch.object(pilot, 'private_directory'), \
+             patch.object(pilot, 'check_runtime'), patch.object(pilot, 'write_new'), patch.object(pilot, 'seal'), \
+             patch.object(pilot, 'sync_directory'), patch.object(pilot, 'read_private', return_value=request):
+            for operation in ('create', 'observe'):
+                with self.subTest(operation=operation), self.assertRaises(ValueError):
+                    pilot.run(request, '/unused', operation)
+                rule.objects.filter.assert_called_once_with(configuration=config.objects.get.return_value)
+                rule.objects.filter.reset_mock()
+
+    def test_status_ignores_rules_but_checks_monitor_and_machine_identity(self):
         request = self.request()
         types = [MagicMock() for _ in range(10)]
         _, _, _, _, mbu, secret, config, enrollment, machine, rule = types
@@ -97,16 +146,49 @@ class EnrollmentTests(unittest.TestCase):
         secret.objects.get.return_value = SimpleNamespace(meta_business_unit_id=4,
             serial_numbers=[request['serial']], udids=[str(uuid.UUID(request['hardware_uuid']))], quota=1,
             revoked_at=None, expired_at=None, request_count=1)
-        rule.objects.filter.return_value.exists.return_value = False
         values = machine.objects.filter.return_value.values
         values.return_value = [{'serial_number': request['serial'],
                                 'hardware_uuid': uuid.UUID(request['hardware_uuid'])}]
         with patch.object(pilot, 'models', return_value=types):
+            rule.objects.filter.return_value.exists.return_value = False
             self.assertEqual(pilot.projection(request)[0].pk, 3)
+            rule.objects.filter.reset_mock()
+            rule.objects.filter.return_value.exists.return_value = True
+            row = dict(values.return_value[0], client_mode=1, sync_session='PRIVATE_SESSION',
+                       last_preflight_at=datetime.fromisoformat('2026-01-01T03:00:00+03:00'),
+                       last_postflight_at=datetime.fromisoformat('2026-01-01T00:01:00+00:00'))
+            digest, _ = pilot.validate(request)
+            sealed = pilot.seal(request, 'SYNTHETIC_CANARY_123', 3, 7)
+            with patch.object(pilot, 'private_directory', side_effect=Path), patch.object(pilot, 'check_runtime'), \
+                 patch.object(pilot, 'read_private', side_effect=lambda p: sealed if p.name == 'sealed.json' else request), \
+                 patch.object(pilot, 'write_new') as write:
+                values.return_value = []
+                expected = dict(scope='azd-santa-pilot-status-v1', context_sha256=digest,
+                                session_active=False, preflight_utc=None, postflight_utc=None)
+                self.assertEqual(pilot.run(request, '/unused', 'status'), expected)
+                values.return_value = [row]
+                self.assertEqual(pilot.run(request, '/unused', 'status'),
+                                 dict(expected, session_active=True, preflight_utc='2026-01-01T00:00:00.000000Z',
+                                      postflight_utc='2026-01-01T00:01:00.000000Z'))
+                settings = SimpleNamespace(USE_TZ=False, TIME_ZONE='UTC')
+                values.return_value = [dict(row, sync_session=None,
+                                            last_preflight_at=datetime(2026, 1, 1, 12, 30, 0, 123456),
+                                            last_postflight_at=datetime(2026, 1, 1, 12, 31, 0, 654321))]
+                with patch.dict(sys.modules, {'django.conf': SimpleNamespace(settings=settings)}):
+                    self.assertEqual(pilot.run(request, '/unused', 'status'),
+                                     dict(expected, preflight_utc='2026-01-01T12:30:00.123456Z',
+                                          postflight_utc='2026-01-01T12:31:00.654321Z'))
+                rule.objects.filter.assert_not_called()
+                for rows in ([row, row], [dict(row, client_mode=2)], [dict(row, hardware_uuid=uuid.uuid4())]):
+                    values.return_value = rows
+                    with self.assertRaises(ValueError):
+                        pilot.run(request, '/unused', 'status')
+                write.assert_not_called()
+                enrollment.objects.create.assert_not_called()
             values.return_value = [{'serial_number': 'OTHERDEVICE123',
                                     'hardware_uuid': uuid.UUID(request['hardware_uuid'])}]
             with self.assertRaises(ValueError):
-                pilot.projection(request)
+                pilot.projection(request, status=True)
 
     def test_create_refuses_existing_machine_before_creating_configuration_or_secret(self):
         for hardware_collision in (True, False):
