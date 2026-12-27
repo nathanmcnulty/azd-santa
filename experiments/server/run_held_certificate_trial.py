@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import time
 import urllib.error
@@ -36,9 +37,14 @@ def renewal_observed(previous, current):
     return True
 
 
-def run(facts, directory, mode='issue'):
-    ingress.require(mode in ('issue', 'renew'), 'Unsupported certificate trial mode.')
+def run(facts, directory, mode='issue', source=None):
+    ingress.require(mode in ('issue', 'renew', 'restricted'), 'Unsupported certificate trial mode.')
     candidate.validate_facts(facts)
+    window = None
+    if mode == 'restricted':
+        window = dict(id=uuid.uuid4().hex, source=guest.public_source(source))
+    else:
+        ingress.require(source is None, 'Unexpected source on a certificate trial.')
     subscription = facts['SubscriptionId']
     group = 'rg-azd-santa-vm-' + facts['EnvironmentName']
     instance = facts['VmInstanceId']
@@ -82,7 +88,7 @@ def run(facts, directory, mode='issue'):
             return error.code
 
     def invoke_guest(action):
-        script = guest.render_script(facts, action, mode)
+        script = guest.render_script(facts, action, mode, window=window)
         nonce = 'SANTA_CERTIFICATE_GUEST_DONE:' + uuid.uuid4().hex
         script += f"printf '%s\\n' '{nonce}'\n"
         path = directory / f'{action}-held.sh'
@@ -108,7 +114,26 @@ def run(facts, directory, mode='issue'):
     endpoint = directory / 'endpoint.json'
     digest = hashlib.sha256(endpoint.read_bytes()).hexdigest()
     ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance, 'The selected VM instance changed.')
-    intent = ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId']))
+
+    def network_plan():
+        plan = ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId']))
+        if window:
+            rule = plan['temporary']['properties']['securityRules'][0]
+            rule['name'] = 'allow-santa-restricted-' + window['id']
+            rule['properties']['sourceAddressPrefix'] = window['source']
+        return plan
+
+    intent = network_plan()
+    if window:
+        window['destination'] = intent['temporary']['properties']['securityRules'][0]['properties']['destinationAddressPrefix']
+
+    def hold_open():
+        remaining = int(deadline - time.monotonic())
+        ingress.require(remaining > 0, 'Restricted window expired during preparation.')
+        print(f"Restricted https://{facts['Fqdn']} from {source} for up to {remaining}s. Keep this process running.",
+              file=sys.stderr, flush=True)
+        time.sleep(remaining)
+        return dict(fqdn=facts['Fqdn'], source=source, vm_instance_id=instance)
 
     def observe(previous):
         deadline = time.monotonic() + 150
@@ -135,10 +160,14 @@ def run(facts, directory, mode='issue'):
         raise TimeoutError('Trusted HTTPS did not return the held response during the certificate window.')
 
     try:
+        deadline = time.monotonic() + 240
         started = invoke_guest('start')
         ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance
-                        and ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId'])) == intent,
+                        and network_plan() == intent,
                         'Selected VM or network changed while preparing the held listener.')
+        if window:
+            ingress.require(time.monotonic() < deadline, 'Restricted window expired before opening.')
+            return ingress.run(intent, read, put, hold_open, record)
         return ingress.run(intent, read, put, lambda: observe(started.get('previous_certificate')), record)
     finally:
         invoke_guest('stop')
@@ -147,7 +176,12 @@ def run(facts, directory, mode='issue'):
 if __name__ == '__main__':
     try:
         mode = sys.argv[2] if len(sys.argv) > 2 else 'issue'
-        result = run(json.load(sys.stdin), Path(sys.argv[1]), mode)
+        if mode == 'restricted':
+            def terminate(*_):
+                raise InterruptedError('Restricted window interrupted.')
+            signal.signal(signal.SIGTERM, terminate)
+            ingress.require(len(sys.argv) == 4, 'Supply exactly one source.')
+        result = run(json.load(sys.stdin), Path(sys.argv[1]), mode, sys.argv[3] if mode == 'restricted' else None)
         print(json.dumps(result, sort_keys=True))
     except Exception:
         raise SystemExit('Certificate trial failed or is uncertain. Inspect this attempt directory and the selected NSG before another action.') from None
