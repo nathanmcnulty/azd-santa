@@ -172,6 +172,21 @@ Describe 'Offline provider-profile planning' {
             { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
             $path | Should -Not -Exist
         }
+        It 'refuses a mismatched <Field> before writing' -ForEach @(
+            @{ Field = 'ExpectedSyncOrigin'; Value = 'https://synthetic-provider.invalid/' }
+            @{ Field = 'ExpectedConfigurationObjectId'; Value = '99999999-9999-4999-8999-999999999999' }
+        ) {
+            $script:params[$Field] = $Value
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*Mismatch*'
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+        It 'requires an existing review file separate from the export' {
+            foreach ($path in @((Join-Path $TestDrive 'missing.txt'), $script:provider)) {
+                $script:params.ReviewEvidencePath = $path
+                { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+                $script:params.QualificationPath | Should -Not -Exist
+            }
+        }
         It 'rejects empty review evidence' {
             '   ' | Set-Content $script:reviewPath
             { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*ReviewEvidenceRequired*'
