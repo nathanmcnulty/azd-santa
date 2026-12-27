@@ -28,7 +28,7 @@ it is not acceptance of the newer fenced protocol.
 
 ## Fenced qualification
 
-### Current sources and hosted result, 2026-12-02
+### Historical hosted result, 2026-12-02
 
 [GitHub Actions run 46840811857](https://github.com/nathanmcnulty/azd-santa/actions/runs/46840811857)
 on a push to `main` checked out `35cc4d4d5c31a58cf2d36460e78541229c79348f`.
@@ -48,12 +48,15 @@ These six files match byte for byte between that checkout and the reviewed
 - `experiments/server/operator_mfa.py`
 - `experiments/server/dependency-images.lock.json`
 
-The harness SHA-256 is
-`8f10b4aebbd52aaf2eae61e813dd42e716ea6e3f219d7c111b64879d461b1eb6`.
+### Current candidate pins
+
+The Entra callback change updates the operator and harness hashes. The hosted
+result above covers the earlier revision. The current harness SHA-256 is
+`8dee2fb53fd0e2190c05940826d71d0223d579ae4fd5fa9b146c30ae56b7f917`.
 It pins admission SHA-256
 `20b0a79508fbbca37b8c59e85f0e08033288835387eba03eb6d410bcb7986613`
 and operator SHA-256
-`a8f2fa5162ea063d96d7018143ef7e717f687c747b43abaac51b1010b0aa1bac`.
+`9e6bc44e56655f567fe4d15717cc0168621cf883c0e0d0068daac24d4fbff67c`.
 
 The harness emits `disposable-redis-admission-fenced-lua-v2`. For that scope,
 the driver requires exactly 37 unique observation names and checks the source

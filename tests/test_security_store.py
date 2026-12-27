@@ -99,9 +99,10 @@ class SecurityStore(unittest.TestCase):
 
     def test_expected_identity_is_private_and_missing_identity_prevents_startup(self):
         tree = ast.parse(POLICY.read_text())
-        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'install_policy')
+        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name in {'install_policy', '_entra_settings'}]
         namespace = {'os': SimpleNamespace(environ={}), 're': __import__('re'), 'ImproperlyConfigured': ValueError}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(POLICY), 'exec'), namespace)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(POLICY), 'exec'), namespace)
         with self.assertRaisesRegex(ValueError, 'private security-store identity'):
             namespace['install_policy']({})
         namespace['os'].environ = {'AZD_SANTA_SECURITY_STORE_ID': 'a' * 64}

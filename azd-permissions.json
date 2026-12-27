@@ -53,7 +53,7 @@
         },
         {
           "path": "experiments/server/pilot_enrollment.py",
-          "sha256": "bb8c5d88644471d307d7dbfcfa3ed428f78b8f60328a6f29fbe310e960bc0be0"
+          "sha256": "b1fc935cc222c4c18134afa1fe10696275943080bd52e3e1dba751ae6f2f572e"
         },
         {
           "path": "experiments/server/SetupTransport.psm1",
@@ -413,19 +413,22 @@
       "feature": "optional-private-vm-host-and-backend-lifecycle",
       "defaultEnabled": false,
       "scope": "Explicit selected environment/subscription and tagged rg-azd-santa-vm-<environment>/vm-santa-lab only",
-      "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
+      "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. SANTA_PRIVATE_ENTRA=true checks guest cryptography support, installs python3-cryptography if absent and delivers sealed fresh settings through the same Run Command permission. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "3f5cb4e1917123f2af598e88a62a00b9c41b8f3218f6c0e8578f4424e2df349a" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "c69725fc8e8cfc12398a6df507fd5772a95dbffe99f8f1e25f6e7c52df37a193" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
         { "path": "experiments/server/held_https_readiness.py", "sha256": "97ab973935a71d579b1f821a54ac9393038305e44eae1711fb6862d57c500d36" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
-        { "path": "experiments/server/private_install.py", "sha256": "c54f31dc114ac81610dac0d8b15f7e6a6fbd4bc316179e24d3fe5ae3018ff706" },
-        { "path": "experiments/server/private_install_transport.py", "sha256": "04d3c6e2df4034983ab63308531c094e017faad6b4d6328dc8cfad90b40bc7af" },
+        { "path": "experiments/server/seal_install_entra.py", "sha256": "30a911db30ffdf45a2503e6f859fc59a7ca35e91ea25c5e9622c940e85a6cc84" },
+        { "path": "experiments/server/sealed_setup.py", "sha256": "b2834ed3e1983990c68ede1356e4c56105130bdac427e2e08a0df848e104d25c" },
+        { "path": "experiments/server/private_install.py", "sha256": "bd86c3e7f99ec26ae5650764f3526d9c034c94f670fcdd163f544430b0bfdd8e" },
+        { "path": "experiments/server/private_install_transport.py", "sha256": "e0b86778f74ccb9e18ede5a9e14a9d2895a92f95d6f6c7359688a8525a2a5c07" },
         { "path": "experiments/server/prepare_held_https.py", "sha256": "4a3a515a9a74567a3aa51a5fb6f227f65a74c2c38cdd11fe13b3056af0fced7e" },
-        { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "879290e2a7e74e0a43e0f2e66f5d537a64a69a069f1021c94403cdcc38384451" },
-        { "path": "experiments/server/stage_runtime.py", "sha256": "61d6bb2c5e32eb981b4879a57ec7337e8ef17e4ef8e5553797d57b88e0135129" },
-        { "path": "experiments/server/operator_mfa.py", "sha256": "a8f2fa5162ea063d96d7018143ef7e717f687c747b43abaac51b1010b0aa1bac" }
+        { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "e45c46392b5b2b95b00c7ee250817acff904b0991c3c8fc823d7a7d4588f4418" },
+        { "path": "experiments/server/entra_runtime.py", "sha256": "aca46f659cebd993172960045cc665fa2d1e7afaadc36810584ef47af65f041b" },
+        { "path": "experiments/server/stage_runtime.py", "sha256": "8f6a7208ddea76d7ef440919c0c7cfdd2bba95346462749a89a9793523c4052b" },
+        { "path": "experiments/server/operator_mfa.py", "sha256": "9e6bc44e56655f567fe4d15717cc0168621cf883c0e0d0068daac24d4fbff67c" }
       ]
     },
     {
@@ -459,7 +462,7 @@
       "evidenceState": "code",
       "evidence": [
         {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
-        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "3f5cb4e1917123f2af598e88a62a00b9c41b8f3218f6c0e8578f4424e2df349a"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "c69725fc8e8cfc12398a6df507fd5772a95dbffe99f8f1e25f6e7c52df37a193"},
         {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}
       ]
     },
@@ -492,7 +495,7 @@
       "evidence": [
         { "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" },
         { "path": "experiments/server/installation_readback.py", "sha256": "78ee746115226404f1239febf5cc2c9a90dc0de0ffff3a93484779161bb887dd" },
-        { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
+        { "path": "experiments/server/operator_setup_host.py", "sha256": "c92e27812aaa787d95e7159e7e7da162d5fa7c8ea1b19f6035377860d34a7499" }
       ]
     },
     {
@@ -523,7 +526,7 @@
         { "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" },
         { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "cf7d4e36a2dea3a44e5342deb1bbd5b6402250a7495e8165fbf2f9cc09b25e49" },
         { "path": "experiments/vm/Invoke-PrivateBackendOperatorSetup.ps1", "sha256": "4c9e7aca9d8269d00660ef339fd5bd23480da85360100f75c83f1c93aa68437f" },
-        { "path": "experiments/server/operator_setup_host.py", "sha256": "00b09980283d5ed4b09e0c7dcbc7e70baa31b40c8466c2b692b1cdcec04f67a2" }
+        { "path": "experiments/server/operator_setup_host.py", "sha256": "c92e27812aaa787d95e7159e7e7da162d5fa7c8ea1b19f6035377860d34a7499" }
       ]
     },
     {

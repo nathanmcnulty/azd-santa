@@ -31,6 +31,31 @@ class EnrollmentTests(unittest.TestCase):
                     recipient_public_key=base64.b64encode(self.key.public_key().public_bytes(
                         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).decode())
 
+    def test_remote_operator_requires_bound_evidence_even_with_local_factors(self):
+        request = self.request()
+        policy, users, totp, webauthn = (MagicMock() for _ in range(4))
+        user = users.objects.get.return_value
+        user.is_remote = True
+        user.last_login = True
+        totp.objects.filter.return_value.exists.return_value = True
+        modules = {'django.conf': SimpleNamespace(settings=SimpleNamespace(DEBUG=False)),
+                   'base.deployment': SimpleNamespace(version=pilot.SOURCE),
+                   'zentral.conf': SimpleNamespace(api_base_url=lambda: request['origin']),
+                   'azd_santa_admission': MagicMock(), 'azd_santa_operator': policy}
+        with patch.dict(sys.modules, modules), patch.object(pilot, 'models', return_value=(None, users, totp, webauthn)):
+            policy.entra_enrollment_evidence.return_value = False
+            with self.assertRaises(ValueError):
+                pilot.check_runtime(request)
+            policy.entra_enrollment_evidence.assert_called_once_with(user, request['origin'])
+            policy.entra_enrollment_evidence.return_value = True
+            pilot.check_runtime(request)
+            totp.objects.filter.assert_not_called()
+            policy.entra_enrollment_evidence.reset_mock()
+            user.is_remote = False
+            pilot.check_runtime(request)
+            policy.entra_enrollment_evidence.assert_not_called()
+            totp.objects.filter.assert_called_once_with(user=user)
+
     def test_real_recipient_crypto_and_context_binding(self):
         request = self.request()
         secret = 'SYNTHETIC_CANARY_NOT_A_CREDENTIAL'

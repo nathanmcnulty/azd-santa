@@ -79,6 +79,13 @@ class FreshOrigin(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'stop before fresh initialization'):
                     stage.stage(root,lock,root/'absent',image,https_origin=ORIGIN)
                 self.assertEqual(prepare.call_args.kwargs,dict(https_origin=ORIGIN))
+                settings = {'synthetic': 'in-memory'}
+                with self.assertRaisesRegex(ValueError,'stop before fresh initialization'):
+                    stage.stage(root,lock,root/'absent',image,https_origin=ORIGIN,entra_settings=settings)
+                self.assertEqual(prepare.call_args.kwargs,dict(https_origin=ORIGIN,entra=settings))
+                with self.assertRaisesRegex(ValueError,'Ambiguous Entra settings'):
+                    stage.stage(root,lock,root/'absent',image,https_origin=ORIGIN,
+                                entra_settings=settings,entra_env=root/'unused')
 
     def test_context_reserves_origin_and_refuses_changed_origin_on_same_attempt(self):
         relay=installation.relay; harness=installation.Relay()
@@ -121,9 +128,10 @@ class FreshOrigin(unittest.TestCase):
     def test_real_settings_hook_consumes_profile_and_preserves_private_defaults(self):
         path = Path(installer.__file__).with_name('operator_mfa.py')
         tree = ast.parse(path.read_bytes())
-        function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'install_policy')
+        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+                     and n.name in {'install_policy', '_entra_settings'}]
         scope = dict(os=os, re=re, ImproperlyConfigured=ValueError)
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), 'exec'), scope)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), scope)
         def settings():
             return dict(CACHES={'default': {'LOCATION': 'redis://redis:6379/1'}},
                 MIDDLEWARE=['realms.middlewares.realm_session_middleware'])

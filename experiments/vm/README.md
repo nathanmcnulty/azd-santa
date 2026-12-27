@@ -87,6 +87,44 @@ then verifies source/image/VM identities and initialized readiness, creates the
 receipt/binding and records `SANTA_OPERATOR_BINDING_PATH` in the selected azd
 environment. No image ID, remote script or JSON assembly is required from admins.
 
+### Optional Entra sign-in on a fresh VM
+
+Before the first `azd up`, prepare the [single-tenant app and four settings](../../docs/operator-mfa.md#entra-operator-onboarding).
+Use a POSIX workstation with PowerShell 7.6+ and Python 3 with `cryptography`
+available under `python3 -I`. Save the four literal lines in
+`~/.config/azd-santa/<environment>.entra` using a private editor. Use a
+user-owned regular file with mode `0600`, no links, and a private parent directory.
+Keep it outside the checkout and azd. Never put the values in shell history.
+
+With backend installation enabled above, add these two flags before provisioning.
+
+```powershell
+azd env set SANTA_PRIVATE_HTTPS_ORIGIN true --no-prompt
+azd env set SANTA_PRIVATE_ENTRA true --no-prompt
+```
+
+The hook checks the file locally before provisioning. On fresh submission it
+seals the settings to a one-use guest key, bound to VM instance, HTTPS origin
+and source bundle. Only ciphertext and public metadata travel through Run
+Command. This trusts the selected Azure control plane and guest administrator.
+Before generating the recipient key, the guest checks system Python for
+`cryptography`. Only a fresh Entra install can refresh apt indexes and install
+`python3-cryptography` if missing. A failed recheck stops submission.
+The image probe checks Requests, OAuthlib and PyJWT with RS256 offline.
+Keep the private file for local preflight on reruns. Reruns observe the
+reserved job without updating credentials. The installer removes the key on
+first use. An unused key under `/run` can remain until reboot.
+
+The HTTPS edge stays held. Arrange a separately authorized trusted route and
+register the exact callback before browser testing. Decide on recovery first.
+
+- For a disposable Entra-only lab, skip local setup and use `/accounts/login/`.
+  If you lose access, discard the lab.
+- If you need local recovery, **bootstrap the local administrator below before
+  the first Entra sign-in**. Test password and MFA access at
+  `/accounts/login/?recovery=1` and sign out. The first successful Entra login
+  closes bootstrap. Recovery requires an existing local account.
+
 ### Set up the first administrator
 
 For a disposable certificate test, the nested azd environment can run

@@ -14,7 +14,7 @@ FILES = {'private_install.py', 'private_install_transport.py', 'bootstrap-host.s
     'prepare_core_build.py', 'prepare_operator_mfa.py', 'operator_mfa.py', 'prepare_operator_recovery.py',
     'operator_recovery.py', 'sealed_setup.py', 'prepare_request_limits.py', 'santa_request_limits.py',
     'prepare_database_roles.py', 'database_roles.py', 'prepare_zentral_eval.py', 'stage_runtime.py',
-    'runtime_service.py', 'santa_admission.py', 'cold_backup.py', 'native_snapshot.py',
+    'runtime_service.py', 'entra_runtime.py', 'santa_admission.py', 'cold_backup.py', 'native_snapshot.py',
     'worker_lifecycle.py', 'prepare_worker_lifecycle.py', 'test_live_zentral.py',
     'zentral-source.lock.json', 'dependency-images.lock.json', 'prepare_held_https.py',
     'https_edge.py', 'prepare_https_proxy.py', 'caddy.lock.json'}
@@ -33,7 +33,11 @@ def exclusive(path, raw, mode=0o600):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     with os.fdopen(descriptor, 'wb') as output:
         output.write(raw); output.flush(); os.fsync(output.fileno())
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try: os.fsync(fd)
     finally: os.close(fd)
 
@@ -130,21 +134,62 @@ def status(bundle_sha):
     return result
 
 
+def ensure_guest_crypto():
+    # Only the fresh Entra recipient runs under the installer's system Python.
+    import importlib.util
+    if importlib.util.find_spec('cryptography') is None:
+        apt = ['/usr/bin/apt-get', '-o', 'DPkg::Lock::Timeout=60', '-o', 'Acquire::Retries=1']
+        for action in (['update', '-q'], ['install', '-y', '--no-install-recommends', 'python3-cryptography']):
+            subprocess.run(apt + action, check=True, capture_output=True, timeout=300,
+                           env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'DEBIAN_FRONTEND': 'noninteractive'},
+                           umask=0o022)
+        importlib.invalidate_caches()
+    # Import the actual primitives before issuing any key. Broken installs fail closed.
+    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+
+def recipient(digest):
+    # Guest prerequisites must be present before the fresh job is reserved.
+    from cryptography.hazmat.primitives import serialization as encoding
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    public = key.public_key().public_bytes(encoding.Encoding.DER, encoding.PublicFormat.SubjectPublicKeyInfo)
+    kid = hashlib.sha256(public).hexdigest()
+    exclusive(Path('/run') / ('azd-santa-' + kid + '.key'),
+              key.private_bytes(encoding.Encoding.DER, encoding.PrivateFormat.PKCS8, encoding.NoEncryption()))
+    return dict(scope='private-entra-recipient', bundle_sha256=digest,
+                public_key=base64.b64encode(public).decode('ascii'))
+
+
 def run(value):
     need(os.geteuid() == 0 and set(value) <= {'mode', 'bundle_sha256', 'archive_sha256', 'index', 'count', 'data',
-                                           'target', 'https_origin', 'https_endpoint'})
+                                           'target', 'https_origin', 'https_endpoint', 'entra_enabled', 'entra_envelope', 'recipient_sha256'})
     os.umask(0o077)
     digest = value['bundle_sha256']; need(re.fullmatch('[a-f0-9]{64}', digest))
     ROOT.mkdir(mode=0o700, exist_ok=True); secure(ROOT)
-    mode = value['mode']; need(mode in ('chunk', 'submit', 'observe'))
+    mode = value['mode']; need(mode in ('chunk', 'submit', 'observe', 'recipient'))
+    enabled = value.get('entra_enabled', False)
+    need(type(enabled) is bool and ('entra_envelope' in value) == (enabled and mode == 'submit'))
+    if mode == 'recipient':
+        need(enabled)
+    if 'recipient_sha256' in value:
+        need(enabled and mode == 'observe' and re.fullmatch('[a-f0-9]{64}', value['recipient_sha256']))
+    if enabled and mode == 'submit':
+        need('https_origin' in value and type(value['entra_envelope']) is dict)
     if ACTIVE.exists():
         secure(ACTIVE); old = json.loads(ACTIVE.read_bytes())
-        need(old['bundle_sha256'] == digest)
-        if mode == 'submit':
+        need(old['bundle_sha256'] == digest and mode != 'recipient')
+        if mode in ('submit', 'observe'):
+            need(('entra_envelope' in old) == enabled)
+        if mode == 'submit' or (enabled and mode == 'observe'):
             need(old['target'] == value['target'] and old.get('https_origin') == value.get('https_origin')
                  and old.get('https_endpoint') == value.get('https_endpoint'))
-            return status(digest)
-        if mode == 'observe': return status(digest)
+            if enabled and mode == 'submit':
+                need(old['entra_envelope'] == value['entra_envelope'])
+            if 'recipient_sha256' in value:
+                need(old['entra_envelope']['kid_sha256'] == value['recipient_sha256'])
+        if mode in ('submit', 'observe'): return status(digest)
     else:
         need(not Path('/etc/systemd/system/azd-santa-runtime.service').exists())
         if mode == 'observe':
@@ -169,6 +214,28 @@ def run(value):
     with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream: raw = stream.read(2 * 1024 * 1024 + 1)
     need(len(raw) <= 2 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == digest)
     package = json.loads(raw); need(set(package) == {'scope', 'files'} and package['scope'] == 'private-azd-source-v1' and set(package['files']) == FILES)
+    def verified_body(metadata):
+        need(set(metadata) == {'sha256', 'base64'})
+        body = base64.b64decode(metadata['base64'], validate=True)
+        need(len(body) <= 256 * 1024 and hashlib.sha256(body).hexdigest() == metadata['sha256'])
+        return body
+
+    if enabled:
+        # Use the same IMDS and origin checks as the job, from the exact
+        # digest-verified bundle, before issuing a key or admitting submission.
+        need('https_origin' in value and 'target' in value)
+        installer = {'__name__': 'private_install'}
+        body = verified_body(package['files']['private_install.py'])
+        exec(compile(body, 'private_install.py', 'exec'), installer)
+        installer['attest_guest'](value)
+        need(not (ROOT / ('private-runtime-' + value['target']['EnvironmentName'])).exists())
+    # Fresh-host admission: no existing runtime/data is repurposed or stopped.
+    if Path('/var/lib/docker/volumes').exists() or (enabled and Path('/var/run/docker.sock').exists()):
+        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '--all', '--quiet']).strip())
+        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'volume', 'ls', '--quiet']).strip())
+    if mode == 'recipient':
+        ensure_guest_crypto()
+        return dict(recipient(digest), vm_instance_id=value['target']['VmInstanceId'])
     base = ROOT / 'installers'; base.mkdir(mode=0o700, exist_ok=True); secure(base)
     selected = base / digest
     if not selected.exists():
@@ -177,15 +244,9 @@ def run(value):
     secure(selected)
     need((selected / 'bundle.json').read_bytes() == raw)
     for name, metadata in package['files'].items():
-        need(set(metadata) == {'sha256', 'base64'})
-        body = base64.b64decode(metadata['base64'], validate=True)
-        need(len(body) <= 256 * 1024 and hashlib.sha256(body).hexdigest() == metadata['sha256'])
+        body = verified_body(metadata)
         if (selected / name).exists(): secure(selected / name); need((selected / name).read_bytes() == body)
         else: exclusive(selected / name, body, 0o644)
-    # Fresh-host admission: no existing runtime/data is repurposed or stopped.
-    if Path('/var/lib/docker/volumes').exists():
-        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '--all', '--quiet']).strip())
-        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'volume', 'ls', '--quiet']).strip())
     context = dict(scope='private-azd-install-v1', bundle_sha256=digest, target=value['target'])
     need(('https_origin' in value) == ('https_endpoint' in value))
     if 'https_origin' in value:
@@ -194,10 +255,23 @@ def run(value):
         need(type(value['https_endpoint']) is dict)
         context['https_origin'] = value['https_origin']
         context['https_endpoint'] = value['https_endpoint']
+    if enabled:
+        context['entra_envelope'] = value['entra_envelope']
     context_raw = json.dumps(context, sort_keys=True).encode()
-    exclusive(selected / 'context.json', context_raw)
-    # Cross-process exclusive durable reservation precedes systemd submission.
-    exclusive(ACTIVE, context_raw)
+    # Never leave a fixed context file blocking a fresh Entra retry before
+    # reservation. Publish the complete record exclusively, then only observe.
+    if enabled:
+        pending = ROOT / ('pending-' + os.urandom(16).hex())
+        exclusive(pending, context_raw)
+        try:
+            os.link(pending, ACTIVE)
+            sync_directory(ROOT)
+        finally:
+            pending.unlink()
+        exclusive(selected / 'context.json', context_raw)
+    else:
+        exclusive(selected / 'context.json', context_raw)
+        exclusive(ACTIVE, context_raw)
     unit = 'azd-santa-install-' + digest[:16]
     recorder = '/usr/bin/python3 -I ' + str(selected / 'private_install_transport.py') + ' --record-terminal ' + str(selected / 'context.json') + ' ' + hashlib.sha256(context_raw).hexdigest()
     command(['systemd-run', '--no-block', '--unit=' + unit, '--property=Type=oneshot', '--property=RemainAfterExit=no',
