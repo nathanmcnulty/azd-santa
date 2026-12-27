@@ -4,8 +4,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "collectedAt", "performsMutation", "tenantId", "account", "release", "pilotGroup", "pilotDevice", "profiles", "summary"],
+  "if": { "properties": { "schemaVersion": { "const": "1.2" } } },
+  "then": { "properties": { "pilotDevice": { "required": ["configurationStates"], "not": { "required": ["configurationPoliciesReport"] } } } },
+  "else": { "properties": { "pilotDevice": { "required": ["configurationPoliciesReport"], "not": { "required": ["configurationStates"] } } } },
   "properties": {
-    "schemaVersion": { "const": "1.2" },
+    "schemaVersion": { "enum": ["1.2", "1.3"] },
     "collectedAt": { "type": "string", "format": "date-time" },
     "performsMutation": { "const": false },
     "tenantId": { "type": "string", "format": "uuid" },
@@ -24,7 +27,7 @@
     "pilotDevice": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["entraObjectId", "aadDeviceId", "managedDeviceId", "deviceName", "serialNumber", "operatingSystem", "osVersion", "complianceState", "lastSyncDateTime", "configurationStates"],
+      "required": ["entraObjectId", "aadDeviceId", "managedDeviceId", "deviceName", "serialNumber", "operatingSystem", "osVersion", "complianceState", "lastSyncDateTime"],
       "properties": {
         "entraObjectId": { "type": "string", "format": "uuid" },
         "aadDeviceId": { "type": "string", "format": "uuid" },
@@ -35,6 +38,31 @@
         "osVersion": { "type": "string", "minLength": 1 },
         "complianceState": { "type": "string", "minLength": 1 },
         "lastSyncDateTime": { "type": "string", "format": "date-time" },
+        "configurationPoliciesReport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "rows"],
+          "properties": {
+            "source": { "const": "getConfigurationPoliciesReportForDevice" },
+            "rows": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["policyId", "policyName", "intuneDeviceId", "deviceName", "policyStatus", "reportStatus"],
+                "properties": {
+                  "policyId": { "type": "string", "format": "uuid" },
+                  "policyName": { "type": "string", "minLength": 1 },
+                  "intuneDeviceId": { "type": "string", "format": "uuid" },
+                  "deviceName": { "type": "string", "minLength": 1 },
+                  "policyStatus": { "type": "integer" },
+                  "reportStatus": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
         "configurationStates": {
           "type": "array",
           "items": {

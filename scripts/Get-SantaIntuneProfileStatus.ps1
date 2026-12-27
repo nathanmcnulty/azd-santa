@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string] $ExpectedDeviceName,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json'),
     [string] $OutputPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profile-status.json'),
+    [switch] $GroupScoped,
     [switch] $UseExistingSession
 )
 
@@ -19,6 +20,73 @@ function Invoke-GraphRead {
     param([Parameter(Mandatory)][string] $Uri)
     return Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputType PSObject
 }
+function Test-SantaThrottle {
+    param([Parameter(Mandatory)][Exception] $Cause)
+    # Graph SDK can aggregate several failed retries. Every failure must be 429.
+    if ($Cause -is [AggregateException]) {
+        foreach ($failure in $Cause.InnerExceptions) {
+            if (-not (Test-SantaThrottle -Cause $failure)) { return $false }
+        }
+        return $Cause.InnerExceptions.Count -gt 0
+    }
+    $code = $Cause.PSObject.Properties['ResponseStatusCode']?.Value ?? $Cause.PSObject.Properties['StatusCode']?.Value
+    if ($null -eq $code -and $Cause.InnerException) { return Test-SantaThrottle -Cause $Cause.InnerException }
+    return ($code -is [int] -or $code -is [Net.HttpStatusCode]) -and [int] $code -eq 429
+}
+
+function Get-SantaDevicePolicyReport {
+    param([Parameter(Mandatory)][guid] $DeviceId, [Parameter(Mandatory)][string] $DeviceName)
+    # Request the observed device report shape. Neither template version nor the
+    # report event time establishes that the current configuration was applied.
+    $columns = @('PolicyId','PolicyName','IntuneDeviceId','DeviceName','PolicyStatus','PspdpuLastModifiedTimeUtc','TemplateVersion','ReportStatus')
+    $body = @{
+        filter = "(IntuneDeviceId eq '$DeviceId') and (PolicyBaseTypeName eq 'Microsoft.Management.Services.Api.DeviceConfiguration')"
+        select = $columns
+        top = 50
+        skip = 0
+    } | ConvertTo-Json -Compress
+    $json = Invoke-MgGraphRequest -Method POST -Uri '/beta/deviceManagement/reports/getConfigurationPoliciesReportForDevice' `
+        -ContentType 'application/json' -Body $body -OutputType Json
+    if ($json -isnot [string]) { throw 'Expected an inline device policy report.' }
+    $result = ConvertFrom-Json -InputObject $json -DateKind String -NoEnumerate
+    if ($result -isnot [pscustomobject] -or $result.PSObject.Properties['@odata.nextLink'] -or
+        $result.Schema -isnot [array] -or $result.Values -isnot [array] -or
+        ($result.TotalRowCount -isnot [int] -and $result.TotalRowCount -isnot [long]) -or
+        $result.TotalRowCount -gt 50 -or $result.TotalRowCount -ne $result.Values.Count) {
+        throw 'Incomplete device policy report.'
+    }
+    $index = @{}
+    foreach ($field in $result.Schema) {
+        if ($field.Column -isnot [string] -or [string]::IsNullOrWhiteSpace($field.Column) -or $index.ContainsKey($field.Column)) {
+            throw 'Invalid device policy report column.'
+        }
+        $index[$field.Column] = $index.Count
+    }
+    foreach ($column in $columns) {
+        if ($column -cnotin $index.Keys) { throw 'Missing device policy report column.' }
+    }
+    foreach ($values in $result.Values) {
+        if ($values -isnot [array] -or $values.Count -ne $index.Count) { throw 'Malformed device policy report row.' }
+        foreach ($column in 'PolicyId','PolicyName','IntuneDeviceId','DeviceName','ReportStatus') {
+            $value = $values[$index[$column]]
+            if ($value -isnot [string] -or [string]::IsNullOrWhiteSpace($value)) { throw 'Invalid device policy report value.' }
+        }
+        $status = $values[$index.PolicyStatus]
+        if (($status -isnot [long] -and $status -isnot [int]) -or
+            $values[$index.IntuneDeviceId] -ine $DeviceId.ToString() -or $values[$index.DeviceName] -cne $DeviceName) {
+            throw 'Invalid device policy status or enrollment.'
+        }
+        [pscustomobject]@{
+            policyId = $values[$index.PolicyId]
+            policyName = $values[$index.PolicyName]
+            intuneDeviceId = $values[$index.IntuneDeviceId]
+            deviceName = $values[$index.DeviceName]
+            policyStatus = $status
+            reportStatus = $values[$index.ReportStatus]
+        }
+    }
+}
+
 function Get-SantaDeviceStatuses {
     param([Parameter(Mandatory)][string] $ObjectId, [Parameter(Mandatory)][uri] $GraphBaseUri)
     if ($GraphBaseUri.Scheme -cne 'https' -or $GraphBaseUri.UserInfo -or
@@ -128,33 +196,40 @@ $managedDevice = @($managedDevices.value)[0]
 if ([string] $managedDevice.deviceName -cne $ExpectedDeviceName -or [string] $managedDevice.operatingSystem -ine 'macOS') {
     throw "Intune pilot device does not match macOS device '$ExpectedDeviceName'."
 }
-$deviceConfigurationStates = Invoke-GraphRead -Uri "/beta/deviceManagement/managedDevices/$($managedDevice.id)/deviceConfigurationStates?`$top=200"
-
-if ($null -eq $deviceConfigurationStates -or $null -eq $deviceConfigurationStates.PSObject.Properties['value'] -or
-    $deviceConfigurationStates.value -isnot [array] -or
-    $null -ne $deviceConfigurationStates.PSObject.Properties['@odata.nextLink']) {
-    throw 'Pilot device configuration-state lookup did not return a complete Graph collection.'
-}
-$stateCount = $deviceConfigurationStates.PSObject.Properties['@odata.count']
-if ($null -ne $stateCount -and (($stateCount.Value -isnot [int] -and $stateCount.Value -isnot [long]) -or
-        $stateCount.Value -ne $deviceConfigurationStates.value.Count)) {
-    throw 'Pilot device configuration-state lookup returned invalid @odata.count.'
+$policyRows = $null
+try {
+    $deviceConfigurationStates = Invoke-GraphRead -Uri "/beta/deviceManagement/managedDevices/$($managedDevice.id)/deviceConfigurationStates?`$top=200"
+} catch {
+    if (-not (Test-SantaThrottle -Cause $_.Exception)) { throw }
+    $policyRows = @(Get-SantaDevicePolicyReport -DeviceId $managedDevice.id -DeviceName $ExpectedDeviceName)
 }
 
-foreach ($configurationState in $deviceConfigurationStates.value) {
-    if ($configurationState -isnot [pscustomobject]) {
-        throw 'Pilot device configuration-state lookup returned a malformed row.'
+if ($null -eq $policyRows) {
+    if ($null -eq $deviceConfigurationStates -or $null -eq $deviceConfigurationStates.PSObject.Properties['value'] -or
+        $deviceConfigurationStates.value -isnot [array] -or
+        $null -ne $deviceConfigurationStates.PSObject.Properties['@odata.nextLink']) {
+        throw 'Pilot device configuration-state lookup did not return a complete Graph collection.'
     }
-    foreach ($field in 'id', 'displayName', 'state') {
-        $property = $configurationState.PSObject.Properties[$field]
-        if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
-            throw "Pilot device configuration-state row has an invalid '$field'."
+    $stateCount = $deviceConfigurationStates.PSObject.Properties['@odata.count']
+    if ($null -ne $stateCount -and (($stateCount.Value -isnot [int] -and $stateCount.Value -isnot [long]) -or
+            $stateCount.Value -ne $deviceConfigurationStates.value.Count)) {
+        throw 'Pilot device configuration-state lookup returned invalid @odata.count.'
+    }
+    foreach ($configurationState in $deviceConfigurationStates.value) {
+        if ($configurationState -isnot [pscustomobject]) {
+            throw 'Pilot device configuration-state lookup returned a malformed row.'
         }
-    }
-    $version = $configurationState.PSObject.Properties['version']
-    if ($null -eq $version -or ($version.Value -isnot [int] -and $version.Value -isnot [long]) -or
-        $version.Value -lt 0 -or $version.Value -gt [int]::MaxValue) {
-        throw "Pilot device configuration-state row has an invalid 'version'."
+        foreach ($field in 'id', 'displayName', 'state') {
+            $property = $configurationState.PSObject.Properties[$field]
+            if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
+                throw "Pilot device configuration-state row has an invalid '$field'."
+            }
+        }
+        $version = $configurationState.PSObject.Properties['version']
+        if ($null -eq $version -or ($version.Value -isnot [int] -and $version.Value -isnot [long]) -or
+            $version.Value -lt 0 -or $version.Value -gt [int]::MaxValue) {
+            throw "Pilot device configuration-state row has an invalid 'version'."
+        }
     }
 }
 
@@ -176,16 +251,17 @@ $report = [ordered]@{
         osVersion = [string] $managedDevice.osVersion
         complianceState = [string] $managedDevice.complianceState
         lastSyncDateTime = ([DateTimeOffset] $managedDevice.lastSyncDateTime).ToString('o')
-        configurationStates = @($deviceConfigurationStates.value | ForEach-Object {
-            [ordered]@{
-                id = [string] $_.id
-                displayName = [string] $_.displayName
-                state = [string] $_.state
-                version = [int] $_.version
-            }
-        })
     }
     profiles = @()
+}
+if ($null -ne $policyRows) {
+    $report.schemaVersion = '1.3'
+    $report.pilotDevice.configurationPoliciesReport = [ordered]@{
+        source = 'getConfigurationPoliciesReportForDevice'
+        rows = $policyRows
+    }
+} else {
+    $report.pilotDevice.configurationStates = @($deviceConfigurationStates.value | Select-Object id, displayName, state, version)
 }
 foreach ($spec in @($manifest.profiles | Sort-Object order)) {
     $record = @($receipt.profiles | Where-Object id -eq $spec.id)[0]
@@ -230,7 +306,7 @@ foreach ($spec in @($manifest.profiles | Sort-Object order)) {
         })
     }
 }
-$report.summary = Test-SantaIntuneProfileReport -State ([pscustomobject] $report)
+$report.summary = Test-SantaIntuneProfileReport -State ([pscustomobject] $report) -GroupScoped:$GroupScoped
 $json = ([pscustomobject] $report) | ConvertTo-Json -Depth 20
 if (-not ($json | Test-Json -SchemaFile (Join-Path $root 'schemas/intune-profile-status.schema.json') -ErrorAction Stop)) {
     throw 'Generated Intune profile status report does not satisfy its schema.'

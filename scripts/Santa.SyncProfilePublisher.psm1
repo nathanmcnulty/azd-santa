@@ -51,8 +51,10 @@ function Read-SyncReceipt([string]$Path,$Target) {
     Assert-Sync (@($objects|Sort-Object -Unique).Count -eq 5)
     $owned=@($receipt.profiles|Where-Object id -CEQ 'configuration')
     Assert-Sync ($owned.Count -eq 1 -and $owned[0].objectId -ieq $Target.configuration)
+    $suffix=" [$(([guid]$Target.group).ToString('D'))]"
+    if ($owned[0].displayName -cne "Santa $release - configuration$suffix") { $suffix='' }
     [pscustomobject]@{receipt=$receipt;sha256=$inputFile.sha256;name=$owned[0].displayName
-        description="[azd-santa:$release`:configuration] Template-owned Intune profile."}
+        description="[azd-santa:$release`:configuration]$suffix Template-owned Intune profile."}
 }
 function Read-SyncSnapshot($Target,$Owned) {
     Assert-SyncContext $Target

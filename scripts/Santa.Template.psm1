@@ -240,7 +240,7 @@ function Test-SantaPilotAssignment {
 
 function Test-SantaIntuneProfileReport {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][psobject] $State)
+    param([Parameter(Mandatory)][psobject] $State, [switch] $GroupScoped)
     $manifest = Get-ProfileManifest
     $lock = Get-SantaLock
     $failures = [System.Collections.Generic.List[string]]::new()
@@ -257,6 +257,7 @@ function Test-SantaIntuneProfileReport {
     }
 
     $pilotGroupId = [string] $State.pilotGroup.id
+    $groupSuffix = if ($GroupScoped) { " [$(([guid]$pilotGroupId).ToString('D'))]" } else { '' }
     $pilotDeviceBound = (
         [string] $State.pilotGroup.memberId -ceq [string] $State.pilotDevice.entraObjectId -and
         -not [string]::IsNullOrWhiteSpace([string] $State.pilotDevice.aadDeviceId) -and
@@ -267,7 +268,8 @@ function Test-SantaIntuneProfileReport {
     $assignmentProven = $true
     $requiredProfilesDelivered = $true
     $profileStatusRowCount = 0
-    $pilotDeviceConfigurationStateCount = @($State.pilotDevice.configurationStates).Count
+    $inlineReport = $State.schemaVersion -ceq '1.3'
+    $pilotDeviceConfigurationStateCount = if ($inlineReport) { 0 } else { @($State.pilotDevice.configurationStates).Count }
     foreach ($spec in @($manifest.profiles | Sort-Object order)) {
         $profileMatches = @($State.profiles | Where-Object id -eq $spec.id)
         if ($profileMatches.Count -ne 1) {
@@ -277,7 +279,8 @@ function Test-SantaIntuneProfileReport {
         }
         $statusProfile = $profileMatches[0]
         $expectedName = "Santa $($lock.release.tag) - $($spec.id)"
-        $expectedDescription = "[azd-santa:$($lock.release.tag):$($spec.id)] Template-owned Intune profile."
+        $expectedName += $groupSuffix
+        $expectedDescription = "[azd-santa:$($lock.release.tag):$($spec.id)]$groupSuffix Template-owned Intune profile."
         if ([string] $statusProfile.displayName -cne $expectedName -or [string] $statusProfile.description -cne $expectedDescription) {
             $failures.Add("profile:$($spec.id):ownership")
             $assignmentProven = $false
@@ -290,13 +293,27 @@ function Test-SantaIntuneProfileReport {
         $rows = @($statusProfile.deviceStatuses)
         $profileStatusRowCount += $rows.Count
         if ($spec.required) {
-            $deviceStateMatches = @($State.pilotDevice.configurationStates | Where-Object id -eq $statusProfile.objectId)
-            if ($deviceStateMatches.Count -ne 1) {
-                $failures.Add("profile:$($spec.id):pilot-device-state")
-                $requiredProfilesDelivered = $false
-            } elseif ([string] $deviceStateMatches[0].state -inotmatch '^(succeeded|remediated)$') {
-                $failures.Add("profile:$($spec.id):$([string] $deviceStateMatches[0].state)")
-                $requiredProfilesDelivered = $false
+            if ($inlineReport) {
+                $evidence = $State.pilotDevice.configurationPoliciesReport
+                $matchesForPolicy = @($evidence.rows | Where-Object policyId -EQ $statusProfile.objectId)
+                if ($evidence.source -cne 'getConfigurationPoliciesReportForDevice' -or $matchesForPolicy.Count -ne 1 -or
+                    $matchesForPolicy[0].policyName -cne $expectedName -or
+                    $matchesForPolicy[0].intuneDeviceId -ine $State.pilotDevice.managedDeviceId -or
+                    $matchesForPolicy[0].deviceName -cne $State.pilotDevice.deviceName -or
+                    ($matchesForPolicy[0].policyStatus -isnot [int] -and $matchesForPolicy[0].policyStatus -isnot [long]) -or
+                    $matchesForPolicy[0].policyStatus -ne 2 -or $matchesForPolicy[0].reportStatus -cne 'Succeeded') {
+                    $failures.Add("profile:$($spec.id):device-policy-report")
+                    $requiredProfilesDelivered = $false
+                }
+            } else {
+                $deviceStateMatches = @($State.pilotDevice.configurationStates | Where-Object id -eq $statusProfile.objectId)
+                if ($deviceStateMatches.Count -ne 1) {
+                    $failures.Add("profile:$($spec.id):pilot-device-state")
+                    $requiredProfilesDelivered = $false
+                } elseif ([string] $deviceStateMatches[0].state -inotmatch '^(succeeded|remediated)$') {
+                    $failures.Add("profile:$($spec.id):$([string] $deviceStateMatches[0].state)")
+                    $requiredProfilesDelivered = $false
+                }
             }
             if ([int] $statusProfile.overview.errorCount -gt 0 -or [int] $statusProfile.overview.failedCount -gt 0) {
                 $failures.Add("profile:$($spec.id):overview")
@@ -307,7 +324,7 @@ function Test-SantaIntuneProfileReport {
                 [string] $_.id -clike "*$statusSuffix" -and
                 [string] $_.deviceDisplayName -ceq [string] $State.pilotDevice.deviceName
             })
-            if ($pilotRows.Count -ne 1 -or [string] $pilotRows[0].status -inotmatch '^(succeeded|remediated)$' -or
+            if ($pilotRows.Count -ne 1 -or [string] $pilotRows[0].status -notin @('succeeded','remediated','compliant') -or
                 [DateTimeOffset] $pilotRows[0].lastReportedDateTime -lt [DateTimeOffset] $statusProfile.lastModifiedDateTime) {
                 $failures.Add("profile:$($spec.id):fresh-device-status")
                 $requiredProfilesDelivered = $false
