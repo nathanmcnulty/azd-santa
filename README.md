@@ -103,6 +103,12 @@ cd azd-santa
 azd hooks run preprovision
 ```
 
+## Upgrade an existing project
+
+Use the reviewed target release to preview and apply a local file upgrade.
+The helper preserves azd environment and ownership state. See
+[standalone upgrades and release notices](docs/solution-upgrades.md).
+
 ## Management and development prerequisites
 
 Maintained PowerShell management scripts and modules require PowerShell **7.6 or
