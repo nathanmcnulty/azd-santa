@@ -89,11 +89,11 @@ Monitor enrollment. Status skips rule lookup. Create and Observe still require
 zero rules. A missing checkpoint, binding mismatch, foreign or extra
 Mac, or mode drift fails the check. Do not retry Create to get status.
 
-- `NoCheckIn` means no active session or flight timestamps were observed, including an empty enrollment.
+- `NoCheckIn` means both preflight and postflight timestamps are absent and no session is active. This includes an empty enrollment.
 - `Started` means a session is active or the latest preflight lacks an equal or later postflight. A rule download can start a session without updating preflight.
 - `Completed` means a postflight was recorded with no active session or newer preflight.
 
 `PreflightUtc` and `PostflightUtc` are independent last timestamps reported by
 Zentral (blank when absent). They cannot prove a shared cycle or endpoint health.
-The worker accepts naive timestamps only on the pinned Zentral revision
-(`88e67b3`) with `TIME_ZONE = 'UTC'` and `USE_TZ = False`.
+The worker accepts naive timestamps only after verifying the runtime matches
+the pinned Zentral revision (`88e67b3`) and confirming `TIME_ZONE = 'UTC'` and `USE_TZ = False`.
