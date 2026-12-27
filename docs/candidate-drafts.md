@@ -103,6 +103,11 @@ keys, validates the 1.1 schema and requires the exact canonical encoding. It
 returns the recomputed `candidateId` and `outputDigest` when both match the
 embedded values. A failure raises a terminating error.
 
+Even without evidence, observation times must be ordered and no later than
+evaluation. A single event has identical first and last times. Device count
+cannot exceed event count, which is capped at 256. Review expiry must fall
+after evaluation and within 30 days of it.
+
 By default this checks internal consistency only. Anyone who can edit the
 draft can recompute both hashes. To also check reproducibility against the
 private normalized input, supply the event array used for generation.
@@ -119,6 +124,33 @@ match, including the evidence digest, observation times and counts, adds
 projection only. It establishes no independent provenance, current validity,
 human approval, counterfactual result, publication authority, delivery or active
 rule status.
+
+## Review a current draft
+
+From the repository root, create and review a synthetic draft in a private
+temporary directory. Each run uses a unique filename and a one-day UTC window.
+
+```powershell
+$evidence = './tests/fixtures/candidates/events.json'
+$privateDir = [IO.Directory]::CreateTempSubdirectory('santa-review-')
+$draft = Join-Path $privateDir.FullName "synthetic-$([guid]::NewGuid()).json"
+$evaluation = [DateTimeOffset]::UtcNow
+
+./scripts/New-SantaRuleCandidate.ps1 -InputPath $evidence -Policy BLOCKLIST `
+  -EvaluationTime $evaluation -ReviewExpiresAt $evaluation.AddDays(1) `
+  -OutputPath $draft
+./scripts/Test-SantaRuleCandidate.ps1 -InputPath $draft -EvidencePath $evidence -ForReview
+```
+
+`-ForReview` requires `-EvidencePath`. After exact replay, the current UTC time
+must be at or after `evaluationTime` and strictly before `reviewExpiresAt`.
+Omit `-ForReview` for historical replay, including the dated example above
+once it expires.
+
+The result adds the proposed policy and binary SHA-256, evidence digest,
+event and device counts, first and last observation times, review expiry and
+outstanding risk flags to the verified identity and replay result. This summary
+grants no approval and publishes nothing.
 
 ## Review, conflicts and publication gates
 

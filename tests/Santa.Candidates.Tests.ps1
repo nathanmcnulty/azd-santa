@@ -57,6 +57,53 @@ Describe 'Offline Santa candidate artifact verification' {
         Compare-Object $before $after -Property Path, Hash | Should -BeNullOrEmpty
     }
 
+    It 'requires matching evidence for review' {
+        { & $script:checker $script:artifact -ForReview } | Should -Throw '*requires EvidencePath*'
+        $changed = Write-Input $script:fixture.Replace('"DENY"', '"ALLOW"')
+        { & $script:checker $script:artifact -ForReview -EvidencePath $changed } | Should -Throw '*do not match the supplied evidence*'
+    }
+
+    It 'checks review at <boundary> without restricting historical replay' -ForEach @(
+        @{ boundary = 'before evaluation'; days = 0; ticks = -1; valid = $false }
+        @{ boundary = 'evaluation'; days = 0; ticks = 0; valid = $true }
+        @{ boundary = 'last tick'; days = 7; ticks = -1; valid = $true }
+        @{ boundary = 'expiry'; days = 7; ticks = 0; valid = $false }
+    ) {
+        $instant = $script:evaluation.AddDays($days).AddTicks($ticks).UtcDateTime
+        Mock Get-Date -ModuleName Santa.Candidates { $instant } -ParameterFilter { $AsUTC }
+        $params = @{ InputPath = $script:artifact; EvidencePath = $script:evidencePath }
+        (Test-SantaRuleCandidate @params).evidenceMatched | Should -BeTrue
+        if (-not $valid) {
+            { Test-SantaRuleCandidate @params -ForReview } | Should -Throw '*outside*review window*'
+            return
+        }
+        $result = Test-SantaRuleCandidate @params -ForReview
+        $draft = ConvertFrom-Json $script:generated -DateKind String
+        $result.evidenceMatched | Should -BeTrue
+        $result.policy | Should -BeExactly 'BLOCKLIST'
+        $result.binarySha256 | Should -BeExactly ('a' * 64)
+        foreach ($key in 'candidateId','outputDigest','evidenceDigest','reviewExpiresAt') {
+            $result.$key | Should -BeExactly $draft.$key
+        }
+        foreach ($key in 'eventCount','deviceCount','firstSeen','lastSeen') {
+            $result.$key | Should -BeExactly $draft.observation.$key
+        }
+        ($result.riskFlags -join ',') | Should -BeExactly ($draft.riskFlags -join ',')
+    }
+
+    It 'rejects impossible standalone <field>' -ForEach @(
+        @{ field = 'expiry'; old = '2026-09-29'; new = '2026-09-22'; errorText = '*ReviewExpiresAt*' }
+        @{ field = 'duration'; old = '2026-09-29'; new = '2026-10-23'; errorText = '*30 days*' }
+        @{ field = 'future observations'; old = '2026-09-21'; new = '2026-09-23'; errorText = '*observation times*' }
+        @{ field = 'single event span'; old = '"firstSeen":"2026-09-21'; new = '"firstSeen":"2026-09-20'; errorText = '*observation times*' }
+        @{ field = 'reversed times'; old = '"lastSeen":"2026-09-21'; new = '"lastSeen":"2026-09-20'; errorText = '*observation times*' }
+        @{ field = 'device count'; old = '"deviceCount":1'; new = '"deviceCount":2'; errorText = '*observation counts*' }
+        @{ field = 'event count'; old = '"eventCount":1'; new = '"eventCount":257'; errorText = '*observation counts*' }
+    ) {
+        $path = Write-Input $script:generated.Replace($old, $new)
+        { Test-SantaRuleCandidate $path } | Should -Throw $errorText
+    }
+
     It 'uses the recorded policy and exact UTC ticks across a date boundary' {
         $start = [datetimeoffset]'2026-09-22T01:59:59.9999999+02:00'
         $path = Join-Path $TestDrive 'midnight.json'
@@ -83,7 +130,7 @@ Describe 'Offline Santa candidate artifact verification' {
 
     It 'rejects a self-consistent altered <field> with the original evidence digest' -ForEach @(
         @{ field = 'count'; original = '"eventCount":1'; replacement = '"eventCount":2' }
-        @{ field = 'time'; original = '"firstSeen":"2026-09-21T18'; replacement = '"firstSeen":"2026-09-21T17' }
+        @{ field = 'time'; original = '2026-09-21T18'; replacement = '2026-09-21T17' }
     ) {
         $payload = $script:generated.Replace($original, $replacement) -replace ',"outputDigest":"[0-9a-f]{64}"}$', '}'
         $identity = $payload -replace ',"candidateId":"candidate-[0-9a-f]{64}"', ''

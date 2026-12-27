@@ -138,12 +138,18 @@ function New-SantaRuleCandidate {
     [pscustomobject]@{ candidateId = $draft.candidateId; outputDigest = $draft.outputDigest; eventCount = $draft.eventCount; outputPath = $outputFile; whatIf = [bool]$WhatIfPreference }
 }
 
+function Assert-SantaReviewWindow {
+    param([datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt)
+
+    if ($ReviewExpiresAt -le $EvaluationTime -or ($ReviewExpiresAt - $EvaluationTime) -gt [timespan]::FromDays(30)) {
+        throw 'ReviewExpiresAt must be after EvaluationTime and within 30 days.'
+    }
+}
+
 function New-SantaCandidateDraft {
     param([string]$InputPath, [string]$Policy, [datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt)
 
-    if ($ReviewExpiresAt -le $EvaluationTime -or ($ReviewExpiresAt - $EvaluationTime).TotalDays -gt 30) {
-        throw 'ReviewExpiresAt must be after EvaluationTime and within 30 days.'
-    }
+    Assert-SantaReviewWindow $EvaluationTime $ReviewExpiresAt
     $inputFile = Resolve-SantaCandidatePath $InputPath
     $bytes = Read-SantaCandidateInput $inputFile
     $null = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
@@ -228,9 +234,11 @@ function Test-SantaRuleCandidate {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$InputPath,
-        [ValidateNotNullOrEmpty()][string]$EvidencePath
+        [ValidateNotNullOrEmpty()][string]$EvidencePath,
+        [switch]$ForReview
     )
 
+    if ($ForReview -and -not $EvidencePath) { throw 'ForReview requires EvidencePath.' }
     $inputFile = Resolve-SantaCandidatePath $InputPath
     $bytes = Read-SantaCandidateInput $inputFile
 
@@ -262,6 +270,17 @@ function Test-SantaRuleCandidate {
         }
         $parsed
     }
+    $evaluation, $expiry, $first, $last = $timestamps
+    Assert-SantaReviewWindow $evaluation $expiry
+    $observation = $candidate.observation
+    if ($first -gt $last -or $last -gt $evaluation -or
+        ($observation.eventCount -eq 1 -and $first -ne $last)) {
+        throw 'Candidate observation times are inconsistent.'
+    }
+    if ($observation.eventCount -gt 256 -or $observation.deviceCount -gt $observation.eventCount) {
+        throw 'Candidate observation counts are inconsistent.'
+    }
+
     $canonical = ConvertTo-SantaCandidateFieldOrder $candidate (ConvertFrom-Json -InputObject $schema -AsHashtable)
     $encoded = $utf8.GetString((ConvertTo-SantaJsonByteArray $canonical))
     if (-not [string]::Equals($json, $encoded, [StringComparison]::Ordinal)) {
@@ -284,11 +303,26 @@ function Test-SantaRuleCandidate {
     $result = [ordered]@{ candidateId = $candidateId; outputDigest = $outputDigest }
     if ($PSBoundParameters.ContainsKey('EvidencePath')) {
         $draft = New-SantaCandidateDraft -InputPath $EvidencePath -Policy $candidate.proposedRule.policy `
-            -EvaluationTime $timestamps[0] -ReviewExpiresAt $timestamps[1]
+            -EvaluationTime $evaluation -ReviewExpiresAt $expiry
         if (-not [Linq.Enumerable]::SequenceEqual[byte]($bytes, $draft.bytes)) {
             throw 'Candidate bytes do not match the supplied evidence.'
         }
         $result.evidenceMatched = $true
+    }
+    if ($ForReview) {
+        $now = Get-Date -AsUTC
+        if ($now -lt $evaluation.UtcDateTime -or $now -ge $expiry.UtcDateTime) {
+            throw 'Current UTC time is outside the candidate review window.'
+        }
+        $result.policy = $candidate.proposedRule.policy
+        $result.binarySha256 = $candidate.proposedRule.identifier
+        $result.evidenceDigest = $candidate.evidenceDigest
+        $result.eventCount = $observation.eventCount
+        $result.deviceCount = $observation.deviceCount
+        $result.firstSeen = $observation.firstSeen
+        $result.lastSeen = $observation.lastSeen
+        $result.reviewExpiresAt = $candidate.reviewExpiresAt
+        $result.riskFlags = $candidate.riskFlags
     }
     [pscustomobject]$result
 }
