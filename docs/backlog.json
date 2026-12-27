@@ -40,8 +40,8 @@
       ],
       "evidence": [
         "Reconciled reviewed tracking tip 47242ce384f98e80b6b6f218d13388bc0ee02d54 against freshly fetched origin/main bc9c9a4124796a11db677aea90c038727da46f4f in a clean owned worktree. No dirty canonical bytes, source files or unrelated branch history were copied.",
-        "Current main adds pull request #25, which closes issue #24 and resolves the paginated profile-status read defect. The repository has no open issues; open dependency pull request #23 does not overlap these tracking paths. SANTA-002 remains proposed because the source fix does not prove effective Monitor-profile delivery on the test Mac.",
-        "Items SANTA-002, SANTA-003, SANTA-004, SANTA-005, SANTA-006 remain proposed because their existing acceptance gates are not satisfied by the current source changes alone.",
+        "At the 2026-10-04 review, main included pull request #25, which closed issue #24 and resolved the paginated profile-status read defect. The repository had no open issues. Open dependency pull request #23 did not overlap these tracking paths. SANTA-002 remained proposed because the source fix did not prove effective Monitor-profile delivery on the test Mac.",
+        "At that review, SANTA-002, SANTA-003, SANTA-004, SANTA-005 and SANTA-006 remained proposed because the source changes alone did not satisfy their acceptance gates.",
         "Exact current-source offline validation generated a mutation-free what-if plan, validated five MONITOR profiles and package/cleanup fixtures, passed 39/39 Pester tests, and left committed generated profiles unchanged. No package upload, assignment, Graph/Azure mutation or real-Mac endpoint operation occurred."
       ],
       "blocker": null,
@@ -52,7 +52,7 @@
       "title": "Close the Monitor-mode macOS profile-delivery evidence gate",
       "kind": "verification",
       "priority": "P1",
-      "status": "proposed",
+      "status": "done",
       "wave": 2,
       "problem": "Package/local health and portal assignment status do not establish effective profile receipt on the test Mac.",
       "scope": [
@@ -78,7 +78,11 @@
         "AGENTS.md"
       ],
       "evidence": [
-        "docs/backend-status.md records historical Intune install and successful profile status on the one-Mac Monitor pilot. Fresh exact-device evidence of the delivered profile revision and effective payload is still required."
+        "2026-12-27 authorized one-Mac Monitor pilot. The Mac serial matched the exact Intune enrollment. The current group-scoped collector returned five compliant rows with assignmentProven and deliveryReadiness both true.",
+        "All five Microsoft Graph v1.0 profiles were version 1. Their decoded payloads matched the deployment XML after trimming only trailing CR and LF characters. Modification times matched the collector report.",
+        "On the Mac, system_profiler SPConfigurationProfileDataType showed matching payload identifiers and UUIDs for all five payloads. All ten expected settings matched after normalizing OpenStep representations, including PPPC and background service management. Managed preferences matched exactly across four keys, including all seven static rules.",
+        "santad and santactl matched Santa 2026.8 build 244. Santa was running in Monitor mode with the system extension active. An earlier doctor check showed the expected disabled sync state.",
+        "Baseline receipt acceptance only. Changed-revision transitions and provider qualification remain open. The comparison does not establish byte-for-byte identity on the Mac or verify every OS permission grant."
       ],
       "blocker": null
     },
