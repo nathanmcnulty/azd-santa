@@ -18,17 +18,114 @@ in the extracted folder.
 
 ## Intune-only Monitor pilot
 
-Use the extracted pilot kit or a reviewed local checkout containing the
-vendored Santa PKG and verification receipt. You need a supported
-Intune-enrolled pilot Mac (macOS 14 or later) and a static Entra security
-group whose sole direct member is that Mac's device object. On the
-management host, use PowerShell 7.6+ with `Microsoft.Graph.Authentication`
-installed. The live steps require separate approval for the exact tenant,
-group, device, and delegated operator account, with the existing Graph consent
-and Intune permissions for each operation.
+Keep Santa in Monitor mode on **one supported Intune-enrolled Mac** running
+macOS 14 or later. Its device object must be the sole direct member of a static Entra
+security group.
 
-The three deployment steps below check these existing delegated Graph
-scopes. Local previews need no Graph access.
+- Before live steps, get separate approval for the exact tenant, group, device
+  and delegated operator account. Confirm existing [Graph consent and Intune
+  permissions](#graph-access) for each operation.
+- Use PowerShell 7.6+ with [Microsoft.Graph.Authentication](#graph-access)
+  installed. Open the extracted kit root or a reviewed checkout containing
+  the vendored Santa PKG and verification receipt.
+
+### 1. Preview and apply the prerequisite profiles
+
+Fill in the values once. Keep this PowerShell window open through publication.
+The scripts generate profiles and pass receipts and reports between steps
+automatically. Steps 1–3 require no manual file work.
+
+Preview locally without signing in.
+
+```powershell
+$target = @{
+    TenantId           = '<tenant-id>'
+    PilotGroupId       = '<static-security-group-object-id>'
+    ExpectedDeviceName = '<exact-device-name>'
+    ExpectedAccount    = '<operator-upn>'
+}
+$groupName = '<exact-group-display-name>'
+$organization = '<organization-for-profile-payloads>'
+./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization
+```
+
+With approval, confirm the preview shows the intended target, then apply.
+
+```powershell
+./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization -Apply -Confirm
+```
+
+### 2. Read exact-device status
+
+Let the Mac check in. Run the command and sign in with the same tenant
+and account when prompted.
+
+```powershell
+$status = ./scripts/Get-SantaIntuneProfileStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount -ExpectedDeviceName $target.ExpectedDeviceName
+$status.summary | Format-List deliveryReadiness, failures
+```
+
+**Proceed only when `summary.deliveryReadiness` is `True`** for System
+Extension, TCC/PPPC, Service Management and Monitor configuration.
+Notifications are optional. If false, stop and [check the failures](#profile-delivery-failures).
+
+### 3. Preview and publish the pinned PKG
+
+If the report is over 30 minutes old, repeat [step 2](#2-read-exact-device-status).
+The local preview checks the PKG and verification receipt against the release
+lock and rechecks the target, report freshness and readiness before sign-in.
+
+```powershell
+./scripts/Invoke-SantaIntunePackage.ps1 @target -ExpectedPilotGroupName $groupName
+```
+
+After a successful preview and separate approval for publication, confirm
+the one-Mac target and publish.
+
+```powershell
+./scripts/Invoke-SantaIntunePackage.ps1 @target -ExpectedPilotGroupName $groupName -Apply -Confirm
+```
+
+If interrupted, [review the app before retrying](#interrupted-publication).
+
+### Optional installation check
+
+Run this in the **same PowerShell session** as publication. It reuses the
+publisher's Graph session and leaves assignments unchanged.
+
+```powershell
+./scripts/Get-SantaIntuneAppStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount
+```
+
+For `awaiting-report`, check again after the Mac checks in. For `reported`,
+review install state, version and freshness under `observation`.
+
+### 4. Verify on the Mac
+
+After Intune reports the app installed on the exact pilot Mac, copy only
+`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management kit or
+reviewed checkout to that Mac. On the Mac, run this from the directory
+containing the copy:
+
+```zsh
+/bin/zsh ./Test-SantaEndpoint.sh 2026.8 "$HOME/.santa-pilot-evidence"
+```
+
+The script checks Santa's version, Monitor mode, doctor output, and system
+extension. It may ask for administrator approval. Keep the private timestamped
+directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
+`SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
+Santa health. Use Intune's exact-device installation status for delivery proof.
+
+### 5. Close out the pilot
+
+If keeping the pilot, retain Monitor mode and the existing assignments scoped
+to the one pilot Mac. Keep the decision, Intune receipts and local evidence
+private. For separately approved teardown, follow [Safe rollback](#safe-rollback).
+
+### Graph access
+
+The scripts check these existing delegated Graph scopes. Local previews need no Graph access.
 
 | Operation | Delegated Graph scopes |
 | --- | --- |
@@ -47,32 +144,7 @@ through the Intune-provided content storage URL. This path requires no customer
 Azure subscription or resource group, Azure CLI, azd, GitHub, CI, Pester, or
 Python at deployment time. Defender, Workshop, and sync services are optional.
 
-### 1. Preview and apply the prerequisite profiles
-
-From the extracted kit root (or reviewed checkout root), fill in the exact
-values once. The preview generates and validates the local profiles and shows
-the intended target without signing in.
-
-```powershell
-$target = @{
-    TenantId           = '<tenant-id>'
-    PilotGroupId       = '<static-security-group-object-id>'
-    ExpectedDeviceName = '<exact-device-name>'
-    ExpectedAccount    = '<operator-upn>'
-}
-$groupName = '<exact-group-display-name>'
-$organization = '<organization-for-profile-payloads>'
-./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization
-```
-
-After live authorization, run the apply command and confirm the target.
-System Extension, TCC/PPPC, Service Management, and Monitor configuration are
-required for the package gate. The publisher also assigns the optional
-notifications profile.
-
-```powershell
-./scripts/Invoke-SantaIntuneProfiles.ps1 @target -ExpectedGroupDisplayName $groupName -Organization $organization -Apply -Confirm
-```
+### Profile delivery failures
 
 The publisher checks the tenant, account, group, and sole macOS member and
 reads back the pilot-only assignments. It writes the exact profile object IDs
@@ -80,32 +152,12 @@ to `.azure/azd-santa/intune-profiles-receipt.json`. Payload drift requires a
 separate reviewed `-AllowProfileUpdate`. The receipt records package status as
 `unknown`.
 
-### 2. Read exact-device status
-
-Allow the Mac to check in. Use the collector's ordinary sign-in flow with the
-same tenant and account. It reads the group and device identities and the exact
-profiles from the apply receipt. It does not request a device sync.
-
-```powershell
-$status = ./scripts/Get-SantaIntuneProfileStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount -ExpectedDeviceName $target.ExpectedDeviceName
-$status.summary | Format-List deliveryReadiness, failures
-```
-
-Proceed when `summary.deliveryReadiness` is `True`. This is the package readiness gate
-in `.azure/azd-santa/intune-profile-status.json`. A required profile must have
+The collector reads the group, device and exact profiles from the apply
+receipt without requesting a device sync. In
+`.azure/azd-santa/intune-profile-status.json`, each required profile needs
 a successful configuration state on the bound Intune device and a matching
 success row reported after the profile's last modification, with no failed
-or error count. Use a report collected within 30 minutes of package publication.
-
-If the device configuration state lookup returns HTTP 429, the collector
-queries `getConfigurationPoliciesReportForDevice` once for the bound enrollment.
-The read-only POST must return a complete report within 50 rows. Status format
-1.3 records these rows under `pilotDevice.configurationPoliciesReport` and
-counts zero legacy device configuration states. Format 1.2 remains valid.
-Each required policy needs one exact ID and name match with numeric
-`PolicyStatus` 2 and `ReportStatus` `Succeeded`. A mismatch produces
-`profile:<id>:device-policy-report`. Only the separate device status row
-establishes freshness. Template version and report event time do not.
+or error count.
 
 If readiness is false, use `summary.failures` to choose the next check:
 
@@ -141,20 +193,26 @@ Keep publication blocked until a fresh report passes the gate. Never infer
 delivery from assignment, reuse a stale report, widen the pilot group, reapply
 profiles, or change account or device scope to clear a failure.
 
-### 3. Preview and publish the pinned PKG
+If the device configuration state lookup returns HTTP 429, the collector
+queries `getConfigurationPoliciesReportForDevice` once for the bound enrollment.
+The read-only POST must return a complete report within 50 rows. Status format
+1.3 records these rows under `pilotDevice.configurationPoliciesReport` and
+counts zero legacy device configuration states. Format 1.2 remains valid.
+Each required policy needs one exact ID and name match with numeric
+`PolicyStatus` 2 and `ReportStatus` `Succeeded`. A mismatch produces
+`profile:<id>:device-policy-report`. Only the separate device status row
+establishes freshness. Template version and report event time do not.
 
-```powershell
-./scripts/Invoke-SantaIntunePackage.ps1 @target -ExpectedPilotGroupName $groupName
-```
+### Interrupted publication
 
-The preview checks the vendored PKG bytes and macOS verification receipt
-against the release lock. It also validates the report's freshness and target
-identity and recomputes readiness before any authentication. After live
-authorization for package publication, run:
-
-```powershell
-./scripts/Invoke-SantaIntunePackage.ps1 @target -ExpectedPilotGroupName $groupName -Apply -Confirm
-```
+If package publication was interrupted, confirm the exact pilot target and
+refresh the read-only profile report if its 30-minute window has expired. A
+rerun under the same approval can verify an already published app when its
+ownership, package metadata, and assignment match. It can resume an exact
+owned, unassigned app with no content versions or one content version with no
+staged file. If there is already a staged file, more than one content version,
+or an ownership or assignment mismatch, stop and review the recorded app
+object. Leave it in place for review.
 
 Apply rechecks the signed-in identity and one-device target before any write.
 It commits the PKG through Intune and verifies one unfiltered Required
@@ -168,44 +226,7 @@ script uses `package/vendor/santa-2026.8.pkg`,
 `package/verification/santa-2026.8.json` (both selected by the release lock),
 and the direct collector's default report in this kit or checkout.
 
-If package publication was interrupted, confirm the exact pilot target and
-refresh the read-only profile report if its 30-minute window has expired. A
-rerun under the same approval can verify an already published app when its
-ownership, package metadata, and assignment match. It can resume an exact
-owned, unassigned app with no content versions or one content version with no
-staged file. If there is already a staged file, more than one content version,
-or an ownership or assignment mismatch, stop and review the recorded app
-object. Leave it in place for review.
-
-### Optional installation check
-
-In the same PowerShell window, reuse the publisher's Graph session to check
-the pilot Mac without changing its assignment.
-
-```powershell
-./scripts/Get-SantaIntuneAppStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount
-```
-
-`awaiting-report` means Intune has no row for this enrollment yet. Check again
-after the Mac checks in. For `reported`, review the install state, version and
-freshness under `observation`. A report alone does not confirm Santa is healthy.
-
-### 4. Verify on the Mac
-
-After Intune reports the app installed on the exact pilot Mac, copy only
-`scripts/Test-SantaEndpoint.sh` from the trusted, pinned management kit or
-reviewed checkout to that Mac. On the Mac, run this from the directory
-containing the copy:
-
-```zsh
-/bin/zsh ./Test-SantaEndpoint.sh 2026.8 "$HOME/.santa-pilot-evidence"
-```
-
-The script checks Santa's version, Monitor mode, doctor output, and system
-extension. It may ask for administrator approval. Keep the private timestamped
-directory under `$HOME/.santa-pilot-evidence/`, including `receipt.txt` and
-`SHA256SUMS`, alongside the Intune receipts. A passing check establishes local
-Santa health. Use Intune's exact-device installation status for delivery proof.
+### Mac verification details
 
 Santa 2026.8 build 244 can return doctor exit `1` with sync disabled and
 no reported errors. For the pinned build, the script records that exit and
@@ -215,12 +236,13 @@ and the active Santa extension are still required.
 
 #### Repeat the baseline receipt check
 
-With authorization, use the existing Intune access and built-in macOS tools.
+This check is optional. With authorization, use existing Intune access and
+built-in macOS tools.
 Keep identifiers, reports and raw output private and outside Git.
 
 1. Match the Mac serial to the exact Intune enrollment. Rerun the
    group-scoped `./scripts/Get-SantaIntuneProfileStatus.ps1` command from
-   “Read exact-device status” with the same target. Verify the one-Mac
+   [step 2](#2-read-exact-device-status) with the same target. Verify the one-Mac
    scope and confirm `summary.assignmentProven` and
    `summary.deliveryReadiness` are true. To reproduce the full evidence,
    check for five compliant rows, including optional notifications.
@@ -244,10 +266,7 @@ Leave missing or mismatched evidence pending. A match establishes baseline
 receipt only. It cannot prove identical on-device bytes, every OS grant,
 a transition between revisions or provider compatibility.
 
-### 5. Close out the pilot
-
-If keeping the pilot, retain Monitor mode and the existing assignments scoped
-to the one pilot Mac. Keep the Intune receipts and local evidence private.
+### Safe rollback
 
 For separately approved teardown, match the recorded tenant, pilot group,
 device, and release. Use the exact profile object IDs and, if an app exists,
@@ -275,7 +294,6 @@ unknown. Intune request acceptance, an absent app, and assignment changes do
 not establish local absence. After verification, remove the approved owned
 profiles in reverse deployment order using only the recorded object IDs.
 
-Keep the closeout decision and supporting evidence with the private receipts.
 This guide supplies no automated deletion or app uninstall commands and grants
 no additional authority.
 
