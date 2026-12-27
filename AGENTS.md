@@ -5,13 +5,11 @@
 - This repository is a standalone pilot. Passing CI, public visibility, and
   successful catalog validation do not make it production-ready or authorize
   broader deployment.
-- Keep catalog validation in `pilot`. The workflow runs on pull requests and
-  `main`, but `azd catalog metadata / azd catalog metadata` must not be a
-  required check without separate, explicit user approval naming this
-  repository and that check.
-- Required catalog enforcement also needs the canonical `azd-reference`
-  portfolio mode changed to `required-enabled` and repository-specific approval
-  evidence. Never infer or invent that approval.
+- Keep catalog validation in `pilot` on PRs and `main`. Requiring
+  `azd catalog metadata / azd catalog metadata` needs separate, explicit
+  user approval naming this repository and check, plus canonical `azd-reference`
+  `required-enabled` mode and recorded repository-specific approval. Never
+  infer or invent approval.
 - Use `nathanmcnulty` for commits, branches, pull requests, repository settings,
   and releases. `patriot-nmcnulty` may be used only for disposable public-fork
   tests and must not author commits in this repository.
@@ -39,3 +37,5 @@
   service, or claim real-Mac health from fixtures or request acceptance.
 - Inspect current Git state and hosted checks before merging. Keep automatic
   repository writes, approvals, and merges outside solution runtime behavior.
+
+Maintainers can use the shared `azd-maintain` skill from `azd-reference` if installed.
