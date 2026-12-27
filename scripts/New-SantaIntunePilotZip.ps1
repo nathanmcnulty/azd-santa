@@ -49,6 +49,7 @@ $files = @(
     'schemas/package-verification.schema.json'
     'schemas/provider-plan-qualification.schema.json'
     'schemas/santa-lock.schema.json'
+    'scripts/Get-SantaIntuneAppStatus.ps1'
     'scripts/Get-SantaIntuneProfileStatus.ps1'
     'scripts/Invoke-SantaIntunePackage.ps1'
     'scripts/Invoke-SantaIntuneProfiles.ps1'

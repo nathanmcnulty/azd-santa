@@ -47,7 +47,8 @@ Describe 'Offline Intune-only pilot ZIP' {
     It 'extracts the exact committed blob bytes with core.autocrlf enabled' {
         $archive = [IO.Compression.ZipFile]::OpenRead($build.Path)
         try {
-            $archive.Entries.Count | Should -Be 28
+            $archive.Entries.Count | Should -Be 29
+            $archive.Entries.FullName | Should -Contain 'scripts/Get-SantaIntuneAppStatus.ps1'
             foreach ($entry in $archive.Entries) {
                 $entry.LastWriteTime.DateTime | Should -Be ([datetime]'1980-01-01')
                 if ($entry.FullName -ceq 'START-HERE.md') { continue }

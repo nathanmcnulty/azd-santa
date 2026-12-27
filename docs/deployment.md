@@ -177,6 +177,19 @@ staged file. If there is already a staged file, more than one content version,
 or an ownership or assignment mismatch, stop and review the recorded app
 object. Leave it in place for review.
 
+### Optional installation check
+
+In the same PowerShell window, reuse the publisher's Graph session to check
+the pilot Mac without changing its assignment.
+
+```powershell
+./scripts/Get-SantaIntuneAppStatus.ps1 -TenantId $target.TenantId -ExpectedAccount $target.ExpectedAccount
+```
+
+`awaiting-report` means Intune has no row for this enrollment yet. Check again
+after the Mac checks in. For `reported`, review the install state, version and
+freshness under `observation`. A report alone does not confirm Santa is healthy.
+
 ### 4. Verify on the Mac
 
 After Intune reports the app installed on the exact pilot Mac, copy only
