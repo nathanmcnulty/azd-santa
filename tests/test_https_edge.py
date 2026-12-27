@@ -158,7 +158,11 @@ class CertificateWindow(unittest.TestCase):
                 check.assert_called_once_with(request)
                 self.assertFalse(base.exists())
 
-    def exercise_controller(self, mode):
+    def test_interrupted_restricted_put_can_take_effect_after_original_readback(self):
+        self.exercise_controller('restricted', interrupt_put=True)
+
+    def exercise_controller(self, mode, *, interrupt_put=False):
+        pending = []
         history = []
         selected = self.selected
         previous = {'certificate_sha256': 'a' * 64, 'certificate_expires_utc': '2030-01-02T00:00:00+00:00'}
@@ -179,6 +183,9 @@ class CertificateWindow(unittest.TestCase):
         def write(request, **kwargs):
             body = json.loads(request.data)
             history.append('restore' if body == self.intent['original'] else 'open')
+            if interrupt_put:
+                pending.append((self.intent['resource_id'], body, request.get_header('If-match')))
+                raise KeyboardInterrupt
             self.put(self.intent['resource_id'], body, request.get_header('If-match'))
             return unittest.mock.MagicMock(**{'__enter__.return_value.status': 202})
         def observe(*args):
@@ -189,6 +196,20 @@ class CertificateWindow(unittest.TestCase):
              patch.object(trial.arm, 'cached_cli', return_value=credentials), patch.object(trial.arm, 'https', side_effect=read), \
              patch.object(trial.arm, 'bounded_cli', side_effect=guest), patch.object(trial.probe, 'observe', side_effect=observe), \
              patch.object(ingress.time, 'sleep'), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+            if interrupt_put:
+                with self.assertRaisesRegex(ValueError, 'Opening outcome is uncertain'):
+                    trial.run(selected, Path(folder), mode, '1.1.1.1/32')
+                self.assertEqual(history, ['start', 'open', 'stop'])
+                outcome = json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())
+                self.assertTrue(outcome['original_observed'])
+                self.assertFalse(outcome['verified_closed'])
+                self.assertIsNone(outcome['opening_http_status'])
+                self.assertTrue((Path(folder) / 'guest-stop.json').is_file())
+                # Only now does the simulated provider apply the outstanding PUT.
+                self.put(*pending.pop())
+                intent = json.loads((Path(folder) / 'ingress-intent.json').read_bytes())
+                self.assertEqual(self.calls, [(intent['temporary'], intent['opening_etag'])])
+                return
             if mode == 'restricted':
                 with patch.object(trial.time, 'sleep', side_effect=[KeyboardInterrupt, None]), self.assertRaises(KeyboardInterrupt):
                     trial.run(selected, Path(folder), mode, '1.1.1.1/32')

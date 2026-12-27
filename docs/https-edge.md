@@ -242,10 +242,24 @@ retains its independent five-minute runtime limit and no restart policy.
 Let the command finish. In the reported `restricted-*` directory require
 `ingress-outcome.json` with `verified_closed: true` and `guest-stop.json` for the
 selected instance. Cleanup restores only the matching temporary policy using
-the observed ETag, verifies the original policy, stops the guest, removes the
-attempt's runtime files and checks held readiness including unbound TCP443.
-A killed controller, lost transport or concurrent edit can leave the NSG or
-runtime override unresolved even after the listener times out. Do not restart
-the unit or retry. Reconcile the same VM, runtime override and NSG against
-`endpoint.json` and `ingress-intent.json` without overwriting unrelated changes.
-Verify held readiness and deny-all before any further trial.
+the observed ETag, verifies the original policy, stops Caddy, removes the
+attempt's runtime files and rechecks held readiness.
+
+Cleanup intentionally retains the restrictive 16-connection TCP443 firewall
+cap. It grants no access and starts no listener. Held readiness accepts the
+static firewall unit as active or inactive and requires the held unit to be
+inactive, disabled and free of overrides, with TCP443 unbound. The next start
+verifies the kernel cap before starting Caddy.
+
+If the opening PUT is interrupted, a read may show the original policy before
+Azure applies the change. Even with `original_observed: true` and a successful
+guest stop, `verified_closed: false` means the NSG outcome is uncertain. Treat
+missing evidence as unresolved too. The guest timeout cannot restore the NSG.
+
+Do not restart the unit or replay the opening. Preserve the attempt directory.
+Use `endpoint.json` and `ingress-intent.json` to reconcile the same instance,
+runtime override and NSG. Establish the opening's final disposition and re-read
+the NSG. If the exact temporary policy remains, restore the saved original
+conditionally against the current ETag. Stop for review on unrelated changes.
+Confirm the original deny-all policy and run `Get-SantaHeldHttpsReadiness.ps1`
+for the same environment before another trial.
