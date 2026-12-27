@@ -585,15 +585,23 @@ function Invoke-PrivateVmAzdHook {
         }
         if ($useEntra) {
             try {
-                $recipient = Send-PrivateInstallCommand $target @{ mode = 'recipient'; bundle_sha256 = $bundle.Sha256; entra_enabled = $true }
+                $recipient = Send-PrivateInstallCommand $target @{
+                    mode = 'recipient'; bundle_sha256 = $bundle.Sha256; entra_enabled = $true
+                    archive_sha256 = $bundle.ArchiveSha256; count = $bundle.Chunks.Count
+                    target = $target; https_origin = $origin
+                }
             } catch {
-                throw 'Guest recipient unavailable. Check VM Run Command, Ubuntu apt access and python3-cryptography. No install was submitted by this attempt.'
+                throw 'Guest recipient unavailable. Check VM identity, Docker freshness, Run Command, Ubuntu apt access and python3-cryptography. No install was submitted by this attempt.'
             }
-            if ($recipient.scope -cne 'private-entra-recipient' -or $recipient.public_key -cnotmatch '^[A-Za-z0-9+/=]{500,700}$') {
+            if ($recipient.scope -cne 'private-entra-recipient' -or $recipient.vm_instance_id -cne $target.VmInstanceId -or
+                $recipient.public_key -cnotmatch '^[A-Za-z0-9+/=]{500,700}$') {
                 throw 'Guest Entra recipient unavailable.'
             }
             $sealed = Invoke-PrivateEntraSeal $environment @($recipient.public_key, $bundle.Sha256, $target.VmInstanceId, $origin)
             $observe.recipient_sha256 = $sealed.kid_sha256
+            # Run Command addresses a VM by name. Recheck the immutable instance before delivery.
+            $current = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $target.SubscriptionId -EnvironmentName $environment -ExpectedTenantId $target.TenantId
+            Assert-PrivateProvisionedVmOutputs $values $current
         }
         try {
             $submission = @{ mode = 'submit'; bundle_sha256 = $bundle.Sha256; archive_sha256 = $bundle.ArchiveSha256; count = $bundle.Chunks.Count; target = $target }

@@ -46,6 +46,20 @@ def validate_target(target):
     require(target['VmId'] == '/subscriptions/' + target['SubscriptionId'] + '/resourceGroups/' + target['ResourceGroup'] + '/providers/Microsoft.Compute/virtualMachines/vm-santa-lab')
 
 
+def attest_guest(context):
+    validate_target(context['target'])
+    # Exact immutable guest identity before any package or runtime mutation.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    request = urllib.request.Request('http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01', headers={'Metadata': 'true'})
+    with opener.open(request, timeout=3) as response: raw = response.read(65537)
+    require(len(raw) <= 65536); metadata = json.loads(raw)
+    require(metadata['subscriptionId'].lower() == context['target']['SubscriptionId'] and
+            metadata['resourceId'].lower() == context['target']['VmId'].lower() and metadata['vmId'].lower() == context['target']['VmInstanceId'])
+    tags = {item['name']: item['value'] for item in metadata['tagsList']}
+    require(tags.get('azd-solution') == 'azd-santa' and tags.get('purpose') == 'synthetic-vm-lab' and tags.get('azd-env-name') == context['target']['EnvironmentName'])
+    return selected_origin(context, metadata)
+
+
 def selected_origin(context, metadata):
     """Optional fresh-only public hostname, never an arbitrary caller URL."""
     if 'https_origin' not in context:
@@ -210,17 +224,7 @@ def install(context_path, digest):
         os.umask(0o077)
         context, bundle = verified(context_path, digest)
         phase = 41
-        validate_target(context['target'])
-        # Exact immutable guest identity before any package or runtime mutation.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-        request = urllib.request.Request('http://169.254.169.254/metadata/instance/compute?api-version=2021-02-01', headers={'Metadata': 'true'})
-        with opener.open(request, timeout=3) as response: raw = response.read(65537)
-        require(len(raw) <= 65536); metadata = json.loads(raw)
-        require(metadata['subscriptionId'].lower() == context['target']['SubscriptionId'] and
-                metadata['resourceId'].lower() == context['target']['VmId'].lower() and metadata['vmId'].lower() == context['target']['VmInstanceId'])
-        tags = {item['name']: item['value'] for item in metadata['tagsList']}
-        require(tags.get('azd-solution') == 'azd-santa' and tags.get('purpose') == 'synthetic-vm-lab' and tags.get('azd-env-name') == context['target']['EnvironmentName'])
-        origin = selected_origin(context, metadata)
+        origin = attest_guest(context)
         https_stage = selected_https_stage(context, bundle, origin)
         entra = open_entra(context, bundle, origin) if 'entra_envelope' in context else None
         phase = 42

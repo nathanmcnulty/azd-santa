@@ -143,8 +143,19 @@ Describe 'Optional private VM azd installation' {
             { Invoke-PrivateVmAzdHook preprovision } | Should -Throw '*Private input unavailable*'
             Should -Invoke Invoke-PrivateAzure -Times 0
         }
-        It 'binds selected HTTPS facts with Entra <Enabled>' -ForEach @(@{Enabled='false'}, @{Enabled='true'}) {
+        It 'binds selected HTTPS facts with Entra <Enabled> and replacement <Replacement>' -ForEach @(
+            @{Enabled='false'; Replacement='none'}, @{Enabled='true'; Replacement='none'},
+            @{Enabled='true'; Replacement='recipient'}, @{Enabled='true'; Replacement='delivery'}
+        ) {
             $script:values.SANTA_PRIVATE_ENTRA = $Enabled
+            $script:replacement = $Replacement
+            if ($Replacement -eq 'delivery') {
+                Mock Get-SantaPrivateVmDeploymentTarget {
+                    $changed = $script:target.Clone()
+                    $changed.VmInstanceId = '44444444-4444-4444-8444-444444444444'
+                    $changed
+                } -ParameterFilter { $ExpectedTenantId -ceq $script:target.TenantId }
+            }
             Mock Invoke-PrivateEntraSeal {
                 param($EnvironmentName,$PublicArguments)
                 if ($PublicArguments.Count -ne 4 -or $PublicArguments[3] -cne $script:origin) { throw 'Invalid public context' }
@@ -157,7 +168,14 @@ Describe 'Optional private VM azd installation' {
             Mock New-PrivateSourceBundle { [pscustomobject]@{ Sha256 = 'a'*64; ArchiveSha256 = 'b'*64; Chunks = @('AAAA') } }
             $script:submitted = $false
             Mock Send-PrivateInstallCommand { param($Target,$Command)
-                if ($Command.mode -eq 'recipient') { return @{scope='private-entra-recipient'; public_key='A'*564} }
+                if ($Command.mode -eq 'recipient') {
+                    $Command.target.VmInstanceId | Should -BeExactly $script:target.VmInstanceId
+                    $Command.https_origin | Should -BeExactly $script:origin
+                    $Command.archive_sha256 | Should -BeExactly ('b'*64)
+                    $Command.count | Should -Be 1
+                    $instance = if ($script:replacement -eq 'recipient') { 'replacement' } else { $script:target.VmInstanceId }
+                    return @{scope='private-entra-recipient'; public_key='A'*564; vm_instance_id=$instance}
+                }
                 if ($Command.mode -eq 'observe') {
                     if ($script:values.SANTA_PRIVATE_ENTRA -ceq 'true') {
                         $Command.entra_enabled | Should -BeTrue
@@ -182,6 +200,13 @@ Describe 'Optional private VM azd installation' {
                 $Command.https_endpoint.VmInstanceId | Should -BeExactly $script:target.VmInstanceId
                 @{ scope='private-azd-install-observation'; unit='azd-santa-install-aaaaaaaaaaaaaaaa.service'; completion=@{
                     scope='private-azd-install-complete'; bundle_sha256='a'*64; outputs=@{}+$script:target+@{Origin=$script:origin} } }
+            }
+            if ($Replacement -ne 'none') {
+                $message = if ($Replacement -eq 'recipient') { '*Guest Entra recipient unavailable*' } else { '*provisioned VM outputs missing/mismatched*' }
+                { Invoke-PrivateVmAzdHook postprovision } | Should -Throw $message
+                Should -Invoke Invoke-PrivateEntraSeal -Exactly -Times ([int]($Replacement -eq 'delivery'))
+                Should -Invoke Send-PrivateInstallCommand -Times 0 -ParameterFilter { $Command.mode -eq 'submit' }
+                return
             }
             Invoke-PrivateVmAzdHook postprovision
             Should -Invoke Send-PrivateInstallCommand -Times 1 -Exactly -ParameterFilter { $Command.mode -eq 'submit' }

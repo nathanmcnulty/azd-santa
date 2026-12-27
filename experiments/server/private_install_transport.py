@@ -192,9 +192,6 @@ def run(value):
         if mode in ('submit', 'observe'): return status(digest)
     else:
         need(not Path('/etc/systemd/system/azd-santa-runtime.service').exists())
-        if mode == 'recipient':
-            ensure_guest_crypto()
-            return recipient(digest)
         if mode == 'observe':
             return dict(scope='private-azd-install-observation', bundle_sha256=digest, state='not-installed', substate='absent', completion=None)
     uploads = ROOT / 'install-uploads'; uploads.mkdir(mode=0o700, exist_ok=True); secure(uploads)
@@ -217,6 +214,28 @@ def run(value):
     with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream: raw = stream.read(2 * 1024 * 1024 + 1)
     need(len(raw) <= 2 * 1024 * 1024 and hashlib.sha256(raw).hexdigest() == digest)
     package = json.loads(raw); need(set(package) == {'scope', 'files'} and package['scope'] == 'private-azd-source-v1' and set(package['files']) == FILES)
+    def verified_body(metadata):
+        need(set(metadata) == {'sha256', 'base64'})
+        body = base64.b64decode(metadata['base64'], validate=True)
+        need(len(body) <= 256 * 1024 and hashlib.sha256(body).hexdigest() == metadata['sha256'])
+        return body
+
+    if enabled:
+        # Use the same IMDS and origin checks as the job, from the exact
+        # digest-verified bundle, before issuing a key or admitting submission.
+        need('https_origin' in value and 'target' in value)
+        installer = {'__name__': 'private_install'}
+        body = verified_body(package['files']['private_install.py'])
+        exec(compile(body, 'private_install.py', 'exec'), installer)
+        installer['attest_guest'](value)
+        need(not (ROOT / ('private-runtime-' + value['target']['EnvironmentName'])).exists())
+    # Fresh-host admission: no existing runtime/data is repurposed or stopped.
+    if Path('/var/lib/docker/volumes').exists() or (enabled and Path('/var/run/docker.sock').exists()):
+        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '--all', '--quiet']).strip())
+        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'volume', 'ls', '--quiet']).strip())
+    if mode == 'recipient':
+        ensure_guest_crypto()
+        return dict(recipient(digest), vm_instance_id=value['target']['VmInstanceId'])
     base = ROOT / 'installers'; base.mkdir(mode=0o700, exist_ok=True); secure(base)
     selected = base / digest
     if not selected.exists():
@@ -225,15 +244,9 @@ def run(value):
     secure(selected)
     need((selected / 'bundle.json').read_bytes() == raw)
     for name, metadata in package['files'].items():
-        need(set(metadata) == {'sha256', 'base64'})
-        body = base64.b64decode(metadata['base64'], validate=True)
-        need(len(body) <= 256 * 1024 and hashlib.sha256(body).hexdigest() == metadata['sha256'])
+        body = verified_body(metadata)
         if (selected / name).exists(): secure(selected / name); need((selected / name).read_bytes() == body)
         else: exclusive(selected / name, body, 0o644)
-    # Fresh-host admission: no existing runtime/data is repurposed or stopped.
-    if Path('/var/lib/docker/volumes').exists():
-        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'ps', '--all', '--quiet']).strip())
-        need(not command(['docker', '--host', 'unix:///var/run/docker.sock', 'volume', 'ls', '--quiet']).strip())
     context = dict(scope='private-azd-install-v1', bundle_sha256=digest, target=value['target'])
     need(('https_origin' in value) == ('https_endpoint' in value))
     if 'https_origin' in value:

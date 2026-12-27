@@ -23,7 +23,7 @@ installer = importlib.util.module_from_spec(spec); spec.loader.exec_module(insta
 def package():
     files = {}
     for name in relay.FILES:
-        body = b'# original synthetic source\n'
+        body = Path(installer.__file__).read_bytes() if name == 'private_install.py' else b'# original synthetic source\n'
         files[name] = dict(sha256=hashlib.sha256(body).hexdigest(), base64=base64.b64encode(body).decode())
     raw = json.dumps(dict(scope='private-azd-source-v1', files=files), sort_keys=True).encode()
     zipped = gzip.compress(raw)
@@ -98,6 +98,44 @@ class Relay(unittest.TestCase):
                 launch = next(args for args in calls if args[0] == 'systemd-run')
                 self.assertIn('--no-block', launch); self.assertIn('--property=Restart=no', launch)
 
+    def entra_request(self, stack):
+        digest, archive, data = package()
+        relay.run(dict(mode='chunk', bundle_sha256=digest, archive_sha256=archive, index=0, count=1, data=data))
+        sub = '11111111-1111-4111-8111-111111111111'
+        target = dict(TenantId='22222222-2222-4222-8222-222222222222', SubscriptionId=sub, EnvironmentName='synthetic',
+            ResourceGroup='rg-azd-santa-vm-synthetic', VmName='vm-santa-lab',
+            VmId='/subscriptions/' + sub + '/resourceGroups/rg-azd-santa-vm-synthetic/providers/Microsoft.Compute/virtualMachines/vm-santa-lab',
+            VmInstanceId='33333333-3333-4333-8333-333333333333')
+        metadata = dict(subscriptionId=sub, resourceId=target['VmId'], vmId=target['VmInstanceId'], location='eastus',
+            tagsList=[dict(name='azd-solution', value='azd-santa'), dict(name='purpose', value='synthetic-vm-lab'),
+                      dict(name='azd-env-name', value='synthetic')])
+        opener = stack.enter_context(patch.object(installer.urllib.request, 'build_opener')).return_value
+        opener.open.return_value.__enter__.side_effect = lambda: io.BytesIO(json.dumps(metadata).encode())
+        stack.enter_context(patch.object(relay, 'Path', side_effect=lambda name: relay.ROOT / Path(name).name))
+        return dict(mode='recipient', bundle_sha256=digest, archive_sha256=archive, count=1, target=target,
+                    https_origin='https://santa-1111111111114111-synthetic-vm.eastus.cloudapp.azure.com'), metadata
+
+    def test_replacement_and_existing_workloads_block_recipient_before_apt_or_key(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            for guard in self.harness(Path(directory), lambda _: self.fail('Unexpected job')):
+                stack.enter_context(guard)
+            request, metadata = self.entra_request(stack)
+            request['entra_enabled'] = True
+            crypto = stack.enter_context(patch.object(relay, 'ensure_guest_crypto'))
+            issue = stack.enter_context(patch.object(relay, 'recipient'))
+            with patch.dict(metadata, vmId='replacement'):
+                for candidate in (request, dict(request, mode='submit', entra_envelope={}, https_endpoint={})):
+                    with self.assertRaises(ValueError):
+                        relay.run(candidate)
+            (relay.ROOT / 'docker.sock').touch()
+            for outputs in (['container'], ['', 'volume']):
+                with patch.object(relay, 'command', side_effect=outputs), self.assertRaises(ValueError):
+                    relay.run(request)
+            crypto.assert_not_called()
+            issue.assert_not_called()
+            self.assertFalse(relay.ACTIVE.exists())
+
     def test_guest_dependency_is_only_installed_for_missing_fresh_entra_recipient(self):
         from contextlib import ExitStack
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -106,13 +144,13 @@ class Relay(unittest.TestCase):
             issue = stack.enter_context(patch.object(relay, 'recipient'))
             apt = stack.enter_context(patch.object(relay.subprocess, 'run'))
             lookup = stack.enter_context(patch('importlib.util.find_spec', return_value=object()))
-            request = dict(mode='recipient', bundle_sha256='a' * 64)
+            request, metadata = self.entra_request(stack)
             relay.run(dict(request, mode='observe'))
             with self.assertRaises(ValueError):
                 relay.run(request)
             lookup.assert_not_called()
             request['entra_enabled'] = True
-            relay.run(request)
+            self.assertEqual(relay.run(request)['vm_instance_id'], metadata['vmId'])
             apt.assert_not_called()
             issue.assert_called_once()
             lookup.return_value = None
@@ -141,12 +179,10 @@ class Relay(unittest.TestCase):
                 return ''
             for guard in self.harness(Path(directory), external):
                 stack.enter_context(guard)
-            digest, archive, data = package()
-            relay.run(dict(mode='chunk', bundle_sha256=digest, archive_sha256=archive, index=0, count=1, data=data))
-            binding = dict(bundle_sha256=digest, target={'VmInstanceId': 'selected'}, entra_enabled=True,
-                           https_origin='https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com',
-                           https_endpoint={'Fqdn': 'selected'})
-            submit = dict(binding, mode='submit', archive_sha256=archive, count=1,
+            request, _ = self.entra_request(stack)
+            binding = dict(bundle_sha256=request['bundle_sha256'], target=request['target'], entra_enabled=True,
+                           https_origin=request['https_origin'], https_endpoint={'Fqdn': 'selected'})
+            submit = dict(binding, mode='submit', archive_sha256=request['archive_sha256'], count=1,
                           entra_envelope={'kid_sha256': 'c' * 64, 'ciphertext_base64': 'opaque'})
             # Interrupted before exclusive reservation can still submit fresh.
             stack.enter_context(patch.object(relay, 'sync_directory'))
