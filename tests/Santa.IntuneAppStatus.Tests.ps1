@@ -43,6 +43,11 @@ Describe 'Intune app status readback' {
                 (ConvertFrom-Json $Body).filter | Should -BeExactly "(ApplicationId eq '$appId')"
                 $response = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::OK)
                 $response.Content = [Net.Http.StringContent]::new(($report | ConvertTo-Json -Depth 10 -Compress))
+                if ($asyncOnly) {
+                    $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+                    $stream | Add-Member ScriptMethod Read { throw 'Synchronous read' } -Force
+                    $response.Content | Add-Member ScriptMethod ReadAsStream { throw 'Synchronous stream access' } -Force
+                }
                 return $response
             }
             $OutputType | Should -BeExactly 'PSObject'
@@ -76,6 +81,7 @@ Describe 'Intune app status readback' {
     BeforeEach {
         $sessionAuthType = 'UserProvidedAccessToken'
         $sessionScopes = @('DeviceManagementApps.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All','Group.Read.All')
+        $asyncOnly = $false
         $calls = [Collections.Generic.List[string]]::new()
         $liveSecurityEnabled = $true
         $liveMailEnabled = $false
@@ -84,6 +90,12 @@ Describe 'Intune app status readback' {
         $row = @($appId,$profile.pilotDevice.managedDeviceId,$profile.pilotDevice.deviceName,1,'2026.8','2026-12-12T10:34:25')
         $report = @{ TotalRowCount=1; Values=,@($row); Schema=@(
             'ApplicationId','DeviceId','DeviceName','InstallState','AppVersion','LastModifiedDateTime' | ForEach-Object { @{Column=$_} }) }
+    }
+
+    It 'reads an inline report when only asynchronous stream operations are available' {
+        $asyncOnly = $true
+        $result = & $scriptPath @settings
+        $result.state | Should -BeExactly 'reported'
     }
 
     It 'reports the exact device row without changing provider time or claiming native health' {

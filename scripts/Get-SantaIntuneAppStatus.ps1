@@ -112,12 +112,12 @@ $response = Invoke-MgGraphRequest -Method POST -Uri 'https://graph.microsoft.com
 try {
     $length = $response.Content.Headers.ContentLength
     if ($length -gt 1MB) { throw 'The app report exceeded the response limit.' }
-    $stream = $response.Content.ReadAsStream()
+    $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
     try {
         $buffer = [byte[]]::new(1MB + 1)
         $count = 0
         while ($count -lt $buffer.Length) {
-            $read = $stream.Read($buffer, $count, $buffer.Length - $count)
+            $read = $stream.ReadAsync($buffer, $count, $buffer.Length - $count).GetAwaiter().GetResult()
             if ($read -eq 0) { break }
             $count += $read
         }
