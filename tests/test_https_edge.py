@@ -100,6 +100,64 @@ class CertificateWindow(unittest.TestCase):
     def test_controller_compares_renewal_against_the_stored_certificate(self):
         self.exercise_controller('renew')
 
+    def test_restricted_window(self):
+        self.exercise_controller('restricted')
+        rule = self.calls[0][0]['properties']['securityRules'][0]
+        self.assertRegex(rule['name'], '^allow-santa-restricted-[a-f0-9]{32}$')
+        self.assertEqual(rule['properties'], dict(self.intent['temporary']['properties']['securityRules'][0]['properties'],
+                                                sourceAddressPrefix='1.1.1.1/32'))
+
+    def test_restricted_source_and_static_certificate(self):
+        for bad in (None, '', '*', '0.0.0.0/0', '1.1.1.1', '1.1.1.0/24', '10.0.0.1/32',
+                    '127.0.0.1/32', '100.64.0.1/32', '224.1.2.3/32', '::1/128', '192.0.2.1/32'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                readiness.public_source(bad)
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.10.0.4')
+        apps = readiness.application_config(request)['apps']
+        host = self.selected['Fqdn']
+        server = apps['http']['servers']['https']
+        self.assertEqual(server['listen'], ['10.10.0.4:443'])
+        self.assertEqual(server['routes'][0]['match'], [{'host': [host], 'remote_ip': {'ranges': ['1.1.1.1/32']}}])
+        self.assertEqual(server['routes'][0]['handle'][-1]['upstreams'], [{'dial': '127.0.0.1:8000'}])
+        self.assertTrue(server['automatic_https']['disable_certificates'])
+        self.assertNotIn('automation', apps['tls'])
+        self.assertTrue(apps['tls']['certificates']['load_files'][0]['certificate'].endswith('/'+host+'/'+host+'.crt'))
+        with patch.object(readiness, 'stored_certificate'), patch.object(readiness, 'command', return_value='DNS:wrong'):
+            with self.assertRaisesRegex(ValueError, 'issued hostname'):
+                readiness.stage_window(request)
+
+    def test_restricted_preflight_rejects_replacement_vm_and_empty_store(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
+             patch.object(trial.arm, 'cached_cli', return_value=dict(tenant=self.selected['TenantId'],
+                 subscription=self.selected['SubscriptionId'], accessToken='fixture')), \
+             patch.object(trial.arm, 'https', return_value={'properties': {'vmId': 'replacement'}}), \
+             patch.object(trial.arm, 'bounded_cli') as guest:
+            with self.assertRaisesRegex(ValueError, 'instance changed'):
+                trial.run(self.selected, Path(folder), 'restricted', '1.1.1.1/32')
+            guest.assert_not_called()
+        with patch.object(readiness, 'observe', return_value={'acme_empty': True}), \
+             patch.object(readiness, 'command') as command:
+            with self.assertRaisesRegex(ValueError, 'issued certificate'):
+                readiness.trial_guest(dict(facts=self.selected, mode='restricted', action='start'))
+            command.assert_not_called()
+
+    def test_runtime_override_cleanup_and_held_recheck(self):
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.10.0.4')
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'unit.d'
+            paths = (base / 'window.json', base / 'window.conf')
+            unit = dict(RuntimeMaxUSec='5min', ActiveState='inactive', UnitFileState='disabled')
+            with patch.object(readiness, 'window_paths', return_value=paths), patch.object(readiness, 'stored_certificate'), \
+                 patch.object(readiness, 'command', return_value='DNS:' + self.selected['Fqdn']) as command, \
+                 patch.object(readiness, 'unit_properties', return_value=unit), patch.object(readiness, 'observe') as check:
+                readiness.stage_window(request)
+                self.assertIn(str(paths[0]), paths[1].read_text())
+                self.assertNotIn('RuntimeMaxSec', paths[1].read_text())
+                readiness.close_window(request)
+                command.assert_any_call('/usr/bin/systemctl', 'stop', readiness.HELD_UNIT)
+                check.assert_called_once_with(request)
+                self.assertFalse(base.exists())
+
     def exercise_controller(self, mode):
         history = []
         selected = self.selected
@@ -120,7 +178,7 @@ class CertificateWindow(unittest.TestCase):
             return dict(value=[dict(code='ComponentStatus/StdOut/succeeded', message=f'SANTA_HELD_READY:{proof}\n{nonce}')])
         def write(request, **kwargs):
             body = json.loads(request.data)
-            history.append('open' if body == self.intent['temporary'] else 'restore')
+            history.append('restore' if body == self.intent['original'] else 'open')
             self.put(self.intent['resource_id'], body, request.get_header('If-match'))
             return unittest.mock.MagicMock(**{'__enter__.return_value.status': 202})
         def observe(*args):
@@ -131,6 +189,12 @@ class CertificateWindow(unittest.TestCase):
              patch.object(trial.arm, 'cached_cli', return_value=credentials), patch.object(trial.arm, 'https', side_effect=read), \
              patch.object(trial.arm, 'bounded_cli', side_effect=guest), patch.object(trial.probe, 'observe', side_effect=observe), \
              patch.object(ingress.time, 'sleep'), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+            if mode == 'restricted':
+                with patch.object(trial.time, 'sleep', side_effect=[KeyboardInterrupt, None]), self.assertRaises(KeyboardInterrupt):
+                    trial.run(selected, Path(folder), mode, '1.1.1.1/32')
+                self.assertEqual(history, ['start', 'open', 'restore', 'stop'])
+                self.assertTrue(json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())['verified_closed'])
+                return
             result = trial.run(selected, Path(folder), mode)
             expected = {'http_status': 503}
             if mode == 'renew':

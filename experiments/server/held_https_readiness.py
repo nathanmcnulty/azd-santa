@@ -2,6 +2,7 @@
 import base64
 from datetime import datetime, timezone
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -91,12 +92,12 @@ def command(*arguments):
     return result.stdout.strip()
 
 
-def unit_properties(unit):
+def unit_properties(unit, drop_in=''):
     fields = 'LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,NeedDaemonReload,RuntimeMaxUSec,User'
     raw = command('/usr/bin/systemctl', 'show', unit, '--all', '--property=' + fields)
     properties = dict(line.split('=', 1) for line in raw.splitlines())
     require(properties['LoadState'] == 'loaded' and properties['FragmentPath'] == '/etc/systemd/system/' + unit
-            and properties['DropInPaths'] == '' and properties['NeedDaemonReload'] == 'no',
+            and properties['DropInPaths'] == drop_in and properties['NeedDaemonReload'] == 'no',
             'The loaded HTTPS unit has an unexpected source, override, or pending reload.')
     return properties
 
@@ -134,9 +135,7 @@ def observe(request):
 def stored_certificate(request):
     import pwd
 
-    host = request['facts']['Fqdn']
-    state = Path(request['state'])
-    path = state / 'acme/certificates/acme-v02.api.letsencrypt.org-directory' / host / (host + '.crt')
+    path = certificate_path(request)
     account = pwd.getpwnam('azd-santa-https')
     for asset in (path, path.with_suffix('.key'), path.with_suffix('.json')):
         info = asset.lstat()
@@ -150,6 +149,88 @@ def stored_certificate(request):
     return dict(certificate_sha256=fingerprint, certificate_expires_utc=expiry_utc.isoformat())
 
 
+def public_source(source):
+    network = ipaddress.IPv4Network(source)
+    ip = network.network_address
+    require(str(network) == source and network.prefixlen == 32 and ip.is_global
+            and not ip.is_multicast and not ip.is_reserved and not ip.is_loopback
+            and ip not in ipaddress.IPv4Network('192.0.0.0/24'),
+            'One explicit public IPv4 /32 is required.')
+    return source
+
+
+def certificate_path(request):
+    host = request['facts']['Fqdn']
+    return Path(request['state']) / 'acme/certificates/acme-v02.api.letsencrypt.org-directory' / host / (host + '.crt')
+
+
+def application_config(request):
+    import https_edge
+
+    host = request['facts']['Fqdn']
+    path = certificate_path(request)
+    data = https_edge.configuration(request['facts'], request['state'], phase='production')
+    data['apps']['tls'] = {'certificates': {'load_files': [
+        {'certificate': str(path), 'key': str(path.with_suffix('.key'))}]}}
+    server = data['apps']['http']['servers']['https']
+    server['automatic_https']['disable_certificates'] = True
+    server['listen'] = [str(ipaddress.IPv4Address(request['destination'])) + ':443']
+    match = server['routes'][0]['match']
+    require(match == [{'host': [host]}], 'Unexpected application route.')
+    match[0]['remote_ip'] = {'ranges': [public_source(request['source'])]}
+    return data
+
+
+def window_paths(request):
+    owner = request['window']
+    require(re.fullmatch('[a-f0-9]{32}', owner), 'Invalid window identifier.')
+    folder = Path('/run/systemd/system') / (HELD_UNIT + '.d')
+    return folder / (owner + '.json'), folder / (owner + '.conf')
+
+
+def stage_window(request):
+    stored_certificate(request)
+    path = str(certificate_path(request))
+    san = command('/usr/bin/openssl', 'x509', '-in', path, '-noout', '-ext', 'subjectAltName')
+    host = request['facts']['Fqdn']
+    require(san.splitlines()[-1].strip() == 'DNS:' + host, 'Expected the exact issued hostname.')
+    command('/usr/bin/openssl', 'verify', '-purpose', 'sslserver', '-verify_hostname', host,
+            '-untrusted', path, path)
+    config, override = window_paths(request)
+    data = application_config(request)
+    config.parent.mkdir(mode=0o755)
+    config.parent.chmod(0o755)
+    with config.open('x') as output:
+        json.dump(data, output)
+    config.chmod(0o644)
+    # Keep the immutable held unit and its RuntimeMaxSec. Bound the stop
+    # grace period too, including when the controller is lost.
+    with override.open('x') as output:
+        output.write('[Service]\nTimeoutStopSec=1s\nExecStart=\nExecStart=' + request['binary'] + ' run --config ' + str(config) + '\n')
+    command('/usr/bin/systemctl', 'daemon-reload')
+    unit = unit_properties(HELD_UNIT, str(override))
+    require(unit['RuntimeMaxUSec'] == '5min' and unit['ActiveState'] == 'inactive'
+            and unit['UnitFileState'] == 'disabled', 'Unexpected window unit state.')
+
+
+def close_window(request):
+    config, override = window_paths(request)
+    if not config.exists() and not override.exists():
+        # A failed preflight owns no service. Never stop another attempt.
+        observe(request)
+        return
+    try:
+        command('/usr/bin/systemctl', 'stop', HELD_UNIT)
+    finally:
+        override.unlink(missing_ok=True)
+        config.unlink(missing_ok=True)
+        config.parent.rmdir()
+        command('/usr/bin/systemctl', 'daemon-reload')
+    if unit_properties(HELD_UNIT)['ActiveState'] == 'failed':
+        command('/usr/bin/systemctl', 'reset-failed', HELD_UNIT)
+    observe(request)
+
+
 def trial_guest(request):
     action = request['action']
     result = dict(action=action, vm_instance_id=request['facts']['VmInstanceId'])
@@ -158,6 +239,8 @@ def trial_guest(request):
         mode = request.get('mode', 'issue')
         if mode == 'issue':
             require(proof['acme_empty'], 'This initial certificate trial requires empty ACME state.')
+        elif mode == 'restricted':
+            require(not proof['acme_empty'], 'An issued certificate is required.')
         elif mode == 'renew':
             require(not proof['acme_empty'], 'A renewal trial requires an existing certificate.')
             result['previous_certificate'] = stored_certificate(request)
@@ -169,13 +252,27 @@ def trial_guest(request):
         sys.path.insert(0, script_dir)
         import https_edge
         require(https_edge.verify_firewall(443)['maximum_connections'] == 16, 'The kernel TCP cap is not enforced.')
+        if mode == 'restricted':
+            stage_window(request)
         command('/usr/bin/systemctl', 'start', HELD_UNIT)
+        if mode == 'restricted':
+            import time
+            for _ in range(20):
+                listeners = command('/usr/bin/ss', '-Hlnt', 'sport = :443').splitlines()
+                if len(listeners) == 1 and listeners[0].split()[3] == request['destination'] + ':443':
+                    break
+                time.sleep(0.25)
+            else:
+                raise ValueError('Restricted listener unavailable.')
         require(command('/usr/bin/systemctl', 'is-active', HELD_UNIT) == 'active', 'The held unit did not start.')
     elif action == 'stop':
         facts = request['facts']
         identity = metadata()
         require(identity['vmId'].lower() == facts['VmInstanceId'] and identity['resourceId'].lower() == facts['VmId'].lower(),
                 'Guest identity changed before trial cleanup.')
+        if request.get('mode') == 'restricted':
+            close_window(request)
+            return result
         command('/usr/bin/systemctl', 'stop', HELD_UNIT)
         require(not command('/usr/bin/ss', '-Hlt', 'sport = :443'), 'TCP443 remains bound after stopping the held unit.')
     else:
@@ -183,11 +280,13 @@ def trial_guest(request):
     return result
 
 
-def render_script(facts, action=None, mode='issue'):
+def render_script(facts, action=None, mode='issue', *, window=None):
     request = render_request(facts)
     if action is not None:
         request['action'] = action
         request['mode'] = mode
+    if mode == 'restricted':
+        request.update(window=window['id'], source=window['source'], destination=window['destination'])
     token = base64.b64encode(json.dumps(request, sort_keys=True).encode()).decode('ascii')
     source = source_bytes(__file__).decode('utf-8')
     return f"set -eu\n/usr/bin/python3 -I -B - '{token}' <<'SANTA_HELD_READY'\n{source}\nSANTA_HELD_READY\n"
