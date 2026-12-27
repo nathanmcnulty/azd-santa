@@ -147,7 +147,10 @@ function Assert-SantaReviewWindow {
 }
 
 function New-SantaCandidateDraft {
-    param([string]$InputPath, [string]$Policy, [datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt)
+    param(
+        [string]$InputPath, [string]$Policy, [datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt,
+        [Collections.Generic.HashSet[string]]$RawDigests
+    )
 
     Assert-SantaReviewWindow $EvaluationTime $ReviewExpiresAt
     $inputFile = Resolve-SantaCandidatePath $InputPath
@@ -187,6 +190,7 @@ function New-SantaCandidateDraft {
         $item = $events[$id]; $normalizedEvent = $item.event
         if ($null -ne $binary -and $binary -cne $normalizedEvent.binary.sha256) { throw 'Events must select exactly one binary SHA-256.' }
         $binary = $normalizedEvent.binary.sha256
+        if ($null -ne $RawDigests) { $null = $RawDigests.Add($normalizedEvent.rawEvidence.sha256) }
         $null = $devices.Add($normalizedEvent.device.pseudonymousId)
         if ($item.observed -lt $first) { $first = $item.observed }
         if ($item.observed -gt $last) { $last = $item.observed }
@@ -235,9 +239,15 @@ function Test-SantaRuleCandidate {
     param(
         [Parameter(Mandatory)][string]$InputPath,
         [ValidateNotNullOrEmpty()][string]$EvidencePath,
-        [switch]$ForReview
+        [switch]$ForReview,
+        [ValidateNotNullOrEmpty()][string[]]$RawEvidencePath
     )
 
+    $remaining = $null
+    if ($PSBoundParameters.ContainsKey('RawEvidencePath')) {
+        if (-not $EvidencePath) { throw 'RawEvidencePath requires EvidencePath.' }
+        $remaining = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    }
     if ($ForReview -and -not $EvidencePath) { throw 'ForReview requires EvidencePath.' }
     $inputFile = Resolve-SantaCandidatePath $InputPath
     $bytes = Read-SantaCandidateInput $inputFile
@@ -303,11 +313,24 @@ function Test-SantaRuleCandidate {
     $result = [ordered]@{ candidateId = $candidateId; outputDigest = $outputDigest }
     if ($PSBoundParameters.ContainsKey('EvidencePath')) {
         $draft = New-SantaCandidateDraft -InputPath $EvidencePath -Policy $candidate.proposedRule.policy `
-            -EvaluationTime $evaluation -ReviewExpiresAt $expiry
+            -EvaluationTime $evaluation -ReviewExpiresAt $expiry -RawDigests $remaining
         if (-not [Linq.Enumerable]::SequenceEqual[byte]($bytes, $draft.bytes)) {
             throw 'Candidate bytes do not match the supplied evidence.'
         }
         $result.evidenceMatched = $true
+        if ($null -ne $remaining) {
+            $mismatch = 'Raw evidence files must match the distinct event digests exactly.'
+            if ($RawEvidencePath.Count -ne $remaining.Count) { throw $mismatch }
+            foreach ($path in $RawEvidencePath) {
+                try {
+                    $digest = Get-SantaDigest (Read-SantaCandidateInput (Resolve-SantaCandidatePath $path))
+                } catch {
+                    throw 'Cannot read raw evidence. Supply regular local files up to 1 MiB each.'
+                }
+                if (-not $remaining.Remove($digest)) { throw $mismatch }
+            }
+            $result.rawEvidenceMatched = $true
+        }
     }
     if ($ForReview) {
         $now = Get-Date -AsUTC
