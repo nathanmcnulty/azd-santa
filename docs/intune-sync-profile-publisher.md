@@ -1,11 +1,14 @@
 # Publishing the owned Santa sync profile
 
 `scripts/Invoke-SantaIntuneSyncProfile.ps1` defaults to `-Action Disabled` and
-makes no requests. `Inspect`, `Apply`, and `Observe` use an already authenticated
-Microsoft Graph delegated context; this command never signs in or requests consent.
-Use PowerShell 7.6 and Microsoft.Graph.Authentication in a dedicated process with
-no concurrent Graph work. It temporarily sets SDK MaxRetry=0 and ClientTimeout=30,
-then restores both settings. Install/import the SDK separately if unavailable.
+makes no requests. Other actions use an existing delegated Graph session without
+sign-in or consent prompts. `Inspect` and `Observe` leave request settings unchanged.
+For `Apply` and `Restore`, use a fresh, dedicated PowerShell 7.6 process. Run
+`Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30` immediately after the approved
+`Connect-MgGraph` sign-in, before any Graph request, including `/me`.
+Microsoft.Graph.Authentication 2.41.2 reset settings at sign-in, and changing
+them after the first request broke authentication. The publisher verifies both
+settings before writing and restores them only if it changed them.
 
 Supply the exact expected tenant/account, static pilot group ID/name, Entra device
 **object ID and deviceId**/name, existing configuration object ID, and original
@@ -50,7 +53,19 @@ same selected target and receipt, and use `-Action Observe -CheckpointPath ...` 
 read the exact object. Observe reports desired, previous or drifted payload with
 no mutation. Reusing the same intent path for Apply fails. A new path is not a
 safe way to retry an ambiguous operation: resolve Observe/drift and review first.
-Checkpoints/results contain only identifiers and hashes, never the profile or token.
+Keep the checkpoint and its sibling files together in a private directory
+(restrict the directory ACL on Windows). Before the first PATCH from an unsynced
+baseline, Apply saves the exact original bytes as `<CheckpointPath>.original.mobileconfig`.
+Rotation saves no profile and cannot restore a previous credential.
+
+To undo that first Apply, use `-Action Restore -CheckpointPath ...` with the same
+target and ownership receipt. No provider files, origin or current hash are needed.
+Restore requires the exact applied hash and unchanged scope. It verifies that the
+saved Monitor profile matches the live profile with only `SyncBaseURL` and
+`SyncExtraHeaders` removed. It records one attempt in `<CheckpointPath>.restore.json`.
+After uncertainty, run Observe with the original Apply checkpoint to check that
+attempt without replaying it.
+
 Local privileged tampering with inputs/checkpoints is outside this boundary.
 
 The ordinary baseline publisher now rejects updating an active sync payload unless
