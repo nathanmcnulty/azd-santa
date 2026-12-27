@@ -11,6 +11,7 @@ import re
 import secrets
 import time
 from contextlib import nullcontext
+from datetime import timezone
 
 import pyotp
 from django.contrib.auth import get_user_model, logout
@@ -517,12 +518,18 @@ def _entra_callback(request, config):
             if remaining <= 0 or not _entra_user(user, config):
                 transaction.set_rollback(True)
                 return denied
-            # The login signal writes last_login with update_fields. Zentral regenerates
-            # the remote user's unusable password in memory without persisting it here.
+            previous_login = user.last_login
             stamp = _stamp(user)
-            evidence_key = _entra_evidence_key(user, config)
             request.session.flush()
             login(request, user, backend=LOCAL_BACKEND)
+            # Zentral regenerates the unusable password in memory on save.
+            # Only last_login should have changed in the database.
+            signal_login = user.last_login
+            user.refresh_from_db()
+            if (signal_login is None or signal_login == previous_login or user.last_login != signal_login
+                    or not _entra_user(user, config) or _stamp(user) != stamp):
+                raise RuntimeError('Entra login update was not confirmed')
+            evidence_key = _entra_evidence_key(user, config)
             request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
                                               origin=config['origin'])
             request.session.set_expiry(remaining)
@@ -538,7 +545,13 @@ def _entra_callback(request, config):
 
 
 def _entra_evidence_key(user, config):
-    return 'entra-operator:' + _digest([_stamp(user), config['issuer'], config['client'], config['origin']])
+    # A Redis write can outlive a DB rollback. Enrollment reads the committed
+    # login timestamp. The pinned runtime stores naive timestamps in UTC.
+    login = user.last_login
+    if login.tzinfo is None:
+        login = login.replace(tzinfo=timezone.utc)
+    generation = login.astimezone(timezone.utc).isoformat(timespec='microseconds')
+    return 'entra-operator:' + _digest([_stamp(user), generation, config['issuer'], config['client'], config['origin']])
 
 
 def entra_enrollment_evidence(user, origin):
