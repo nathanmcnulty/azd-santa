@@ -121,7 +121,8 @@ class CertificateWindow(unittest.TestCase):
         self.assertEqual(server['routes'][0]['handle'][-1]['upstreams'], [{'dial': '127.0.0.1:8000'}])
         self.assertTrue(server['automatic_https']['disable_certificates'])
         self.assertNotIn('automation', apps['tls'])
-        self.assertTrue(apps['tls']['certificates']['load_files'][0]['certificate'].endswith('/'+host+'/'+host+'.crt'))
+        certificate = Path(apps['tls']['certificates']['load_files'][0]['certificate'])
+        self.assertEqual(certificate.parts[-2:], (host, host + '.crt'))
         with patch.object(readiness, 'stored_certificate'), patch.object(readiness, 'command', return_value='DNS:wrong'):
             with self.assertRaisesRegex(ValueError, 'issued hostname'):
                 readiness.stage_window(request)

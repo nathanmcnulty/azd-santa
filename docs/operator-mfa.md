@@ -133,6 +133,9 @@ pilot administrator. Existing local operators retain their own identities.
 The callback commits the operator and database session together after the
 security store acknowledges enrollment evidence. A failed session or evidence
 write rolls back the new account, leaving first-operator bootstrap available.
+Enrollment evidence is keyed to the operator’s persisted UTC `last_login`.
+If the database commit fails after Redis accepts a write, that entry cannot
+authorize enrollment against the previous login and expires automatically.
 The browser session expires at the earlier of token expiry and one hour.
 The portal's normal POST sign-out discards the Santa session. The next Entra
 sign-in requires a fresh sign-in prompt.

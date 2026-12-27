@@ -1,5 +1,6 @@
 """Offline Entra browser contract with synthetic UUIDs and an ephemeral signer."""
 import base64
+from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 import os
@@ -26,6 +27,7 @@ from django.contrib.auth import HASH_SESSION_KEY, get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.auth.views import LogoutView
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError, connection
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.urls import path
@@ -215,17 +217,18 @@ class Entra(SimpleTestCase):
                 patch.object(policy, 'get_user_model') as model:
             flow = self.start()
             http.side_effect = [MockContext(response) for response in self.response(flow)]
-            user = get_user_model()(pk=self.user.pk, username=self.user.username, email=self.user.email,
-                                    is_active=True, is_superuser=True)
+            User, _ = self.database()
+            user = User.objects.create_user(self.user.username, self.user.email, is_superuser=True)
             user.is_remote = True
             user.is_service_account = False
-            user.set_unusable_password()
             persisted_password = user.password
+            save = user.save
 
             def signal_save(*, update_fields):
                 # Mirrors Zentral remote user's save(update_fields=['last_login']).
                 self.assertEqual(update_fields, ['last_login'])
                 user.set_unusable_password()
+                save(update_fields=update_fields)
 
             user.save = signal_save
             persisted_hash = user.get_session_auth_hash()
@@ -237,9 +240,8 @@ class Entra(SimpleTestCase):
             model.return_value.objects.get_or_create.assert_called_once_with(
                 username=self.user.username, defaults={'email': self.user.email, 'is_remote': True, 'is_superuser': True})
             self.assertEqual(request.get_full_path_info(), policy.OIDC_CALLBACK)
-            self.assertNotEqual(user.password, persisted_password)
+            self.assertEqual(user.password, persisted_password)
             self.assertEqual(self.session[HASH_SESSION_KEY], persisted_hash)
-            user.password = persisted_password  # The next request loads the persisted DB state.
             self.user = user
             self.assertEqual(middleware(self.request('/', user=user)).content, b'downstream')
             self.assertEqual(callback['Cache-Control'], 'no-store')
@@ -280,16 +282,27 @@ class Entra(SimpleTestCase):
         self.assertNotIn(policy.OIDC_FLOW, self.session)
         self.assertTrue(policy._entra_session(request, CONFIG))
 
-    def test_failed_first_login_rolls_back_user_and_database_session(self):
-        from django.contrib.sessions.backends.db import SessionStore
+    def database(self):
         from django.contrib.sessions.models import Session as SessionRow
-        from django.db import connection
 
         self.assertEqual(connection.settings_dict['NAME'], ':memory:')
         User = get_user_model()
         with connection.schema_editor() as schema:
             schema.create_model(User)
             schema.create_model(SessionRow)
+
+        def cleanup():
+            with connection.schema_editor() as schema:
+                schema.delete_model(SessionRow)
+                schema.delete_model(User)
+
+        self.addCleanup(cleanup)
+        return User, SessionRow
+
+    def test_failed_first_login_rolls_back_user_and_database_session(self):
+        from django.contrib.sessions.backends.db import SessionStore
+
+        User, SessionRow = self.database()
 
         def create_remote(username, defaults):
             # Django's fixture user lacks Zentral's remote-account fields.
@@ -325,6 +338,52 @@ class Entra(SimpleTestCase):
                 self.assertFalse(request.user.is_authenticated)
                 self.assertIsNone(self.session.session_key)
                 self.assertEqual(dict(self.session.items()), {})
+
+    @override_settings(AZD_SANTA_ENTRA=CONFIG, USE_TZ=False, TIME_ZONE='UTC')
+    def test_returning_operator_evidence_requires_committed_login(self):
+        from django.contrib.sessions.backends.db import SessionStore
+
+        User, SessionRow = self.database()
+        previous = datetime(2025, 1, 1, 12, 0)
+        user = User.objects.create_user(self.user.username, self.user.email, is_superuser=True, last_login=previous)
+        user.is_remote, user.is_service_account = True, False
+        keys = set()
+
+        def store(script, key, *args):
+            if 'SET' in script:
+                keys.add(key)
+                return True
+            return key in keys
+
+        with patch.object(policy, '_cache_add', return_value=True), patch('requests.request') as http, \
+                patch.object(policy, 'get_user_model') as model, patch.object(policy, '_store_operation', store):
+            model.return_value.objects.get_or_create.return_value = (user, False)
+
+            def callback():
+                self.session = SessionStore()
+                flow = self.start()
+                http.side_effect = [MockContext(r) for r in self.response(flow)]
+                request = self.request(policy.OIDC_CALLBACK, {'state': flow['state'], 'code': 'synthetic'})
+                return policy._entra_callback(request, CONFIG)
+
+            with patch.object(connection, 'commit', side_effect=DatabaseError('commit failed')):
+                self.assertEqual(callback().status_code, 503)
+            self.assertEqual(len(keys), 1)
+            self.assertFalse(SessionRow.objects.exists())
+            self.assertIsNone(self.session.session_key)
+            user.refresh_from_db()
+            self.assertEqual(user.last_login, previous)
+            self.assertFalse(policy.entra_enrollment_evidence(user, ORIGIN))
+
+            keys.clear()
+            with patch.object(user, 'save'):  # Signal changes only the in-memory timestamp.
+                self.assertEqual(callback().status_code, 503)
+            self.assertFalse(keys)
+            self.assertEqual(callback().status_code, 302)
+            user.refresh_from_db()
+            self.assertTrue(policy.entra_enrollment_evidence(user, ORIGIN))
+            user.last_login = user.last_login.replace(tzinfo=timezone.utc)
+            self.assertTrue(policy.entra_enrollment_evidence(user, ORIGIN))
 
     def test_failed_returning_login_does_not_refresh_enrollment_evidence(self):
         from django.contrib.auth.signals import user_logged_in
