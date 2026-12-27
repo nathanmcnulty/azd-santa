@@ -171,11 +171,19 @@ Describe 'Offline provider-profile planning' {
         It 'rejects an invalid Zentral revision before writing' -ForEach @(
             @{ Revision = '0' * 40 }, @{ Revision = 'A' * 40 }, @{ Revision = 'a' * 39 }, @{ Revision = 123 }
         ) {
-            Mock Get-Content -ModuleName Santa.ProviderPlan { [IO.File]::ReadAllText($LiteralPath[0]) }
-            Mock Get-Content -ModuleName Santa.ProviderPlan -ParameterFilter { $LiteralPath -like '*zentral-source.lock.json' } {
-                @{ commit = $Revision } | ConvertTo-Json
+            $fixture = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+            foreach ($dir in 'scripts','package','profiles/generated','experiments/server') {
+                New-Item -ItemType Directory -Path "$fixture/$dir" -Force | Out-Null
             }
-            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.InvalidZentralRevision*'
+            Copy-Item "$script:root/scripts/Santa.ProviderPlan.psm1" "$fixture/scripts/FixturePlan.psm1"
+            Copy-Item "$script:root/package/santa.lock.json" "$fixture/package"
+            Copy-Item "$script:root/profiles/generated/40-configuration.mobileconfig" "$fixture/profiles/generated"
+            @{ commit = $Revision } | ConvertTo-Json | Set-Content "$fixture/experiments/server/zentral-source.lock.json"
+
+            $module = Import-Module "$fixture/scripts/FixturePlan.psm1" -Scope Local -Prefix Fixture -PassThru
+            try {
+                { Get-FixtureSantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.InvalidZentralRevision*'
+            } finally { Remove-Module -ModuleInfo $module }
             $script:params.QualificationPath | Should -Not -Exist
         }
         It 'requires <_> before writing' -ForEach @('EnablePlanning','ExpectedSyncOrigin','ReviewEvidencePath','ProviderProfilePath','ExpectedGroupId','OwnedReceiptPath','QualificationPath') {
