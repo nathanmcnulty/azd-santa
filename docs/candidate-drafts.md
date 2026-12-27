@@ -169,6 +169,29 @@ event and device counts, first and last observation times, review expiry and
 outstanding risk flags to the verified identity and replay result. This summary
 grants no approval and publishes nothing.
 
+Only `-ForReview` returns `candidateFileSha256` and `normalizedFileSha256`.
+These are plain SHA-256 hashes of the exact bytes read from `-InputPath` and
+`-EvidencePath`, respectively. Changing a raw reference can leave replay and
+`evidenceDigest` unchanged while changing `normalizedFileSha256`.
+
+### Private review ticket
+
+Copy this template into your existing private change system. Authenticate the
+reviewer separately through that system and retain its audit record. Keep the
+decision pending while any required fact or impact is unknown. Recheck both
+file hashes against the retained copies before relying on a decision.
+
+- Reviewed source — repository, full immutable commit SHA and generator/checker paths
+- Retained files — private version references, `candidateFileSha256`, `normalizedFileSha256`
+- Draft — `candidateId`, `outputDigest`, `evidenceDigest`, `binarySha256`, `policy`
+- Scope — global binary match on host, exact one-device Monitor target, provider/server and configuration snapshot SHA-256
+- Baseline — effective rules snapshot SHA-256, capture time and conflicts
+- Impact — performed comparison of baseline vs baseline plus draft on the same inputs, changed decisions, affected binary count and private report reference
+- Risks — each risk flag and disposition, evidence origin, normalization and raw verification records
+- Validity — evaluation time and `reviewExpiresAt` in UTC
+- Rollback — owner, trigger, owned-rule removal, saved configuration and client verification steps
+- Decision — pending, reviewer account, UTC decision date and rationale
+
 ## Review, conflicts and publication gates
 
 Before a draft can become a publishable rule:

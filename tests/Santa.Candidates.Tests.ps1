@@ -109,6 +109,21 @@ Describe 'Offline Santa candidate artifact verification' {
         { & $script:checker $script:artifact -ForReview -EvidencePath $changed } | Should -Throw '*do not match the supplied evidence*'
     }
 
+    It 'binds review to both files even when only an unprojected raw reference changes' {
+        Mock Get-Date -ModuleName Santa.Candidates { $script:evaluation.UtcDateTime } -ParameterFilter { $AsUTC }
+        $original = Test-SantaRuleCandidate $script:artifact -EvidencePath $script:evidencePath -ForReview
+        $original.candidateFileSha256 | Should -BeExactly (Get-FileHash -LiteralPath $script:artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        $original.normalizedFileSha256 | Should -BeExactly (Get-FileHash -LiteralPath $script:evidencePath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+        $changed = Write-Input $script:fixture.Replace('retention://events/evt-001', 'retention://archive/evt-001')
+        $review = Test-SantaRuleCandidate $script:artifact -EvidencePath $changed -ForReview
+        $review.evidenceMatched | Should -BeTrue
+        $review.evidenceDigest | Should -BeExactly $original.evidenceDigest
+        $review.candidateFileSha256 | Should -BeExactly $original.candidateFileSha256
+        $review.normalizedFileSha256 | Should -Not -Be $original.normalizedFileSha256
+        $review.normalizedFileSha256 | Should -BeExactly (Get-FileHash -LiteralPath $changed -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
     It 'checks review at <boundary> without restricting historical replay' -ForEach @(
         @{ boundary = 'before evaluation'; days = 0; ticks = -1; valid = $false }
         @{ boundary = 'evaluation'; days = 0; ticks = 0; valid = $true }
