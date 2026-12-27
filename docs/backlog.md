@@ -131,7 +131,7 @@ Review SANTA-006 against the current repository state. Its status or authorizati
 
 - **Kind:** verification
 - **Priority:** P1
-- **Status:** proposed
+- **Status:** done
 - **Wave:** 2
 - **Authorization:** tenant-write
 - **Blocker:** _none_
@@ -174,7 +174,11 @@ Package/local health and portal assignment status do not establish effective pro
 
 **Evidence:**
 
-- docs/backend-status.md records historical Intune install and successful profile status on the one-Mac Monitor pilot. Fresh exact-device evidence of the delivered profile revision and effective payload is still required.
+- 2026-12-27 authorized one-Mac Monitor pilot. The Mac serial matched the exact Intune enrollment. The current group-scoped collector returned five compliant rows with assignmentProven and deliveryReadiness both true.
+- All five Microsoft Graph v1.0 profiles were version 1. Their decoded payloads matched the deployment XML after trimming only trailing CR and LF characters. Modification times matched the collector report.
+- On the Mac, system&lowbar;profiler SPConfigurationProfileDataType showed matching payload identifiers and UUIDs for all five payloads. All ten expected settings matched after normalizing OpenStep representations, including PPPC and background service management. Managed preferences matched exactly across four keys, including all seven static rules.
+- santad and santactl matched Santa 2026.8 build 244. Santa was running in Monitor mode with the system extension active. An earlier doctor check showed the expected disabled sync state.
+- Baseline receipt acceptance only. Changed-revision transitions and provider qualification remain open. The comparison does not establish byte-for-byte identity on the Mac or verify every OS permission grant.
 
 **Review and authorization note:**
 

@@ -200,6 +200,37 @@ no reported errors. For the pinned build, the script records that exit and
 verifying the version, system integrity and configuration. Monitor mode
 and the active Santa extension are still required.
 
+#### Repeat the baseline receipt check
+
+With authorization, use the existing Intune access and built-in macOS tools.
+Keep identifiers, reports and raw output private and outside Git.
+
+1. Match the Mac serial to the exact Intune enrollment. Rerun the
+   group-scoped `./scripts/Get-SantaIntuneProfileStatus.ps1` command from
+   “Read exact-device status” with the same target. Verify the one-Mac
+   scope and confirm `summary.assignmentProven` and
+   `summary.deliveryReadiness` are true. To reproduce the full evidence,
+   check for five compliant rows, including optional notifications.
+   Notifications remain optional for package readiness.
+2. For each receipt object, read `GET /v1.0/deviceManagement/deviceConfigurations/{id}`
+   in Microsoft Graph. Record the version, match `lastModifiedDateTime` to
+   the report and compare the Base64-decoded `payload` with the deployed
+   XML, ignoring only trailing CR and LF characters.
+3. On the Mac, run `system_profiler SPConfigurationProfileDataType`. Match
+   all five payload identifiers and UUIDs to the deployment XML. Compare
+   all ten settings, including PPPC and background service management.
+   Normalize OpenStep quoting and typed values against the XML before
+   comparing nested dictionaries and arrays.
+4. Use `plutil -p` on the Santa plist under `/Library/Managed Preferences/`.
+   In `com.northpolesec.santa.plist`, compare the values of `ClientMode`,
+   `EnableSilentMode`, `ModeNotificationMonitor` and `StaticRules` (all
+   seven rules) with the deployment XML. Pair the results with the local
+   health check above.
+
+Leave missing or mismatched evidence pending. A match establishes baseline
+receipt only. It cannot prove identical on-device bytes, every OS grant,
+a transition between revisions or provider compatibility.
+
 ### 5. Close out the pilot
 
 If keeping the pilot, retain Monitor mode and the existing assignments scoped
