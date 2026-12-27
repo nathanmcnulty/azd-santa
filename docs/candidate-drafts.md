@@ -125,6 +125,23 @@ projection only. It establishes no independent provenance, current validity,
 human approval, counterfactual result, publication authority, delivery or active
 rule status.
 
+### Check local raw evidence
+
+With `-EvidencePath`, optionally supply one explicit local file per distinct
+`rawEvidence.sha256` in the normalized events. For example, for two digests:
+
+```powershell
+./scripts/Test-SantaRuleCandidate.ps1 -InputPath ./out/candidate.json `
+  -EvidencePath ../private/events.json -RawEvidencePath ../private/a.bin,../private/b.bin
+```
+
+After replay, the checker hashes each file's exact bytes (up to 1 MiB per file)
+using the same local path restrictions. It never resolves event references.
+Order is irrelevant. Supply a shared digest once. Missing, duplicate, extra or
+mismatched files fail. Success adds only `rawEvidenceMatched = $true`, including
+with `-ForReview`. This checks byte integrity alone. It establishes neither
+source authenticity nor approval and leaves `raw-evidence-unverified` unchanged.
+
 ## Review a current draft
 
 From the repository root, create and review a synthetic draft in a private

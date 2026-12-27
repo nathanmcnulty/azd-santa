@@ -57,6 +57,52 @@ Describe 'Offline Santa candidate artifact verification' {
         Compare-Object $before $after -Property Path, Hash | Should -BeNullOrEmpty
     }
 
+    Context 'Explicit raw evidence' {
+        BeforeAll {
+            $firstRaw = Write-Input 'PRIVATE-CONTENT'
+            $secondRaw = Join-Path $TestDrive 'PRIVATE-PATH[1].bin'
+            [IO.File]::WriteAllBytes($secondRaw, [byte[]](255,0,1))
+            $events = @((Get-Event), (Get-Event), (Get-Event))
+            $events[1].eventId = 'evt-002'
+            $events[2].eventId = 'evt-003'
+            $events[0].rawEvidence.sha256 = $events[1].rawEvidence.sha256 = Get-Hash 'PRIVATE-CONTENT'
+            $events[2].rawEvidence.sha256 = (Get-FileHash -LiteralPath $secondRaw).Hash.ToLowerInvariant()
+            $json = ConvertTo-Json -InputObject $events -Depth 10
+            $replay = @{ InputPath = Write-Input (New-Draft $json); EvidencePath = Write-Input $json }
+        }
+
+        It 'matches unordered binary files once per shared digest without exposing raw details' {
+            $result = & $script:checker @replay -RawEvidencePath $secondRaw,$firstRaw
+            ($result.PSObject.Properties.Name -join ',') | Should -BeExactly 'candidateId,outputDigest,evidenceMatched,rawEvidenceMatched'
+            $result.rawEvidenceMatched | Should -BeTrue
+            ($result | ConvertTo-Json) | Should -Not -Match "PRIVATE-|$($events[0].rawEvidence.sha256)|$($events[2].rawEvidence.sha256)"
+        }
+
+        It 'preserves review risks after a match' {
+            Mock Get-Date -ModuleName Santa.Candidates { $script:evaluation.UtcDateTime } -ParameterFilter { $AsUTC }
+            $result = Test-SantaRuleCandidate @replay -RawEvidencePath $firstRaw,$secondRaw -ForReview
+            $result.rawEvidenceMatched | Should -BeTrue
+            $result.riskFlags | Should -Contain 'raw-evidence-unverified'
+        }
+
+        It 'requires replay and rejects missing, extra, duplicate and substituted files' {
+            { & $script:checker $replay.InputPath -RawEvidencePath $firstRaw } | Should -Throw '*requires EvidencePath*'
+            { Test-SantaRuleCandidate @replay -RawEvidencePath $firstRaw } | Should -Throw '*distinct event digests*'
+            { Test-SantaRuleCandidate @replay -RawEvidencePath $firstRaw,$secondRaw,$firstRaw } | Should -Throw '*distinct event digests*'
+            foreach ($other in $firstRaw, (Write-Input 'PRIVATE-CONTENT'), (Write-Input 'PRIVATE-CHANGED')) {
+                { Test-SantaRuleCandidate @replay -RawEvidencePath $firstRaw,$other } |
+                    Should -Throw 'Raw evidence files must match the distinct event digests exactly.'
+            }
+        }
+
+        It 'rejects remote, missing and oversized files with a private error' {
+            foreach ($bad in 'https://PRIVATE-HOST/file', 'PRIVATE-DRIVE:/missing', (Write-Input ('x' * (1MB + 1)))) {
+                { Test-SantaRuleCandidate @replay -RawEvidencePath $firstRaw,$bad } |
+                    Should -Throw 'Cannot read raw evidence. Supply regular local files up to 1 MiB each.'
+            }
+        }
+    }
+
     It 'requires matching evidence for review' {
         { & $script:checker $script:artifact -ForReview } | Should -Throw '*requires EvidencePath*'
         $changed = Write-Input $script:fixture.Replace('"DENY"', '"ALLOW"')
