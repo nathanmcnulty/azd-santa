@@ -73,6 +73,17 @@ Describe 'Single owned sync profile publisher (offline)' {
         Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 1 -ParameterFilter {$MaxRetry -eq 0 -and $ClientTimeout -eq 30}
         Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 1 -ParameterFilter {$MaxRetry -eq 3 -and $ClientTimeout -eq 300}
     }
+    It 'inspects the group-scoped configuration from azd without changing assignments' {
+        $suffix = " [$($script:target.group)]"
+        $script:remote.displayName = "Santa 2026.8 - configuration$suffix"
+        $script:remote.description = "[azd-santa:2026.8:configuration]$suffix Template-owned Intune profile."
+        $configuration = $script:receipt.profiles | Where-Object id -CEQ 'configuration'
+        $configuration.displayName = $script:remote.displayName
+        $script:receipt | ConvertTo-Json -Depth 12 | Set-Content $script:receiptPath
+        $script:params.Action = 'Inspect'
+        (Invoke-SantaIntuneSyncProfile @script:params).state | Should -BeExactly 'read-only-inspection'
+        $script:patches | Should -Be 0
+    }
     It 'patches exactly once, preserving actual profile metadata and every baseline setting' {
         $result=Invoke-SantaIntuneSyncProfile @script:params
         $script:patches|Should -Be 1;$result.state|Should -Be 'payload-readback-verified'

@@ -97,6 +97,16 @@ a successful configuration state on the bound Intune device and a matching
 success row reported after the profile's last modification, with no failed
 or error count. Use a report collected within 30 minutes of package publication.
 
+If the device configuration state lookup returns HTTP 429, the collector
+queries `getConfigurationPoliciesReportForDevice` once for the bound enrollment.
+The read-only POST must return a complete report within 50 rows. Status format
+1.3 records these rows under `pilotDevice.configurationPoliciesReport` and
+counts zero legacy device configuration states. Format 1.2 remains valid.
+Each required policy needs one exact ID and name match with numeric
+`PolicyStatus` 2 and `ReportStatus` `Succeeded`. A mismatch produces
+`profile:<id>:device-policy-report`. Only the separate device status row
+establishes freshness. Template version and report event time do not.
+
 If readiness is false, use `summary.failures` to choose the next check:
 
 - `profile:<id>:pilot-device-state` means the bound Mac's configuration states
@@ -104,7 +114,7 @@ If readiness is false, use `summary.failures` to choose the next check:
   `profile:<id>:fresh-device-status` means there is no single qualifying
   delivery row. Check `deviceStatuses` for exactly one row whose ID ends in
   `_<objectId>_<managedDeviceId>` and whose device name matches exactly. Check
-  that its status is `succeeded` or `remediated` and its
+  that its status is `compliant`, `succeeded` or `remediated` and its
   `lastReportedDateTime` is at or after the profile's `lastModifiedDateTime`.
   Wait for normal check-in and rerun only the status read when the only
   remaining issue is an expected missing or stale check-in record.
@@ -190,6 +200,37 @@ no reported errors. For the pinned build, the script records that exit and
 verifying the version, system integrity and configuration. Monitor mode
 and the active Santa extension are still required.
 
+#### Repeat the baseline receipt check
+
+With authorization, use the existing Intune access and built-in macOS tools.
+Keep identifiers, reports and raw output private and outside Git.
+
+1. Match the Mac serial to the exact Intune enrollment. Rerun the
+   group-scoped `./scripts/Get-SantaIntuneProfileStatus.ps1` command from
+   “Read exact-device status” with the same target. Verify the one-Mac
+   scope and confirm `summary.assignmentProven` and
+   `summary.deliveryReadiness` are true. To reproduce the full evidence,
+   check for five compliant rows, including optional notifications.
+   Notifications remain optional for package readiness.
+2. For each receipt object, read `GET /v1.0/deviceManagement/deviceConfigurations/{id}`
+   in Microsoft Graph. Record the version, match `lastModifiedDateTime` to
+   the report and compare the Base64-decoded `payload` with the deployed
+   XML, ignoring only trailing CR and LF characters.
+3. On the Mac, run `system_profiler SPConfigurationProfileDataType`. Match
+   all five payload identifiers and UUIDs to the deployment XML. Compare
+   all ten settings, including PPPC and background service management.
+   Normalize OpenStep quoting and typed values against the XML before
+   comparing nested dictionaries and arrays.
+4. Use `plutil -p` on the Santa plist under `/Library/Managed Preferences/`.
+   In `com.northpolesec.santa.plist`, compare the values of `ClientMode`,
+   `EnableSilentMode`, `ModeNotificationMonitor` and `StaticRules` (all
+   seven rules) with the deployment XML. Pair the results with the local
+   health check above.
+
+Leave missing or mismatched evidence pending. A match establishes baseline
+receipt only. It cannot prove identical on-device bytes, every OS grant,
+a transition between revisions or provider compatibility.
+
 ### 5. Close out the pilot
 
 If keeping the pilot, retain Monitor mode and the existing assignments scoped
@@ -224,6 +265,102 @@ profiles in reverse deployment order using only the recorded object IDs.
 Keep the closeout decision and supporting evidence with the private receipts.
 This guide supplies no automated deletion or app uninstall commands and grants
 no additional authority.
+
+## Stage and deploy a pilot group with azd
+
+Use a dedicated, existing Entra static device security group for this pilot.
+The group can be empty during staging. Select the intended Intune tenant,
+delegated operator, group ID and exact group and device names. The staged
+objects are named for the group so they can coexist with the earlier pilot.
+
+From the template root, set these values in the selected azd environment.
+Replace the values in angle brackets with the approved selections.
+
+```powershell
+azd env set AZD_SANTA_PILOT_GROUP_ID '<group-guid>'
+azd env set AZD_SANTA_PILOT_GROUP_NAME '<exact-group-display-name>'
+azd env set AZD_SANTA_INTUNE_DEVICE_NAME '<exact-enrolled-device-name>'
+azd env set AZD_SANTA_INTUNE_ACCOUNT '<delegated-operator-upn>'
+azd env set AZD_SANTA_ORGANIZATION '<organization>'
+azd env set AZD_SANTA_PILOT_PHASE stage
+azd up
+```
+
+Staging creates or verifies the five unassigned Monitor profiles and the
+pinned, unassigned Intune PKG app. Leave the legacy deployment and health
+publication flags disabled in this phase. Stage receipts in
+`.azure/<environment>/` record object IDs and have separate filenames from
+deployment and readiness receipts. Staging creates the root resource group
+and provisions Intune objects without assigning anything to devices.
+
+For the Intune phase in an already authenticated PowerShell process, the
+same hook accepts `./scripts/Post-Provision.ps1 -UseExistingSession` with the
+selected azd settings. Use an approved delegated Graph session for the selected
+account, tenant and required scopes. The app publisher checks that session
+before making requests. Running the hook directly does not provision ARM
+resources. Keep access tokens in the authenticated process.
+
+After enrollment, add only the selected Mac to the group. Switch the same
+azd environment to deployment and run it again.
+
+```powershell
+azd env set AZD_SANTA_PILOT_PHASE deploy
+azd up
+```
+
+The hook verifies the one-device target, assigns the group-scoped profiles,
+and reads exact-device status. The app stays unassigned while readiness is
+unproven. Review the status and rerun `azd up` after the device checks in.
+The publisher rechecks current enrollment and the fresh report before
+assigning the already uploaded app. Keep the standalone quickstart for
+operators using Intune without an azd environment.
+
+After app assignment, check the exact Mac's Intune app report from an
+approved delegated Graph session. The command reads the two receipts from
+the selected environment and verifies the current group, enrollment, app,
+and required assignment before requesting the inline report.
+
+```powershell
+./scripts/Get-SantaIntuneAppStatus.ps1 -TenantId '<tenant-guid>' `
+    -ExpectedAccount '<delegated-reader-upn>' -EnvironmentName '<azd-environment>'
+```
+
+Use `DeviceManagementApps.Read.All` for app reads. If the pilot session
+already has `DeviceManagementApps.ReadWrite.All`, it needs no additional
+app grant. Both cases require `DeviceManagementManagedDevices.Read.All`,
+`Group.Read.All` and `Device.Read.All`. The command does not sign in,
+request consent, change assignments or create an export job.
+`awaiting-report` means Intune has no row for that exact enrollment. A
+`reported` result includes Intune's numeric install state, version and raw
+timestamp. A row is recent after the assignment receipt only when its
+explicit-offset timestamp falls within 24 hours and follows a receipt for
+a newly written assignment. A timestamp without an offset or a receipt
+from verification alone leaves freshness unknown. Use the native Mac
+health check separately.
+
+For a sync pilot, select one provider. Workshop supplies the hosted backend
+and requires a qualified tenant-generated configuration. The separately
+provisioned Azure Zentral project is the self-hosted alternative. See the
+[sync qualification steps](sync-profiles.md) before attaching either
+provider to this pilot. Compare Intune delivery with native health and the
+selected provider's last sync before treating monitoring as operational.
+
+If staging reports an interrupted upload, keep the stage receipts. In the
+selected Intune tenant, locate the unique app with the group's ID suffix and
+match its object ID against the retry error or stage receipt. Verify its
+`azd-santa` notes, release and digest. Verify it has no assignments.
+If its committed package already matches, rerun stage to read it back. If
+Intune still shows uncommitted content and its outcome is uncertain, preserve
+the object ID and status. A separately approved Intune admin can remove that
+exact unassigned app and rerun stage. Leave any assigned, shared, or uncertain
+object in place. Do not edit the stage receipt to point to another object.
+
+Run one rollout at a time for the pilot group across hosts and sign-in
+sessions. Keep group membership and existing assignments stable during
+rollout. The hook uses a named lock on the operator host, including across
+Windows sign-in sessions. Intune reads and writes are separate requests.
+The hook rechecks target and assignment state before each write, so stop
+the rollout before making tenant changes in another session or tool.
 
 ## Offline preparation and optional azd lifecycle
 

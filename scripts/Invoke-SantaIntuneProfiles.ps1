@@ -9,11 +9,18 @@ param(
     [string] $Organization,
     [switch] $AllowProfileUpdate,
     [switch] $AllowSyncRemoval,
+    [switch] $StageOnly,
+    [switch] $GroupScoped,
+    [string] $StagedReceiptPath,
     [switch] $Apply,
     [string] $ReceiptPath = (Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-receipt.json')
 )
 
 Set-StrictMode -Version Latest
+if ($StageOnly -and -not $PSBoundParameters.ContainsKey('ReceiptPath')) {
+    $ReceiptPath = Join-Path (Split-Path -Parent $PSScriptRoot) '.azure/azd-santa/intune-profiles-stage.json'
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Import-Module (Join-Path $PSScriptRoot 'Santa.Template.psm1') -Force
@@ -53,6 +60,12 @@ $liveProfilePath = Join-Path $root 'out/intune-profiles'
 $profilePaths = New-SantaProfileSet -Organization $Organization -OutputPath $liveProfilePath
 Test-SantaProfileSet -ProfilePath $liveProfilePath | Out-Null
 $lock = Get-SantaLock
+$groupSuffix = ''
+if ($StageOnly -or $GroupScoped) {
+    $groupKey = ([guid]$PilotGroupId).ToString('D')
+    if ($groupKey -eq '00000000-0000-0000-0000-000000000000') { throw 'A nonzero pilot group ID is required.' }
+    $groupSuffix = " [$groupKey]"
+}
 $desired = @(
     foreach ($profilePath in $profilePaths) {
         $fileName = Split-Path -Leaf $profilePath
@@ -61,12 +74,24 @@ $desired = @(
             id = $profileId
             fileName = $fileName
             required = $profileId -ne 'notifications'
-            displayName = "Santa $($lock.release.tag) - $profileId"
-            description = "[azd-santa:$($lock.release.tag):$profileId] Template-owned Intune profile."
+            displayName = "Santa $($lock.release.tag) - $profileId$groupSuffix"
+            description = "[azd-santa:$($lock.release.tag):$profileId]$groupSuffix Template-owned Intune profile."
             payload = [Convert]::ToBase64String([IO.File]::ReadAllBytes($profilePath))
         }
     }
 )
+
+if ($GroupScoped -and -not $StageOnly) {
+    if (-not $StagedReceiptPath) { throw 'The profile stage receipt is required.' }
+    $staged = Get-Content -LiteralPath $StagedReceiptPath -Raw | ConvertFrom-Json
+    if ($staged.schemaVersion -cne '1.0' -or $staged.tenantId -ine $TenantId -or $staged.account -ine $ExpectedAccount -or
+        $staged.release -cne $lock.release.tag -or $staged.pilotGroup.id -ine $PilotGroupId -or
+        $staged.pilotGroup.displayName -cne $ExpectedGroupDisplayName -or $staged.pilotGroup.deviceName -cne $ExpectedDeviceName -or
+        $staged.pilotGroup.staged -isnot [bool] -or -not $staged.pilotGroup.staged -or
+        $staged.profiles -isnot [array] -or $staged.profiles.Count -ne $desired.Count) {
+        throw 'The profile stage receipt does not match the selected pilot.'
+    }
+}
 
 if (-not $Apply) {
     [pscustomobject]@{
@@ -78,7 +103,7 @@ if (-not $Apply) {
         expectedAccount = $ExpectedAccount
         allowProfileUpdate = [bool] $AllowProfileUpdate
         profiles = @($desired | Select-Object id,displayName,fileName,required)
-        mutations = @('create-or-update five custom profiles','assign each profile only to the verified pilot group')
+        mutations = if ($StageOnly) { @('create or verify five unassigned custom profiles') } else { @('create-or-update five custom profiles','assign each profile only to the verified pilot group') }
         packageUpload = 'blocked-pending-macOS-verification'
     } | ConvertTo-Json -Depth 10
     return
@@ -95,18 +120,26 @@ if ($context.Account -ne $ExpectedAccount) { throw "Authenticated account '$($co
 foreach ($scope in $requiredScopes) { if ($scope -notin $context.Scopes) { throw "Missing required delegated scope '$scope'." } }
 
 $group = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/${PilotGroupId}?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule" -Body $null
+if (($StageOnly -or $GroupScoped) -and ($group.id -ine $PilotGroupId -or $group.securityEnabled -ne $true -or $group.mailEnabled -ne $false -or $group.groupTypes -isnot [array] -or $group.groupTypes.Count -ne 0)) {
+    throw 'The selected pilot group is not the exact static security group.'
+}
 if ($group.displayName -ne $ExpectedGroupDisplayName) { throw "Pilot group name drift: expected '$ExpectedGroupDisplayName', found '$($group.displayName)'." }
 if (-not $group.securityEnabled -or $group.mailEnabled) { throw 'Pilot target must be a security-enabled, non-mail-enabled group.' }
 if ('DynamicMembership' -in @($group.groupTypes) -or $group.membershipRule) { throw 'Pilot group must have static membership.' }
-$members = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem,operatingSystemVersion,userPrincipalName&`$top=100" -Body $null
-if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
-if (@($members.value).Count -ne 1) { throw "Pilot group must contain exactly one member; found $(@($members.value).Count)." }
-$pilotMember = @($members.value)[0]
-if ($pilotMember.'@odata.type' -ne '#microsoft.graph.device' -or $pilotMember.displayName -cne $ExpectedDeviceName -or $pilotMember.operatingSystem -notmatch '^Mac') {
-    throw "Pilot group member must be the exact macOS device '$ExpectedDeviceName'."
+function Get-VerifiedPilotMember {
+    $members = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/$PilotGroupId/members?`$select=id,displayName,deviceId,operatingSystem,operatingSystemVersion,userPrincipalName&`$top=100" -Body $null
+    if ($null -ne $members.PSObject.Properties['@odata.nextLink']) { throw 'Pilot group membership is incomplete: Graph returned @odata.nextLink.' }
+    if (@($members.value).Count -ne 1) { throw "Pilot group must contain exactly one member; found $(@($members.value).Count)." }
+    $pilotMember = @($members.value)[0]
+    if ($pilotMember.'@odata.type' -ne '#microsoft.graph.device' -or $pilotMember.displayName -cne $ExpectedDeviceName -or $pilotMember.operatingSystem -notmatch '^Mac') {
+        throw "Pilot group member must be the exact macOS device '$ExpectedDeviceName'."
+    }
+    return $pilotMember
 }
 
+$pilotMember = if (-not $StageOnly) { Get-VerifiedPilotMember }
 $allProfiles = Invoke-GraphJson -Method GET -Uri "/v1.0/deviceManagement/deviceConfigurations?`$select=id,displayName,description,lastModifiedDateTime&`$top=999" -Body $null
+if ($StageOnly -or $GroupScoped) { Assert-SantaAssignmentCollection -Response $allProfiles }
 if (Get-RemoteProperty -Object $allProfiles -Name '@odata.nextLink') { throw 'Intune profile inventory is paginated; refusing an incomplete collision check.' }
 $preflight = @(
     foreach ($profileSpec in $desired) {
@@ -124,6 +157,7 @@ $preflight = @(
             $assignmentResult = Invoke-GraphJson -Method GET -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assignments" -Body $null
             Assert-SantaAssignmentCollection -Response $assignmentResult
             $assignments = $assignmentResult.value
+            if ($StageOnly -and $assignments.Count -ne 0) { throw 'Cannot stage a profile that already has assignments.' }
             if ($assignments.Count -gt 1 -or ($assignments.Count -eq 1 -and
                 -not (Test-SantaPilotAssignment -Assignment $assignments[0] -GroupId $PilotGroupId))) {
                 throw "Profile '$($remote.id)' has an assignment outside the authorized pilot group."
@@ -134,6 +168,13 @@ $preflight = @(
                 (Get-RemoteProperty -Object $remote -Name 'payloadName') -ceq $profileSpec.fileName -and
                 (Get-RemoteProperty -Object $remote -Name 'payloadFileName') -ceq $profileSpec.fileName) { 'verify' }
             else { 'update' }
+        if ($GroupScoped -and -not $StageOnly) {
+            $record = @($staged.profiles | Where-Object id -CEQ $profileSpec.id)
+            if ($record.Count -ne 1 -or $action -cne 'verify' -or $null -ne $record[0].assignmentGroupId -or
+                $record[0].displayName -cne $profileSpec.displayName -or $record[0].objectId -ine $remote.id) {
+                throw "Staged profile '$($profileSpec.id)' is missing, replaced, or modified."
+            }
+        }
         if($profileSpec.id -ceq 'configuration' -and $action -ceq 'update') {
             & $providerChecks {param($payload,$allowed) Assert-SantaBaselineSyncRemoval $payload $allowed} (Get-RemoteProperty -Object $remote -Name 'payload') ([bool]$AllowSyncRemoval)
         }
@@ -141,7 +182,7 @@ $preflight = @(
     }
 )
 $updates = @($preflight | Where-Object action -eq 'update')
-if ($updates.Count -gt 0 -and -not $AllowProfileUpdate) {
+if ($updates.Count -gt 0 -and ($StageOnly -or -not $AllowProfileUpdate)) {
     throw "Existing profile payload drift requires -AllowProfileUpdate after review: $($updates.spec.id -join ', '). No Intune changes were made."
 }
 $receipt = [ordered]@{
@@ -149,7 +190,7 @@ $receipt = [ordered]@{
     tenantId = $TenantId
     account = $context.Account
     release = $lock.release.tag
-    pilotGroup = [ordered]@{ id = $group.id; displayName = $group.displayName; memberId = $pilotMember.id; memberDisplayName = $pilotMember.displayName; operatingSystem = $pilotMember.operatingSystem; operatingSystemVersion = $pilotMember.operatingSystemVersion }
+    pilotGroup = if ($StageOnly) { [ordered]@{ id = $group.id; displayName = $group.displayName; deviceName = $ExpectedDeviceName; staged = $true } } else { [ordered]@{ id = $group.id; displayName = $group.displayName; memberId = $pilotMember.id; memberDisplayName = $pilotMember.displayName; operatingSystem = $pilotMember.operatingSystem; operatingSystemVersion = Get-RemoteProperty -Object $pilotMember -Name operatingSystemVersion } }
     appliedAt = [DateTimeOffset]::UtcNow.ToString('o')
     profiles = @()
     package = [ordered]@{ status = 'unknown'; reason = 'Profile apply does not prove package absence; inspect package separately before cleanup.' }
@@ -167,7 +208,8 @@ foreach ($item in $preflight) {
         payload = $profileSpec.payload
     }
     $action = $item.action
-    if (-not $PSCmdlet.ShouldProcess("$($profileSpec.displayName) -> $($group.displayName)", "$action and assign Intune profile")) { continue }
+    $operation = if ($StageOnly) { "$action unassigned Intune profile" } else { "$action and assign Intune profile" }
+    if (-not $PSCmdlet.ShouldProcess("$($profileSpec.displayName) -> $($group.displayName)", $operation)) { continue }
     if ($action -eq 'create') {
         $remote = Invoke-GraphJson -Method POST -Uri '/v1.0/deviceManagement/deviceConfigurations' -Body $body
     } elseif ($action -eq 'update') {
@@ -176,16 +218,37 @@ foreach ($item in $preflight) {
     } else {
         $remote = $item.remote
     }
-    if (-not $item.assigned -or $action -eq 'update') {
+    $needsAssignment = -not $StageOnly -and (-not $item.assigned -or $action -eq 'update')
+    if ($GroupScoped -and -not $StageOnly) {
+        $freshGroup = Invoke-GraphJson -Method GET -Uri "/v1.0/groups/${PilotGroupId}?`$select=id,displayName,securityEnabled,mailEnabled,groupTypes,membershipRule" -Body $null
+        if ($freshGroup.id -ine $PilotGroupId -or $freshGroup.displayName -cne $ExpectedGroupDisplayName -or
+            $freshGroup.securityEnabled -ne $true -or $freshGroup.mailEnabled -ne $false -or
+            $freshGroup.groupTypes -isnot [array] -or $freshGroup.groupTypes.Count -ne 0 -or $freshGroup.membershipRule) {
+            throw 'Pilot group changed before assignment.'
+        }
+        $freshMember = Get-VerifiedPilotMember
+        if ($freshMember.id -ine $pilotMember.id -or $freshMember.deviceId -ine $pilotMember.deviceId) {
+            throw 'Pilot membership changed before assigning the profile.'
+        }
+        $current = Invoke-GraphJson -Method GET -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assignments" -Body $null
+        Assert-SantaAssignmentCollection -Response $current
+        if ($current.value.Count -gt 1 -or ($current.value.Count -eq 1 -and
+                -not (Test-SantaPilotAssignment -Assignment $current.value[0] -GroupId $PilotGroupId))) {
+            throw 'Profile assignments changed before the write.'
+        }
+        $needsAssignment = $current.value.Count -eq 0
+    }
+    if ($needsAssignment) {
         $assignmentBody = @{ assignments = @(@{ '@odata.type' = '#microsoft.graph.deviceConfigurationAssignment'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = $PilotGroupId } }) }
         Invoke-GraphJson -Method POST -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assign" -Body $assignmentBody | Out-Null
     }
     $verifiedAssignments = Invoke-GraphJson -Method GET -Uri "/v1.0/deviceManagement/deviceConfigurations/$($remote.id)/assignments" -Body $null
     Assert-SantaAssignmentCollection -Response $verifiedAssignments
-    if ($verifiedAssignments.value.Count -ne 1 -or -not (Test-SantaPilotAssignment -Assignment $verifiedAssignments.value[0] -GroupId $PilotGroupId)) {
+    if ($StageOnly -and $verifiedAssignments.value.Count -ne 0) { throw 'Staged profile has an unexpected assignment.' }
+    if (-not $StageOnly -and ($verifiedAssignments.value.Count -ne 1 -or -not (Test-SantaPilotAssignment -Assignment $verifiedAssignments.value[0] -GroupId $PilotGroupId))) {
         throw "Assignment verification failed for '$($remote.id)'."
     }
-    $receipt.profiles += [ordered]@{ id = $profileSpec.id; objectId = $remote.id; displayName = $profileSpec.displayName; action = $action; assignmentGroupId = $PilotGroupId }
+    $receipt.profiles += [ordered]@{ id = $profileSpec.id; objectId = $remote.id; displayName = $profileSpec.displayName; action = $action; assignmentGroupId = if (-not $StageOnly) { $PilotGroupId } }
     [IO.File]::WriteAllText($ReceiptPath, (($receipt | ConvertTo-Json -Depth 20) + [Environment]::NewLine), [Text.UTF8Encoding]::new($false))
 }
 

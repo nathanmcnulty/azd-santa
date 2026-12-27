@@ -86,7 +86,11 @@ function Test-SantaInspectionDomain {
             if ([string]$state.collectedAt -cnotmatch '(?:Z|[+-]\d{2}:\d{2})$') { throw 'InvalidArtifact' }
             $time = [datetimeoffset]::Parse([string]$state.collectedAt, [Globalization.CultureInfo]::InvariantCulture)
             if ($time -gt $Now -or $time -lt $Now.AddHours(-24)) { throw 'StaleArtifact' }
-            $result = Test-SantaIntuneProfileReport -State $state
+            $suffix = " [$(([guid]$Target.pilotGroupId).ToString('D'))]"
+            $scoped = @($state.profiles | Where-Object {
+                ([string]$_.displayName).EndsWith($suffix, [StringComparison]::Ordinal)
+            }).Count -gt 0
+            $result = Test-SantaIntuneProfileReport -State $state -GroupScoped:$scoped
             if (-not $result.deliveryReadiness) { return New-AzdCheckOutcome -Status warning -Summary 'Saved required-profile evidence is pending or inconsistent; current delivery remains unobserved.' -Actual @{ artifactConforms=$false; code='ProfilesPending'; sha256=$file.sha256 } }
             return New-AzdCheckOutcome -Status pass -Summary 'Saved required-profile report conforms; this is not fresh Intune delivery proof.' -Actual @{ artifactConforms=$true; code='ProfileArtifactConforms'; sha256=$file.sha256 }
         }
