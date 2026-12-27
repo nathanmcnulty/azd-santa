@@ -61,8 +61,8 @@ Plans and implementation evidence are spread across files; the captured source c
 **Evidence:**
 
 - Reconciled reviewed tracking tip 47242ce384f98e80b6b6f218d13388bc0ee02d54 against freshly fetched origin/main bc9c9a4124796a11db677aea90c038727da46f4f in a clean owned worktree. No dirty canonical bytes, source files or unrelated branch history were copied.
-- Current main adds pull request &num;25, which closes issue &num;24 and resolves the paginated profile-status read defect. The repository has no open issues; open dependency pull request &num;23 does not overlap these tracking paths. SANTA-002 remains proposed because the source fix does not prove effective Monitor-profile delivery on the test Mac.
-- Items SANTA-002, SANTA-003, SANTA-004, SANTA-005, SANTA-006 remain proposed because their existing acceptance gates are not satisfied by the current source changes alone.
+- At the 2026-10-04 review, main included pull request &num;25, which closed issue &num;24 and resolved the paginated profile-status read defect. The repository had no open issues. Open dependency pull request &num;23 did not overlap these tracking paths. SANTA-002 remained proposed because the source fix did not prove effective Monitor-profile delivery on the test Mac.
+- At that review, SANTA-002, SANTA-003, SANTA-004, SANTA-005 and SANTA-006 remained proposed because the source changes alone did not satisfy their acceptance gates.
 - Exact current-source offline validation generated a mutation-free what-if plan, validated five MONITOR profiles and package/cleanup fixtures, passed 39/39 Pester tests, and left committed generated profiles unchanged. No package upload, assignment, Graph/Azure mutation or real-Mac endpoint operation occurred.
 
 **Review and authorization note:**
