@@ -148,6 +148,61 @@ class InstallFailure(ValueError):
         self.exit_status = exit_status
 
 
+def open_entra(context, bundle, origin):
+    import base64
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    setup = load(bundle, 'sealed_setup')
+    envelope = context['entra_envelope']
+    kid = envelope['kid_sha256']
+    require(re.fullmatch('[a-f0-9]{64}', kid) and origin == context['https_origin'])
+    path = Path('/run') / ('azd-santa-' + kid + '.key')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(info.st_uid == 0 and not info.st_mode & 0o077)
+        path.unlink()
+        key = serialization.load_der_private_key(stream.read(), password=None)
+    public = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    digest = context['bundle_sha256']
+    target = setup.target_digest(context['target']['VmInstanceId'], origin)
+    require(hashlib.sha256(public).hexdigest() == kid and envelope['scope'] == setup.SCOPE
+            and envelope['version'] == 1 and envelope['algorithm'] == setup.ALGORITHM
+            and envelope['mode'] == 'install-entra' and envelope['context_sha256'] == digest
+            and envelope['target_sha256'] == target)
+    def decode(field):
+        return base64.b64decode(envelope[field + '_base64'], validate=True)
+    secret = key.decrypt(decode('wrapped_key'), padding.OAEP(
+        mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+    settings = json.loads(AESGCM(secret).decrypt(decode('nonce'), decode('ciphertext'),
+                                                setup.aad('install-entra', kid, digest, target)))
+    require(type(settings) is dict and settings)
+    return settings
+
+
+def stage_backend(bundle, source, work, image, context, entra, run):
+    stage = load_stage(bundle)
+    options = {'entra_settings': entra} if entra is not None else {}
+    receipt = stage.stage(source, bundle / 'dependency-images.lock.json', work, image,
+                          https_origin=context.get('https_origin'), **options)
+    compose = work / 'compose.json'; data = json.loads(compose.read_text())
+    require(('./entra.env' in data['services']['web'].get('env_file', [])) == (entra is not None))
+    if entra is not None:
+        # Staging owns both operations using credential-free management jobs.
+        require(receipt['scope'] == 'fresh-private-entra-staging'
+                and receipt['security_store_initialization'] == 'fresh-complete'
+                and receipt['app_containers'] == 'created-stopped')
+    else:
+        command = ['docker', '--host', 'unix:///var/run/docker.sock', 'compose', '--project-name', data['name'], '-f', str(compose)]
+        # Explicit fresh admission only after the fresh owner/runtime job passed.
+        run('fresh-security-store', command + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python',
+            'web', 'server/manage.py', 'operator_security_store', 'fresh'])
+        # The supervisor admits existing initialized containers; create the
+        # three stopped application containers without starting their listener.
+        run('create-app-containers', command + ['create', '--no-build', '--no-recreate', '--pull', 'never', 'web', 'workers', 'celery'])
+    return compose
+
+
 def install(context_path, digest):
     phase = 40
     try:
@@ -167,6 +222,7 @@ def install(context_path, digest):
         require(tags.get('azd-solution') == 'azd-santa' and tags.get('purpose') == 'synthetic-vm-lab' and tags.get('azd-env-name') == context['target']['EnvironmentName'])
         origin = selected_origin(context, metadata)
         https_stage = selected_https_stage(context, bundle, origin)
+        entra = open_entra(context, bundle, origin) if 'entra_envelope' in context else None
         phase = 42
         work = ROOT / ('private-runtime-' + context['target']['EnvironmentName'])
         require(not work.exists() and not Path('/etc/systemd/system/azd-santa-runtime.service').exists())
@@ -242,16 +298,7 @@ def install(context_path, digest):
             require(re.fullmatch('[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}', ref))
             run('pull-' + name, ['docker', '--host', 'unix:///var/run/docker.sock', 'pull', ref], 360)
         phase = 45
-        stage = load_stage(bundle)
-        stage.stage(source, bundle / 'dependency-images.lock.json', work, image, https_origin=context.get('https_origin'))
-        compose = work / 'compose.json'; data = json.loads(compose.read_text())
-        command = ['docker', '--host', 'unix:///var/run/docker.sock', 'compose', '--project-name', data['name'], '-f', str(compose)]
-        # Explicit fresh admission only after the fresh owner/runtime job passed.
-        run('fresh-security-store', command + ['run', '--rm', '--no-deps', '--pull', 'never', '--entrypoint', 'python',
-            'web', 'server/manage.py', 'operator_security_store', 'fresh'])
-        # The supervisor admits existing initialized containers; create the
-        # three stopped application containers without starting their listener.
-        run('create-app-containers', command + ['create', '--no-build', '--no-recreate', '--pull', 'never', 'web', 'workers', 'celery'])
+        compose = stage_backend(bundle, source, work, image, context, entra, run)
         activate_runtime(bundle, compose, work)
         run('runtime-active', ['systemctl', 'is-active', 'azd-santa-runtime.service'])
         facts = {**context['target'], 'ImageId': image, 'ComposePath': str(compose),

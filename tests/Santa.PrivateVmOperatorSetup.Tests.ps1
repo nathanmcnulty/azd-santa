@@ -49,6 +49,12 @@ if ($Reason -eq 'simulated unknown') { throw 'Synthetic unknown outcome.' }
             Mock Assert-PrivateOperatorHttps {}
         }
 
+        It 'checks the local recovery form before bootstrap on Entra installs' {
+            $values.SANTA_PRIVATE_ENTRA = 'true'
+            $null = Invoke-PrivateVmOperatorSetup @arguments
+            Should -Invoke Assert-PrivateOperatorHttps -Times 1 -Exactly -ParameterFilter { $LocalRecovery }
+        }
+
         It 'uses the selected binding and reserves bootstrap once per immutable VM' {
             $result = Invoke-PrivateVmOperatorSetup @arguments
             $result.Binding | Should -BeExactly $bindingPath

@@ -135,15 +135,48 @@ Describe 'Optional private VM azd installation' {
             Should -Invoke Complete-SantaBackendInstallation -Times 1
             Should -Invoke Invoke-PrivateAzd -Times 1 -ParameterFilter { $Arguments[1] -eq 'set' -and $Arguments[2] -eq 'SANTA_OPERATOR_BINDING_PATH' }
         }
-        It 'binds only authoritative selected HTTPS facts into fresh submission and completion' {
+        It 'rejects incomplete Entra opt-in before provisioning' {
+            $values.SANTA_PRIVATE_ENTRA = 'true'
+            { Invoke-PrivateVmAzdHook preprovision } | Should -Throw '*SANTA_PRIVATE_HTTPS_ORIGIN*'
+            $values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            Mock Invoke-PrivateEntraSeal { throw 'Private input unavailable' }
+            { Invoke-PrivateVmAzdHook preprovision } | Should -Throw '*Private input unavailable*'
+            Should -Invoke Invoke-PrivateAzure -Times 0
+        }
+        It 'binds selected HTTPS facts with Entra <Enabled>' -ForEach @(@{Enabled='false'}, @{Enabled='true'}) {
+            $script:values.SANTA_PRIVATE_ENTRA = $Enabled
+            Mock Invoke-PrivateEntraSeal {
+                param($EnvironmentName,$PublicArguments)
+                if ($PublicArguments.Count -ne 4 -or $PublicArguments[3] -cne $script:origin) { throw 'Invalid public context' }
+                @{mode='install-entra'; kid_sha256='c'*64; ciphertext_base64='opaque'}
+            }
             $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
             $script:origin = 'https://santa-1111111111114111-synthetic-vm.westus2.cloudapp.azure.com'
             Mock Get-SantaHttpsEndpointFacts { @{ Fqdn = $script:origin.Substring(8); VmInstanceId = $script:target.VmInstanceId } }
             Mock Invoke-PrivateAzure { @{} }
             Mock New-PrivateSourceBundle { [pscustomobject]@{ Sha256 = 'a'*64; ArchiveSha256 = 'b'*64; Chunks = @('AAAA') } }
+            $script:submitted = $false
             Mock Send-PrivateInstallCommand { param($Target,$Command)
-                if ($Command.mode -eq 'observe') { return @{ scope='private-azd-install-observation'; state='not-installed'; completion=$null } }
+                if ($Command.mode -eq 'recipient') { return @{scope='private-entra-recipient'; public_key='A'*564} }
+                if ($Command.mode -eq 'observe') {
+                    if ($script:values.SANTA_PRIVATE_ENTRA -ceq 'true') {
+                        $Command.entra_enabled | Should -BeTrue
+                        $Command.target.VmInstanceId | Should -BeExactly $script:target.VmInstanceId
+                        $Command.https_origin | Should -BeExactly $script:origin
+                        $Command.https_endpoint.Fqdn | Should -BeExactly $script:origin.Substring(8)
+                    } else { $Command.ContainsKey('entra_enabled') | Should -BeFalse }
+                    if (-not $script:submitted) { return @{scope='private-azd-install-observation'; state='not-installed'; completion=$null} }
+                    $Command.recipient_sha256 | Should -BeExactly ('c'*64)
+                    return @{scope='private-azd-install-observation'; unit='azd-santa-install-aaaaaaaaaaaaaaaa.service'; completion=@{
+                        scope='private-azd-install-complete'; bundle_sha256='a'*64; outputs=@{}+$script:target+@{Origin=$script:origin} } }
+                }
                 if ($Command.mode -eq 'chunk') { return @{ scope='private-azd-install-chunk'; index=0; count=1 } }
+                if ($script:values.SANTA_PRIVATE_ENTRA -eq 'true') {
+                    $Command.entra_enabled | Should -BeTrue
+                    $Command.entra_envelope.ciphertext_base64 | Should -BeExactly 'opaque'
+                    $script:submitted = $true
+                    throw 'Synthetic lost submit response'
+                } else { $Command.ContainsKey('entra_envelope') | Should -BeFalse }
                 $Command.https_origin | Should -BeExactly $script:origin
                 $Command.https_endpoint.Fqdn | Should -BeExactly $script:origin.Substring(8)
                 $Command.https_endpoint.VmInstanceId | Should -BeExactly $script:target.VmInstanceId
@@ -151,6 +184,9 @@ Describe 'Optional private VM azd installation' {
                     scope='private-azd-install-complete'; bundle_sha256='a'*64; outputs=@{}+$script:target+@{Origin=$script:origin} } }
             }
             Invoke-PrivateVmAzdHook postprovision
+            Should -Invoke Send-PrivateInstallCommand -Times 1 -Exactly -ParameterFilter { $Command.mode -eq 'submit' }
+            Should -Invoke Send-PrivateInstallCommand -Times ([int]($Enabled -eq 'true')) -Exactly -ParameterFilter { $Command.mode -eq 'recipient' }
+            Should -Invoke Invoke-PrivateEntraSeal -Exactly -Times ([int]($Enabled -eq 'true'))
             Should -Invoke Get-SantaHttpsEndpointFacts -Times 1 -Exactly -ParameterFilter {
                 $TenantId -eq $script:target.TenantId -and $SubscriptionId -eq $script:target.SubscriptionId -and
                 $VmInstanceId -eq $script:target.VmInstanceId -and $EnvironmentName -eq 'synthetic'

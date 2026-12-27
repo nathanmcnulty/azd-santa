@@ -83,7 +83,7 @@ def initialize_snapshot_volume(project, configured, run):
         raise ValueError('Native repository ownership was not established')
 
 
-def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_env=None):
+def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_env=None, entra_settings=None):
     require_host()
     destination = Path(destination).absolute()
     if destination.exists() or destination.is_symlink():
@@ -104,8 +104,10 @@ def stage(source, lock_path, destination, image_id, *, https_origin=None, entra_
     if labels.get('org.opencontainers.image.revision') != COMMIT or labels.get('io.azd-santa.variant') != 'core-experiment':
         raise ValueError('Built image labels do not match the reviewed core experiment')
     lock = json.loads(Path(lock_path).read_text())
-    entra = None
+    entra = entra_settings
     if entra_env is not None:
+        if entra is not None:
+            raise ValueError('Ambiguous Entra settings')
         with private_file(Path(entra_env)).open('rb') as stream:
             raw = stream.read(4097)
         if len(raw) > 4096:

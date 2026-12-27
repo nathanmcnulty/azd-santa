@@ -63,11 +63,12 @@ private setup-link delivery flow remain separate implementation work.
 
 ## Entra operator onboarding
 
-Local MFA remains the default. The optional VM installer does not configure
-Entra through `azd`. This candidate supports only a **fresh, separate private
-deployment** with a selected HTTPS origin and a single-tenant Microsoft Entra
-web application. In-place conversion or rebinding of a populated runtime is
-unsupported.
+Local MFA remains the default. [Fresh VM installation through azd](../experiments/vm/README.md#optional-entra-sign-in-on-a-fresh-vm)
+supports opt-in Entra sign-in only on a **fresh, separate private deployment**
+with a selected HTTPS origin and an existing single-tenant Microsoft Entra
+web application. The installer creates no app or assignments. In-place
+conversion or rebinding of a populated runtime is unsupported.
+
 Use a disposable user only in a separately approved lab rehearsal.
 The Entra app requires a **Web** redirect URI of
 `https://<selected-host>/accounts/entra/callback/`, a confidential client secret,
@@ -75,9 +76,10 @@ and a user app role with value `Santa.Operator`. Require enterprise application
 assignment and assign that role to the selected user's object ID. The portal
 requests `openid profile`. Enforce the intended sign-in policy in Entra.
 
-Build the updated community core image. On the private staging host, use the
-existing fresh staging command with `--https-origin` and `--entra-env`. Supply
-an absolute path to a root-owned mode-0600 file with these four literal keys.
+For azd, use the private workstation file described above. For manual staging
+only, build the updated community core image and supply `--https-origin` and
+`--entra-env` with an absolute root-owned mode-0600 file on the staging host.
+Both paths use these four literal keys.
 The three IDs are lowercase UUIDs. Supply the client secret through the private
 file and keep it out of command lines, logs and source control.
 
@@ -93,9 +95,9 @@ application configuration mount. Only the web container receives the group
 that can read the credential. The web-only `entra.env` contains the IDs
 and credential hash. Entra staging initializes the fresh security store and
 creates the stopped app containers. Its management jobs receive only the
-non-credential configuration. Prepare and bind the manifest using the
-existing fresh admission procedure. Install and start the Entra supervisor with the exact
-manifest path and SHA-256 from that procedure:
+non-credential configuration. The azd installer binds the fresh manifest and
+starts the Entra supervisor automatically. For manual staging only, follow the
+fresh admission procedure and use its exact manifest path and SHA-256.
 
 ```sh
 sudo python3 -I /var/lib/azd-santa-qualification/<bundle>/entra_runtime.py install \

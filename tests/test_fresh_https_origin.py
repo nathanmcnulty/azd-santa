@@ -79,6 +79,13 @@ class FreshOrigin(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'stop before fresh initialization'):
                     stage.stage(root,lock,root/'absent',image,https_origin=ORIGIN)
                 self.assertEqual(prepare.call_args.kwargs,dict(https_origin=ORIGIN))
+                settings = {'synthetic': 'in-memory'}
+                with self.assertRaisesRegex(ValueError,'stop before fresh initialization'):
+                    stage.stage(root,lock,root/'absent',image,https_origin=ORIGIN,entra_settings=settings)
+                self.assertEqual(prepare.call_args.kwargs,dict(https_origin=ORIGIN,entra=settings))
+                with self.assertRaisesRegex(ValueError,'Ambiguous Entra settings'):
+                    stage.stage(root,lock,root/'absent',image,https_origin=ORIGIN,
+                                entra_settings=settings,entra_env=root/'unused')
 
     def test_context_reserves_origin_and_refuses_changed_origin_on_same_attempt(self):
         relay=installation.relay; harness=installation.Relay()

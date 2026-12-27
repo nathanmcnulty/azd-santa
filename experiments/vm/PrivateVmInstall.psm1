@@ -276,14 +276,15 @@ function Get-PrivateVmStatus {
 }
 
 function Assert-PrivateOperatorHttps {
-    param([uri]$Origin)
+    param([uri]$Origin, [switch]$LocalRecovery)
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $handler.UseCookies = $false
     $client = [Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(8)
     try {
-        $login = [uri]::new($Origin, '/accounts/login/')
+        $route = if ($LocalRecovery) { '/accounts/login/?recovery=1' } else { '/accounts/login/' }
+        $login = [uri]::new($Origin, $route)
         try {
             $response = $client.GetAsync($login, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
         } catch {
@@ -422,7 +423,7 @@ function Invoke-PrivateVmOperatorSetup {
     Assert-PrivateProvisionedVmOutputs $values $binding
     if (-not $PSCmdlet.ShouldProcess($EnvironmentName, "Request Santa administrator $attempt and open the local browser")) { return }
 
-    Assert-PrivateOperatorHttps $binding.Origin
+    Assert-PrivateOperatorHttps $binding.Origin -LocalRecovery:($values['SANTA_PRIVATE_ENTRA'] -ceq 'true')
     $stream = [IO.FileStream]::new($intent, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Flush($true) } finally { $stream.Dispose() }
     $null = [IO.Directory]::CreateDirectory($checkpoints)
@@ -459,7 +460,8 @@ function Send-PrivateInstallCommand {
     $body = [IO.File]::ReadAllText((Join-Path $server 'private_install_transport.py'), [Text.UTF8Encoding]::new($false, $true))
     $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($Command | ConvertTo-Json -Depth 6 -Compress)))
     $nonce = [guid]::NewGuid().ToString('N')
-    $script = "set -eu`nexport AZD_PRIVATE_INSTALL_COMMAND='$encoded'`npython3 -I - <<'PRIVATE_INSTALL_PY'`n$body`nPRIVATE_INSTALL_PY`nprintf '%s\n' 'SANTA_PRIVATE_TRANSPORT_DONE:$nonce'`n"
+    $python = if ($Command.mode -ceq 'recipient') { '/usr/bin/python3' } else { 'python3' }
+    $script = "set -eu`nexport AZD_PRIVATE_INSTALL_COMMAND='$encoded'`n$python -I - <<'PRIVATE_INSTALL_PY'`n$body`nPRIVATE_INSTALL_PY`nprintf '%s\n' 'SANTA_PRIVATE_TRANSPORT_DONE:$nonce'`n"
     if ([Text.Encoding]::UTF8.GetByteCount($script) -gt 65536) { throw 'Installer transport command exceeded 64KiB.' }
     $temporary = Join-Path ([IO.Path]::GetTempPath()) ('santa-private-' + [guid]::NewGuid() + '.sh')
     try {
@@ -479,6 +481,27 @@ function Send-PrivateInstallCommand {
     } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
 }
 
+function Invoke-PrivateEntraSeal {
+    param([string]$EnvironmentName, [string[]]$PublicArguments = @())
+    $helper = Join-Path $server 'seal_install_entra.py'
+    $python = Get-Command python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $python -or $IsWindows) { throw 'Entra installation requires a POSIX workstation with python3 and cryptography.' }
+    $result = & $python.Source -I -B $helper $EnvironmentName @PublicArguments 2>$null
+    $path = "~/.config/azd-santa/$EnvironmentName.entra"
+    switch ($LASTEXITCODE) {
+        0 { }
+        2 { throw 'Install cryptography for the selected python3 interpreter. Verify with python3 -I -c "import cryptography".' }
+        3 { throw "Create $path as a regular file owned by you, without links, and set chmod 600." }
+        4 { throw "Check the four literal settings in $path against docs/operator-mfa.md. Use lowercase UUIDs and no quotes or duplicate keys." }
+        default { throw 'Private Entra sealing failed. Check the selected environment and guest recipient.' }
+    }
+    if ($PublicArguments.Count) {
+        $envelope = ConvertFrom-PrivateVmStatusJson $result
+        if ($envelope.mode -cne 'install-entra') { throw 'Entra sealing failed.' }
+        return $envelope
+    }
+}
+
 function Invoke-PrivateVmAzdHook {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidateSet('preprovision', 'postprovision')][string]$Phase)
@@ -486,17 +509,20 @@ function Invoke-PrivateVmAzdHook {
     if ($environment -cnotmatch '^[a-z0-9-]{2,32}$') { throw 'Selected private azd environment required.' }
     $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $environment, '--output', 'json') -Json
     if ($values.AZURE_ENV_NAME -cne $environment) { throw 'Selected azd environment changed.' }
-    foreach ($flag in @('SANTA_PRIVATE_BACKEND_INSTALL', 'SANTA_PRIVATE_HTTPS_ORIGIN')) {
+    foreach ($flag in @('SANTA_PRIVATE_BACKEND_INSTALL', 'SANTA_PRIVATE_HTTPS_ORIGIN', 'SANTA_PRIVATE_ENTRA')) {
         if ($values.ContainsKey($flag) -and ($values[$flag] -isnot [string] -or $values[$flag] -cnotin @('true', 'false'))) {
             throw "$flag must be true or false."
         }
     }
     $installBackend = $values['SANTA_PRIVATE_BACKEND_INSTALL'] -ceq 'true'
     $useFreshHttps = $values['SANTA_PRIVATE_HTTPS_ORIGIN'] -ceq 'true'
+    $useEntra = $values['SANTA_PRIVATE_ENTRA'] -ceq 'true'
+    if ($useEntra -and -not $useFreshHttps) { throw 'Entra requires SANTA_PRIVATE_HTTPS_ORIGIN=true.' }
     if ($useFreshHttps -and -not $installBackend) { throw 'Fresh HTTPS origin requires SANTA_PRIVATE_BACKEND_INSTALL=true.' }
     $directory = Get-PrivateEnvironmentDirectory $environment
     if (-not [IO.Directory]::Exists($directory)) { throw 'Selected local azd environment directory missing.' }
     if ($Phase -eq 'preprovision') {
+        if ($useEntra) { Invoke-PrivateEntraSeal $environment }
         if ($values.ContainsKey('SANTA_VM_SSH_PUBLIC_KEY') -and -not [string]::IsNullOrWhiteSpace($values.SANTA_VM_SSH_PUBLIC_KEY)) { return }
         $path = Join-Path $directory 'provisioning-only.pub'
         if ([IO.File]::Exists($path)) { $public = [IO.File]::ReadAllText($path).Trim() }
@@ -526,11 +552,30 @@ function Invoke-PrivateVmAzdHook {
         $origin = 'https://' + $endpoint.Fqdn
     }
     $bundle = New-PrivateSourceBundle
-    $state = Send-PrivateInstallCommand $target @{ mode = 'observe'; bundle_sha256 = $bundle.Sha256 }
+    $observe = @{ mode = 'observe'; bundle_sha256 = $bundle.Sha256 }
+    if ($useEntra) {
+        $observe.entra_enabled = $true
+        $observe.target = $target
+        $observe.https_origin = $origin
+        $observe.https_endpoint = $endpoint
+    }
+    $state = Send-PrivateInstallCommand $target $observe
     if ($state.state -ceq 'not-installed') {
         for ($index = 0; $index -lt $bundle.Chunks.Count; $index++) {
             $receipt = Send-PrivateInstallCommand $target @{ mode = 'chunk'; bundle_sha256 = $bundle.Sha256; archive_sha256 = $bundle.ArchiveSha256; index = $index; count = $bundle.Chunks.Count; data = $bundle.Chunks[$index] }
             if ($receipt.scope -cne 'private-azd-install-chunk' -or $receipt.index -ne $index -or $receipt.count -ne $bundle.Chunks.Count) { throw 'Source chunk delivery not confirmed; initialization not submitted.' }
+        }
+        if ($useEntra) {
+            try {
+                $recipient = Send-PrivateInstallCommand $target @{ mode = 'recipient'; bundle_sha256 = $bundle.Sha256; entra_enabled = $true }
+            } catch {
+                throw 'Guest recipient unavailable. Check VM Run Command, Ubuntu apt access and python3-cryptography. No install was submitted by this attempt.'
+            }
+            if ($recipient.scope -cne 'private-entra-recipient' -or $recipient.public_key -cnotmatch '^[A-Za-z0-9+/=]{500,700}$') {
+                throw 'Guest Entra recipient unavailable.'
+            }
+            $sealed = Invoke-PrivateEntraSeal $environment @($recipient.public_key, $bundle.Sha256, $target.VmInstanceId, $origin)
+            $observe.recipient_sha256 = $sealed.kid_sha256
         }
         try {
             $submission = @{ mode = 'submit'; bundle_sha256 = $bundle.Sha256; archive_sha256 = $bundle.ArchiveSha256; count = $bundle.Chunks.Count; target = $target }
@@ -538,11 +583,15 @@ function Invoke-PrivateVmAzdHook {
                 $submission.https_origin = $origin
                 $submission.https_endpoint = $endpoint
             }
+            if ($useEntra) {
+                $submission.entra_enabled = $true
+                $submission.entra_envelope = $sealed
+            }
             $state = Send-PrivateInstallCommand $target $submission
         }
         catch {
             # Submission outcome is unknown: inspect only; never submit/init again.
-            $state = Send-PrivateInstallCommand $target @{ mode = 'observe'; bundle_sha256 = $bundle.Sha256 }
+            $state = Send-PrivateInstallCommand $target $observe
         }
     }
     $deadline = [DateTimeOffset]::UtcNow.AddMinutes(110)
@@ -567,7 +616,7 @@ function Invoke-PrivateVmAzdHook {
         if ($state.scope -cne 'private-azd-install-observation' -or $state.state -in @('failed', 'inactive', 'not-installed') -or [DateTimeOffset]::UtcNow -gt $deadline) { throw 'Private install did not complete; same unit/data retained. Rerun azd observes that job, never initialization.' }
         Write-Host "Private backend job: $($state.state)/$($state.substate); observing same unit."
         Start-Sleep -Seconds 15
-        $state = Send-PrivateInstallCommand $target @{ mode = 'observe'; bundle_sha256 = $bundle.Sha256 }
+        $state = Send-PrivateInstallCommand $target $observe
     }
     if ($state.scope -cne 'private-azd-install-observation' -or $state.unit -cne ('azd-santa-install-' + $bundle.Sha256.Substring(0,16) + '.service') -or
         $state.completion.scope -cne 'private-azd-install-complete' -or $state.completion.bundle_sha256 -cne $bundle.Sha256) { throw 'Installer completion binding invalid.' }

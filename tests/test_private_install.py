@@ -98,6 +98,102 @@ class Relay(unittest.TestCase):
                 launch = next(args for args in calls if args[0] == 'systemd-run')
                 self.assertIn('--no-block', launch); self.assertIn('--property=Restart=no', launch)
 
+    def test_guest_dependency_is_only_installed_for_missing_fresh_entra_recipient(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            for guard in self.harness(Path(directory), lambda _: self.fail('Unexpected job')):
+                stack.enter_context(guard)
+            issue = stack.enter_context(patch.object(relay, 'recipient'))
+            apt = stack.enter_context(patch.object(relay.subprocess, 'run'))
+            lookup = stack.enter_context(patch('importlib.util.find_spec', return_value=object()))
+            request = dict(mode='recipient', bundle_sha256='a' * 64)
+            relay.run(dict(request, mode='observe'))
+            with self.assertRaises(ValueError):
+                relay.run(request)
+            lookup.assert_not_called()
+            request['entra_enabled'] = True
+            relay.run(request)
+            apt.assert_not_called()
+            issue.assert_called_once()
+            lookup.return_value = None
+            relay.run(request)
+            self.assertEqual(len(apt.call_args_list), 2)
+            self.assertIn('update', apt.call_args_list[0].args[0])
+            self.assertEqual(apt.call_args.args[0][-1], 'python3-cryptography')
+            self.assertTrue(apt.call_args.kwargs['check'])
+            issue.reset_mock()
+            apt.side_effect = subprocess.TimeoutExpired('apt-get', 300)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                relay.run(request)
+            issue.assert_not_called()
+            self.assertFalse(relay.ACTIVE.exists())
+
+    def test_entra_lost_submit_response_observes_only_the_reserved_attempt(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            calls = []
+            def external(args):
+                calls.append(args)
+                if args[0] == 'systemd-run':
+                    raise subprocess.TimeoutExpired(args, 30)
+                if args[:2] == ['systemctl', 'show']:
+                    return 'LoadState=loaded\nActiveState=activating\nSubState=start\n'
+                return ''
+            for guard in self.harness(Path(directory), external):
+                stack.enter_context(guard)
+            digest, archive, data = package()
+            relay.run(dict(mode='chunk', bundle_sha256=digest, archive_sha256=archive, index=0, count=1, data=data))
+            binding = dict(bundle_sha256=digest, target={'VmInstanceId': 'selected'}, entra_enabled=True,
+                           https_origin='https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com',
+                           https_endpoint={'Fqdn': 'selected'})
+            submit = dict(binding, mode='submit', archive_sha256=archive, count=1,
+                          entra_envelope={'kid_sha256': 'c' * 64, 'ciphertext_base64': 'opaque'})
+            # Interrupted before exclusive reservation can still submit fresh.
+            stack.enter_context(patch.object(relay, 'sync_directory'))
+            with patch.object(relay.os, 'link', side_effect=OSError('interrupted')):
+                with self.assertRaises(OSError):
+                    relay.run(submit)
+            self.assertEqual(relay.run(dict(binding, mode='observe'))['state'], 'not-installed')
+            self.assertFalse(calls and any(row[0] == 'systemd-run' for row in calls))
+            # A lost response after reservation must never launch a second job.
+            with self.assertRaises(subprocess.TimeoutExpired):
+                relay.run(submit)
+            observe = dict(binding, mode='observe', recipient_sha256='c' * 64)
+            self.assertEqual(relay.run(observe)['state'], 'activating')
+            self.assertEqual(relay.run(dict(binding, mode='observe'))['state'], 'activating')
+            self.assertEqual(relay.run(submit)['state'], 'activating')
+            for change in (dict(recipient_sha256='d' * 64), dict(target={}), dict(https_origin='wrong'),
+                           dict(https_endpoint={})):
+                with self.assertRaises(ValueError):
+                    relay.run({**observe, **change})
+            with self.assertRaises(ValueError):
+                relay.run(dict(submit, entra_envelope={'kid_sha256': 'd' * 64}))
+            with self.assertRaises(ValueError):
+                relay.run(dict(binding, mode='recipient'))
+            self.assertEqual(sum(args[0] == 'systemd-run' for args in calls), 1)
+
+    def test_relay_requires_explicit_matching_entra_mode_and_https(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            root = Path(directory)
+            for guard in self.harness(root, lambda args: self.fail('Unexpected launch')):
+                stack.enter_context(guard)
+            digest = 'a' * 64
+            submit = dict(mode='submit', bundle_sha256=digest, entra_enabled=True)
+            with self.assertRaises(ValueError):
+                relay.run(submit)
+            with self.assertRaises(ValueError):
+                relay.run(dict(submit, entra_envelope={}))
+            with self.assertRaises(ValueError):
+                relay.run(dict(submit, entra_enabled=False, entra_envelope={}))
+            for enabled in (False, True):
+                active = dict(bundle_sha256=digest)
+                if enabled:
+                    active['entra_envelope'] = {'ciphertext_base64': 'opaque'}
+                relay.ACTIVE.write_text(json.dumps(active))
+                with self.assertRaises(ValueError):
+                    relay.run(dict(mode='observe', bundle_sha256=digest, entra_enabled=not enabled))
+
     def test_existing_different_bundle_or_failed_same_job_is_never_reinitialized(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); digest = 'a' * 64; calls = []
@@ -182,6 +278,82 @@ class Relay(unittest.TestCase):
 
 
 class Installer(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'POSIX private file contract')
+    def test_local_helper_and_guest_roundtrip_tamper_replay_and_file_boundary(self):
+        import sys
+        from cryptography.exceptions import InvalidTag
+        server = ROOT / 'experiments/server'
+        digest = 'a' * 64
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        instance = '1' * 36
+        settings = {'AZD_SANTA_ENTRA_' + name: '11111111-1111-4111-8111-111111111111'
+                    for name in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID')}
+        marker = 'synthetic-secret-' + 'x' * 495
+        settings['AZD_SANTA_ENTRA_CLIENT_SECRET'] = marker
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            path = home / '.config/azd-santa/test.entra'
+            path.parent.mkdir(parents=True)
+            path.write_text(''.join(f'{k}={v}\n' for k, v in settings.items()))
+            path.chmod(0o600)
+            with patch.object(relay, 'Path', return_value=home):
+                public = relay.recipient(digest)['public_key']
+            args = [sys.executable, '-I', '-B', str(server / 'seal_install_entra.py'),
+                    'test', public, digest, instance, origin]
+            def invoke():
+                result = subprocess.run(args, env={**os.environ, 'HOME': str(home)}, capture_output=True, text=True)
+                self.assertNotIn(marker, result.stdout + result.stderr + str(args))
+                return result
+            result = invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            envelope = json.loads(result.stdout)
+            context = dict(bundle_sha256=digest, target=dict(VmInstanceId=instance),
+                           https_origin=origin, entra_envelope=envelope)
+            key, = home.glob('*.key')
+            private = key.read_bytes()
+            with patch.object(installer, 'Path', return_value=home), patch.object(
+                    installer.os, 'fstat', return_value=MagicMock(st_uid=0, st_mode=0o600)):
+                self.assertEqual(installer.open_entra(context, server, origin), settings)
+                with self.assertRaises(FileNotFoundError):
+                    installer.open_entra(context, server, origin)
+                key.write_bytes(private)
+                with self.assertRaises(ValueError):
+                    installer.open_entra({**context, 'bundle_sha256': 'b' * 64}, server, origin)
+                key.write_bytes(private)
+                envelope['ciphertext_base64'] = base64.b64encode(b'invalid ciphertext').decode()
+                with self.assertRaises(InvalidTag):
+                    installer.open_entra(context, server, origin)
+                self.assertFalse(key.exists())
+            path.chmod(0o644)
+            self.assertEqual(invoke().returncode, 3)
+            path.chmod(0o600)
+            path.write_text(path.read_text() * 2)
+            self.assertEqual(invoke().returncode, 4)
+
+    def test_stage_owns_entra_initialization_and_cannot_fall_back(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(installer, 'load_stage') as load:
+            work = Path(folder)
+            stage = load.return_value
+            stage.stage.return_value = dict(scope='fresh-private-entra-staging',
+                security_store_initialization='fresh-complete', app_containers='created-stopped')
+            def compose(files):
+                (work / 'compose.json').write_text(json.dumps(dict(name='test', services=dict(web=dict(env_file=files)))))
+            run = MagicMock()
+            args = (work, work, work, 'image', dict(https_origin='https://example.invalid'))
+            settings = dict(synthetic=True)
+            compose(['./runtime.env', './entra.env'])
+            installer.stage_backend(*args, settings, run)
+            self.assertIs(stage.stage.call_args.kwargs['entra_settings'], settings)
+            stage.stage.return_value = {}
+            with self.assertRaises(KeyError):
+                installer.stage_backend(*args, settings, run)
+            compose(['./runtime.env'])
+            with self.assertRaises(ValueError):
+                installer.stage_backend(*args, settings, run)
+            run.assert_not_called()
+            installer.stage_backend(*args, None, run)
+            self.assertEqual([call.args[0] for call in run.call_args_list], ['fresh-security-store', 'create-app-containers'])
+
     def test_command_timeout_and_persisted_kernel_policy_stop_or_continue_in_order(self):
         kernel_value = 'vm.max_map_count=1048576\n'
         conflict = 'vm.max_map_count=65530\n'
