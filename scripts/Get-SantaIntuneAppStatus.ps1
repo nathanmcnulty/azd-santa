@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][guid] $TenantId,
     [Parameter(Mandatory)][ValidatePattern('\A[^@\s]+@[^@\s]+\z')][string] $ExpectedAccount,
-    [Parameter(Mandatory)][ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z')][string] $EnvironmentName
+    [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z')][string] $EnvironmentName = 'azd-santa'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,9 +23,10 @@ function Read-Graph([string] $Path) {
     Invoke-MgGraphRequest -Method GET -Uri ('https://graph.microsoft.com/' + $Path) -OutputType PSObject
 }
 
+$prefix = if ($PSBoundParameters.ContainsKey('EnvironmentName')) { 'santa-' } else { '' }
 $receiptDirectory = Join-Path $root ".azure/$EnvironmentName"
-$receipt = Get-Content -Raw -LiteralPath (Join-Path $receiptDirectory 'santa-intune-package-receipt.json') | ConvertFrom-Json -DateKind String
-$profileJson = Get-Content -Raw -LiteralPath (Join-Path $receiptDirectory 'santa-intune-profile-status.json')
+$receipt = Get-Content -Raw -LiteralPath (Join-Path $receiptDirectory "${prefix}intune-package-receipt.json") | ConvertFrom-Json -DateKind String
+$profileJson = Get-Content -Raw -LiteralPath (Join-Path $receiptDirectory "${prefix}intune-profile-status.json")
 if (-not (Test-Json -Json $profileJson -SchemaFile (Join-Path $root 'schemas/intune-profile-status.schema.json'))) {
     throw 'The saved profile status does not satisfy its schema.'
 }

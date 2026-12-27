@@ -92,6 +92,20 @@ Describe 'Intune app status readback' {
             'ApplicationId','DeviceId','DeviceName','InstallState','AppVersion','LastModifiedDateTime' | ForEach-Object { @{Column=$_} }) }
     }
 
+    It 'uses direct kit defaults only when the environment is omitted' {
+        $direct = Join-Path $fixture '.azure/azd-santa'
+        New-Item -ItemType Directory $direct -Force | Out-Null
+        foreach ($file in 'intune-package-receipt.json','intune-profile-status.json') {
+            Copy-Item (Join-Path $stateFolder "santa-$file") (Join-Path $direct $file)
+        }
+        $target = @{TenantId=$profile.tenantId;ExpectedAccount=$profile.account}
+        { & $scriptPath @target -EnvironmentName azd-santa } | Should -Throw '*santa-intune-package-receipt.json*'
+        $calls.Count | Should -Be 0
+        $result = & $scriptPath @target
+        $result.state | Should -BeExactly 'reported'
+        $result.environment | Should -BeExactly 'azd-santa'
+    }
+
     It 'reads an inline report when only asynchronous stream operations are available' {
         $asyncOnly = $true
         $result = & $scriptPath @settings
