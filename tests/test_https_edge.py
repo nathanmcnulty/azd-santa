@@ -149,8 +149,13 @@ class CertificateWindow(unittest.TestCase):
             unit = dict(RuntimeMaxUSec='5min', ActiveState='inactive', UnitFileState='disabled')
             with patch.object(readiness, 'window_paths', return_value=paths), patch.object(readiness, 'stored_certificate'), \
                  patch.object(readiness, 'command', return_value='DNS:' + self.selected['Fqdn']) as command, \
+                 patch.object(readiness.subprocess, 'run') as access, \
                  patch.object(readiness, 'unit_properties', return_value=unit), patch.object(readiness, 'observe') as check:
                 readiness.stage_window(request)
+                access.assert_called_once()
+                self.assertEqual(access.call_args.args[0][-1], str(paths[0]))
+                for key, value in dict(user='azd-santa-https', group='azd-santa-https', extra_groups=[], check=True).items():
+                    self.assertEqual(access.call_args.kwargs[key], value)
                 self.assertIn(str(paths[0]), paths[1].read_text())
                 self.assertNotIn('RuntimeMaxSec', paths[1].read_text())
                 readiness.close_window(request)
@@ -158,10 +163,59 @@ class CertificateWindow(unittest.TestCase):
                 check.assert_called_once_with(request)
                 self.assertFalse(base.exists())
 
+    def test_unreadable_config_fails_before_installing_override(self):
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.10.0.4')
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'unit.d'
+            paths = (base / 'window.json', base / 'window.conf')
+            denied = readiness.subprocess.CalledProcessError(1, 'read config')
+            with patch.object(readiness, 'window_paths', return_value=paths), patch.object(readiness, 'stored_certificate'), \
+                 patch.object(readiness, 'command', return_value='DNS:' + self.selected['Fqdn']), \
+                 patch.object(readiness.subprocess, 'run', side_effect=denied), self.assertRaises(type(denied)):
+                readiness.stage_window(request)
+            self.assertFalse(paths[1].exists())
+
+    def test_second_override_survives_cleanup_and_reload_without_success(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'unit.d'
+            base.mkdir()
+            config, override, other = (base / name for name in ('window.json', 'window.conf', 'other.conf'))
+            config.touch()
+            override.touch()
+            other.write_text('unrelated')
+            with patch.object(readiness, 'window_paths', return_value=(config, override)), \
+                 patch.object(readiness, 'command') as command, patch.object(readiness, 'observe') as check:
+                with self.assertRaises(OSError):
+                    readiness.close_window({})
+                self.assertEqual(command.call_args_list, [
+                    unittest.mock.call('/usr/bin/systemctl', 'stop', readiness.HELD_UNIT),
+                    unittest.mock.call('/usr/bin/systemctl', 'daemon-reload')])
+                check.assert_not_called()
+            self.assertEqual(list(base.iterdir()), [other])
+            self.assertEqual(other.read_text(), 'unrelated')
+
+    def test_regular_window_has_fresh_restore_budget_after_full_sleep(self):
+        now = 1000
+        sleeps = []
+        def advance(seconds):
+            nonlocal now
+            sleeps.append(seconds)
+            now += seconds
+            if len(sleeps) == 1:
+                # Wake late, well beyond the 45-second opening budget.
+                now += 1
+                self.view['properties']['provisioningState'] = 'Updating'
+            else:
+                self.view['properties']['provisioningState'] = 'Succeeded'
+        with patch.object(trial.time, 'monotonic', side_effect=lambda: now):
+            self.exercise_controller('restricted', sleep=advance)
+        self.assertEqual(sleeps, [240, 2, 2])
+        self.assertEqual(self.calls[-1][0], self.intent['original'])
+
     def test_interrupted_restricted_put_can_take_effect_after_original_readback(self):
         self.exercise_controller('restricted', interrupt_put=True)
 
-    def exercise_controller(self, mode, *, interrupt_put=False):
+    def exercise_controller(self, mode, *, interrupt_put=False, sleep=None):
         pending = []
         history = []
         selected = self.selected
@@ -195,7 +249,7 @@ class CertificateWindow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
              patch.object(trial.arm, 'cached_cli', return_value=credentials), patch.object(trial.arm, 'https', side_effect=read), \
              patch.object(trial.arm, 'bounded_cli', side_effect=guest), patch.object(trial.probe, 'observe', side_effect=observe), \
-             patch.object(ingress.time, 'sleep'), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
+             patch.object(ingress.time, 'sleep', side_effect=sleep), patch.object(trial.urllib.request, 'build_opener', return_value=SimpleNamespace(open=write)):
             if interrupt_put:
                 with self.assertRaisesRegex(ValueError, 'Opening outcome is uncertain'):
                     trial.run(selected, Path(folder), mode, '1.1.1.1/32')
@@ -211,7 +265,10 @@ class CertificateWindow(unittest.TestCase):
                 self.assertEqual(self.calls, [(intent['temporary'], intent['opening_etag'])])
                 return
             if mode == 'restricted':
-                with patch.object(trial.time, 'sleep', side_effect=[KeyboardInterrupt, None]), self.assertRaises(KeyboardInterrupt):
+                if sleep is None:
+                    with patch.object(trial.time, 'sleep', side_effect=[KeyboardInterrupt, None]), self.assertRaises(KeyboardInterrupt):
+                        trial.run(selected, Path(folder), mode, '1.1.1.1/32')
+                else:
                     trial.run(selected, Path(folder), mode, '1.1.1.1/32')
                 self.assertEqual(history, ['start', 'open', 'restore', 'stop'])
                 self.assertTrue(json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())['verified_closed'])

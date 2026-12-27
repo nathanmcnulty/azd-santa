@@ -203,6 +203,11 @@ def stage_window(request):
     with config.open('x') as output:
         json.dump(data, output)
     config.chmod(0o644)
+    # A root read cannot establish traversal through the runtime parents.
+    subprocess.run(['/usr/bin/python3', '-I', '-B', '-c',
+                    'import sys; open(sys.argv[1], "rb").read()', str(config)],
+                   user='azd-santa-https', group='azd-santa-https', extra_groups=[],
+                   stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=10)
     # Keep the immutable held unit and its RuntimeMaxSec. Bound the stop
     # grace period too, including when the controller is lost.
     with override.open('x') as output:
@@ -222,10 +227,13 @@ def close_window(request):
     try:
         command('/usr/bin/systemctl', 'stop', HELD_UNIT)
     finally:
-        override.unlink(missing_ok=True)
-        config.unlink(missing_ok=True)
-        config.parent.rmdir()
-        command('/usr/bin/systemctl', 'daemon-reload')
+        try:
+            override.unlink(missing_ok=True)
+            config.unlink(missing_ok=True)
+            # Leave any other drop-in intact and propagate the nonempty-directory error.
+            config.parent.rmdir()
+        finally:
+            command('/usr/bin/systemctl', 'daemon-reload')
     if unit_properties(HELD_UNIT)['ActiveState'] == 'failed':
         command('/usr/bin/systemctl', 'reset-failed', HELD_UNIT)
     observe(request)

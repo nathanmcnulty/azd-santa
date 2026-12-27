@@ -418,7 +418,7 @@
       "evidence": [
         { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "3f5cb4e1917123f2af598e88a62a00b9c41b8f3218f6c0e8578f4424e2df349a" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
-        { "path": "experiments/server/held_https_readiness.py", "sha256": "575747f197e52f03a9e118b734fa8635eb9a620ab9a2346445545cfc781c9435" },
+        { "path": "experiments/server/held_https_readiness.py", "sha256": "97ab973935a71d579b1f821a54ac9393038305e44eae1711fb6862d57c500d36" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
         { "path": "experiments/server/private_install.py", "sha256": "c54f31dc114ac81610dac0d8b15f7e6a6fbd4bc316179e24d3fe5ae3018ff706" },
         { "path": "experiments/server/private_install_transport.py", "sha256": "04d3c6e2df4034983ab63308531c094e017faad6b4d6328dc8cfad90b40bc7af" },
