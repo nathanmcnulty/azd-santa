@@ -28,8 +28,12 @@ Describe 'Single owned sync profile publisher (offline)' {
         $script:params=@{Action='Apply';ExpectedTenantId=$script:target.tenant;ExpectedAccount=$script:target.account;ExpectedGroupId=$script:target.group;ExpectedGroupDisplayName='Pilot';ExpectedDeviceObjectId=$script:target.deviceObject;ExpectedDeviceId=$script:target.device;ExpectedDeviceName='Pilot Mac';ExpectedConfigurationObjectId=$script:target.configuration;OwnedReceiptPath=$script:receiptPath;ProviderProfilePath=$script:providerPath;QualificationPath=$script:qualPath;ReviewEvidencePath=$script:reviewPath;ExpectedSyncOrigin='https://santa.example.invalid';ExpectedCurrentProfileSha256=[Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($script:remoteText)));CheckpointPath=(Join-Path $caseDir 'intent.json')}
         $script:badMode='';$script:patches=0;$script:paginated=$false;$script:wrongDevice=$false;$script:failPatch=$false;$script:drift=$false;$script:reads=0
         Mock Get-MgContext -ModuleName Santa.SyncProfilePublisher { [pscustomobject]@{TenantId=$script:target.tenant;Account=$script:target.account;AuthType='Delegated';Environment='Global';TokenCredentialType='InteractiveBrowser';Scopes=@('DeviceManagementConfiguration.ReadWrite.All','Group.Read.All','Device.Read.All')} }
-        Mock Get-MgRequestContext -ModuleName Santa.SyncProfilePublisher { [pscustomobject]@{MaxRetry=3;ClientTimeout=[TimeSpan]::FromSeconds(300)} }
-        Mock Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher { }
+        $script:settings=[pscustomobject]@{MaxRetry=3;ClientTimeout=[TimeSpan]::FromSeconds(300)}
+        Mock Get-MgRequestContext -ModuleName Santa.SyncProfilePublisher { $script:settings }
+        Mock Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher {
+            $script:settings.MaxRetry=$MaxRetry
+            $script:settings.ClientTimeout=[TimeSpan]::FromSeconds($ClientTimeout)
+        }
         Mock Invoke-MgGraphRequest -ModuleName Santa.SyncProfilePublisher {
             if($Method -eq 'PATCH') {
                 Test-Path $script:params.CheckpointPath | Should -BeTrue
@@ -66,10 +70,56 @@ Describe 'Single owned sync profile publisher (offline)' {
         Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 0
         Should -Invoke Invoke-MgGraphRequest -ModuleName Santa.SyncProfilePublisher -Times 0
     }
-    It 'inspects the immutable target read-only and restores SDK settings' {
+    It 'inspects without touching SDK settings' {
         $script:params.Action='Inspect';$result=Invoke-SantaIntuneSyncProfile @script:params
         $result.currentProfileSha256|Should -Be $script:params.ExpectedCurrentProfileSha256
         $script:patches|Should -Be 0
+        Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 0
+        Should -Invoke Get-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 0
+    }
+    It 'skips the setter for preconfigured Apply, Restore and subsequent Observe' {
+        $script:settings.MaxRetry=0
+        $script:settings.ClientTimeout=[TimeSpan]::FromSeconds(30)
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $script:params.Action='Restore'
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $script:settings.MaxRetry=3
+        $script:params.Action='Observe'
+        (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'payload-readback-verified'
+        Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 0
+        $script:patches|Should -Be 2
+    }
+    It 'rejects ineffective request settings before writing on <_>' -ForEach @('Apply','Restore') {
+        $path=$script:params.CheckpointPath
+        if($_ -eq 'Restore'){
+            $null=Invoke-SantaIntuneSyncProfile @script:params
+            $script:params.Action='Restore'
+            $path+='.restore.json'
+            $script:settings.MaxRetry=0
+        } else { $script:settings.ClientTimeout=[TimeSpan]::FromSeconds(30) }
+        $prior=$script:patches
+        Mock Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher {}
+        {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*GraphRequestContext.NoPatchSubmitted*'
+        Test-Path $path|Should -BeFalse
+        $script:patches|Should -Be $prior
+    }
+    It 'rejects non-string Restore hashes during Observe' {
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $script:params.Action='Restore'
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $script:params.Action='Observe'
+        $path=$script:params.CheckpointPath+'.restore.json'
+        $json=Get-Content $path -Raw
+        foreach($field in 'applyCheckpointSha256','desiredProfileSha256','previousProfileSha256'){
+            $restore=ConvertFrom-Json $json -AsHashtable
+            $restore[$field]=@($restore[$field])
+            $restore|ConvertTo-Json|Set-Content $path
+            {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*ObserveCheckpoint.NoPatchSubmitted*'
+        }
+        $script:patches|Should -Be 2
+    }
+    It 'temporarily changes SDK settings for Apply' {
+        $null=Invoke-SantaIntuneSyncProfile @script:params
         Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 1 -ParameterFilter {$MaxRetry -eq 0 -and $ClientTimeout -eq 30}
         Should -Invoke Set-MgRequestContext -ModuleName Santa.SyncProfilePublisher -Times 1 -ParameterFilter {$MaxRetry -eq 3 -and $ClientTimeout -eq 300}
     }
@@ -92,6 +142,72 @@ Describe 'Single owned sync profile publisher (offline)' {
         $xml|Should -Match '<key>StaticRules</key>';$xml|Should -Match 'Zentral-Authorization';$xml|Should -Not -Match 'synthetic-provider'
         ($result|ConvertTo-Json)|Should -Not -Match 'Bearer|A{64}|payload"'
         (Get-Content $script:params.CheckpointPath -Raw)|Should -Not -Match 'Bearer|A{64}|SyncBaseURL'
+    }
+    It 'restores exact private Monitor bytes without setup inputs and observes the restore' {
+        $original=$script:remote.payload
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $path=$script:params.CheckpointPath+'.original.mobileconfig'
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($path))|Should -BeExactly $original
+        if(-not $IsWindows){[int][IO.File]::GetUnixFileMode($path)|Should -Be 384}
+        foreach($key in 'ExpectedCurrentProfileSha256','ProviderProfilePath','QualificationPath','ReviewEvidencePath','ExpectedSyncOrigin'){
+            $script:params.Remove($key)
+        }
+        $script:params.Action='Restore'
+        (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'payload-readback-verified'
+        $script:remote.payload|Should -BeExactly $original
+        $script:params.Action='Observe'
+        (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'payload-readback-verified'
+        $script:patches|Should -Be 2
+    }
+    It 'rejects Restore on <_>' -ForEach @('backupHash','mode','metadata','credential','liveDrift','scope','ownership','target') {
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $path=$script:params.CheckpointPath
+        $backup=$path+'.original.mobileconfig'
+        $intent=Get-Content $path -Raw|ConvertFrom-Json
+        $scenario=$_
+        switch($scenario){
+            backupHash {[IO.File]::AppendAllText($backup,' ')}
+            mode {
+                $live=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($script:remote.payload))
+                $monitor='<key>ClientMode</key><integer>1</integer>'
+                $lockdown='<key>ClientMode</key><integer>2</integer>'
+                [IO.File]::WriteAllText($backup,$script:remoteText.Replace($monitor,$lockdown))
+                $bytes=[Text.Encoding]::UTF8.GetBytes($live.Replace($monitor,$lockdown))
+                $script:remote.payload=[Convert]::ToBase64String($bytes)
+                $intent.desiredProfileSha256=[Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData($bytes))
+            }
+            metadata {[IO.File]::WriteAllText($backup,$script:remoteText.Replace('PilotOrg','AnotherOrg'))}
+            credential {[IO.File]::WriteAllBytes($backup,[Convert]::FromBase64String($script:remote.payload))}
+            liveDrift {$script:remote.payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script:remoteText))}
+            scope {$intent.scopeSha256='0'*64}
+            ownership {Add-Content $script:receiptPath ' '}
+            target {$intent.target.deviceName='Another Mac'}
+        }
+        if($scenario -ne 'backupHash'){$intent.previousProfileSha256=(Get-FileHash $backup).Hash.ToLowerInvariant()}
+        $intent|ConvertTo-Json -Depth 10|Set-Content $path
+        $script:params.Action='Restore'
+        {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*RestoreCheckpoint.NoPatchSubmitted*'
+        $script:patches|Should -Be 1
+    }
+    It 'never backs up a synced profile during rotation' {
+        $applied=Invoke-SantaIntuneSyncProfile @script:params
+        $script:params.ExpectedCurrentProfileSha256=$applied.profileSha256
+        $script:params.CheckpointPath+='.rotation'
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        Test-Path ($script:params.CheckpointPath+'.original.mobileconfig')|Should -BeFalse
+        $script:params.Action='Restore'
+        {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*RestoreCheckpoint.NoPatchSubmitted*'
+        $script:patches|Should -Be 2
+    }
+    It 'blocks replay after ambiguous Restore and Observe stays read-only' {
+        $null=Invoke-SantaIntuneSyncProfile @script:params
+        $script:params.Action='Restore'
+        $script:failPatch=$true
+        {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*PatchMayHaveStarted*'
+        {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*NoPatchSubmitted*'
+        $script:params.Action='Observe'
+        (Invoke-SantaIntuneSyncProfile @script:params).state|Should -Be 'previous-payload-observed-no-retry'
+        $script:patches|Should -Be 2
     }
     It 'rejects array-valued metadata preceding PayloadContent instead of misplacing the credential' {
         $script:remoteText=$script:remoteText.Replace('<string>PilotOrg</string>','<array><dict/></array>')
