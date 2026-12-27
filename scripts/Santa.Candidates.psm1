@@ -149,7 +149,7 @@ function Assert-SantaReviewWindow {
 function New-SantaCandidateDraft {
     param(
         [string]$InputPath, [string]$Policy, [datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt,
-        [Collections.Generic.HashSet[string]]$RawDigests
+        [Collections.Generic.HashSet[string]]$RawDigests, [switch]$ForReview
     )
 
     Assert-SantaReviewWindow $EvaluationTime $ReviewExpiresAt
@@ -213,6 +213,7 @@ function New-SantaCandidateDraft {
     $candidate.Add('outputDigest', (Get-SantaDigest (ConvertTo-SantaJsonByteArray $candidate)))
     [pscustomobject]@{
         bytes = ConvertTo-SantaJsonByteArray $candidate
+        normalizedFileSha256 = if ($ForReview) { Get-SantaDigest $bytes }
         candidateId = $candidate.candidateId
         outputDigest = $candidate.outputDigest
         eventCount = $ids.Length
@@ -313,7 +314,7 @@ function Test-SantaRuleCandidate {
     $result = [ordered]@{ candidateId = $candidateId; outputDigest = $outputDigest }
     if ($PSBoundParameters.ContainsKey('EvidencePath')) {
         $draft = New-SantaCandidateDraft -InputPath $EvidencePath -Policy $candidate.proposedRule.policy `
-            -EvaluationTime $evaluation -ReviewExpiresAt $expiry -RawDigests $remaining
+            -EvaluationTime $evaluation -ReviewExpiresAt $expiry -RawDigests $remaining -ForReview:$ForReview
         if (-not [Linq.Enumerable]::SequenceEqual[byte]($bytes, $draft.bytes)) {
             throw 'Candidate bytes do not match the supplied evidence.'
         }
@@ -337,6 +338,8 @@ function Test-SantaRuleCandidate {
         if ($now -lt $evaluation.UtcDateTime -or $now -ge $expiry.UtcDateTime) {
             throw 'Current UTC time is outside the candidate review window.'
         }
+        $result.candidateFileSha256 = Get-SantaDigest $bytes
+        $result.normalizedFileSha256 = $draft.normalizedFileSha256
         $result.policy = $candidate.proposedRule.policy
         $result.binarySha256 = $candidate.proposedRule.identifier
         $result.evidenceDigest = $candidate.evidenceDigest
