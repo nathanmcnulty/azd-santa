@@ -1,9 +1,9 @@
 #Requires -Version 7.6
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$DeploymentBindingPath,[Parameter(Mandatory)][string]$Account,
- [Parameter(Mandatory)][string]$Serial,[Parameter(Mandatory)][guid]$HardwareUuid,
+ [string]$Serial,[guid]$HardwareUuid,
  [Parameter(Mandatory)][string]$OperatorUsername,[Parameter(Mandatory)][string]$OperatorEmail,
- [Parameter(Mandatory)][string]$PrivateOutputPath,[ValidateSet('Plan','Create')][string]$Action='Plan',[switch]$ReadbackOnUnknown)
+ [Parameter(Mandatory)][string]$PrivateOutputPath,[ValidateSet('Plan','Create','Status',IgnoreCase=$false)][string]$Action='Plan',[switch]$ReadbackOnUnknown)
 $ErrorActionPreference='Stop'
 try {
     Import-Module (Join-Path $PSScriptRoot 'PilotEnrollmentTransport.psm1') -Force

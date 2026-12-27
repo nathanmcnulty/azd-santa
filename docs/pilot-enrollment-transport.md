@@ -71,3 +71,29 @@ you to check local inputs, cached Azure identity, VM binding or intent, dependin
 on the stage. For `CreateMayHaveStarted`, keep the intent and reconcile the
 existing attempt. `CreateVerified` means the sealed response verified before
 writing the private export failed. Keep the existing attempt and receipts.
+
+## Read one Mac’s sync status
+
+Use the original profile path and the same deployment and operator. Status reads
+the adjacent `.intent.json` for the device identity. It needs neither the profile
+contents nor the original private key.
+
+```powershell
+./experiments/server/Invoke-SantaPilotEnrollment.ps1 -Action Status `
+  -DeploymentBindingPath $bindingPath -Account $account `
+  -OperatorUsername $username -OperatorEmail $email -PrivateOutputPath $profilePath
+```
+
+This runs Azure VM Run Command and reads the existing Zentral checkpoint and
+Monitor enrollment. Status skips rule lookup. Create and Observe still require
+zero rules. A missing checkpoint, binding mismatch, foreign or extra
+Mac, or mode drift fails the check. Do not retry Create to get status.
+
+- `NoCheckIn` means both preflight and postflight timestamps are absent and no session is active. This includes an empty enrollment.
+- `Started` means a session is active or the latest preflight lacks an equal or later postflight. A rule download can start a session without updating preflight.
+- `Completed` means a postflight was recorded with no active session or newer preflight.
+
+`PreflightUtc` and `PostflightUtc` are independent last timestamps reported by
+Zentral (blank when absent). They cannot prove a shared cycle or endpoint health.
+The worker accepts naive timestamps only after verifying the runtime matches
+the pinned Zentral revision (`88e67b3`) and confirming `TIME_ZONE = 'UTC'` and `USE_TZ = False`.
