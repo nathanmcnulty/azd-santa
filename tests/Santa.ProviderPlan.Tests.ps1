@@ -160,11 +160,23 @@ Describe 'Offline provider-profile planning' {
             $plan = $output | ConvertFrom-Json
             $plan.publicationAllowed | Should -BeFalse
             $plan.syncEnabled | Should -BeFalse
+            $files = @(Get-ChildItem $TestDrive -Force -Name | Sort-Object)
             { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            @(Get-ChildItem $TestDrive -Force -Name | Sort-Object) | Should -Be $files
             (Get-Content $path -Raw) | Should -BeExactly $json
             $script:params.Remove('PrepareZentralReview')
             $script:params.Remove('ExpectedSyncOrigin')
             (Get-SantaProviderProfilePlan @script:params).fingerprints.qualification | Should -BeExactly $plan.fingerprints.qualification
+        }
+        It 'rejects an invalid Zentral revision before writing' -ForEach @(
+            @{ Revision = '0' * 40 }, @{ Revision = 'A' * 40 }, @{ Revision = 'a' * 39 }, @{ Revision = 123 }
+        ) {
+            Mock Get-Content -ModuleName Santa.ProviderPlan { [IO.File]::ReadAllText($LiteralPath[0]) }
+            Mock Get-Content -ModuleName Santa.ProviderPlan -ParameterFilter { $LiteralPath -like '*zentral-source.lock.json' } {
+                @{ commit = $Revision } | ConvertTo-Json
+            }
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.InvalidZentralRevision*'
+            $script:params.QualificationPath | Should -Not -Exist
         }
         It 'requires <_> before writing' -ForEach @('EnablePlanning','ExpectedSyncOrigin','ReviewEvidencePath','ProviderProfilePath','ExpectedGroupId','OwnedReceiptPath','QualificationPath') {
             $path = $script:params.QualificationPath

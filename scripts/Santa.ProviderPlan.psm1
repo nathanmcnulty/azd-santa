@@ -151,7 +151,11 @@ function Get-SantaProviderProfilePlan {
             if ([string]::IsNullOrWhiteSpace($reviewInput.text) -or $reviewInput.sha256 -in @($providerInput.sha256, $receiptInput.sha256, $baselineInput.sha256)) {
                 throw 'SantaPlan.ReviewEvidenceRequired'
             }
-            $pin = Get-Content -LiteralPath (Join-Path $root 'experiments/server/zentral-source.lock.json') -Raw | ConvertFrom-Json
+            $pin = Get-Content -LiteralPath (Join-Path $root 'experiments/server/zentral-source.lock.json') -Raw | ConvertFrom-Json -AsHashtable
+            if ($pin -isnot [Collections.IDictionary] -or $pin['commit'] -isnot [string] -or
+                $pin.commit -cnotmatch '\A[a-f0-9]{40}\z' -or $pin.commit -eq ('0' * 40)) {
+                throw 'SantaPlan.InvalidZentralRevision'
+            }
             $json = [ordered]@{
                 schemaVersion = '1.0'; clientVersion = $lock.package.packageVersion; clientSourceCommit = $lock.release.sourceCommit
                 providerRevision = $pin.commit; protocol = 'public-v1-json'; authMode = 'header-token'
@@ -223,11 +227,7 @@ function Get-SantaProviderProfilePlan {
         # Only a digest of the in-memory effective settings leaves this function.
         $canonical = ConvertTo-Json -InputObject (ConvertTo-SantaPlanCanonicalValue $effective) -Depth 32 -Compress
         $effectiveDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
-        if ($PrepareZentralReview) {
-            $stream = [IO.File]::Open($outputPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-            try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
-        }
-        [pscustomobject][ordered]@{
+        $result = [pscustomobject][ordered]@{
             schemaVersion = '1.0'; state = 'draft-native-qualification-required'; syncEnabled = $false; publicationAllowed = $false; providerSelection = 'unresolved'
             target = [ordered]@{ tenantId = $ExpectedTenantId; groupId = $ExpectedGroupId; configurationObjectId = $ExpectedConfigurationObjectId }
             operation = 'replace-owned-configuration-after-separate-approval'; additionalProfileAllowed = $false
@@ -237,6 +237,18 @@ function Get-SantaProviderProfilePlan {
             overlappingSettings = @($overlaps | Sort-Object); preservedBaselineSettings = @('ClientMode','EnableSilentMode','ModeNotificationMonitor','StaticRules')
             remainingGates = @('provider-selection','operator-MFA-and-enrollment','single-effective-configuration-review','exact-target-publication-approval','native-client-rule-and-rollback-proof')
         }
+        if ($PrepareZentralReview) {
+            $tempPath = [IO.Path]::Combine([IO.Path]::GetDirectoryName($outputPath), [IO.Path]::GetRandomFileName())
+            $stream = [IO.File]::Open($tempPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try {
+                try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+                [IO.File]::Move($tempPath, $outputPath, $false)
+            } catch {
+                [IO.File]::Delete($tempPath)
+                throw
+            }
+        }
+        return $result
     } catch {
         if ($_.Exception.Message -cmatch '^SantaPlan\.[A-Za-z]+$') { throw }
         throw 'SantaPlan.InvalidInputOrUnavailableFile'
