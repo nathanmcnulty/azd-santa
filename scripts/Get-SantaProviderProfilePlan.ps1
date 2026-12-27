@@ -8,7 +8,9 @@ param(
     [string] $OwnedReceiptPath,
     [string] $ExpectedTenantId,
     [string] $ExpectedGroupId,
-    [string] $ExpectedConfigurationObjectId
+    [string] $ExpectedConfigurationObjectId,
+    [switch] $PrepareZentralReview,
+    [string] $ExpectedSyncOrigin
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Santa.ProviderPlan.psm1') -Force

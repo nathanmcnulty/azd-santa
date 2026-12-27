@@ -137,4 +137,94 @@ Describe 'Offline provider-profile planning' {
         'PRIVATE-CANARY <bad>' | Set-Content $script:provider; Write-Qualification
         { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.InvalidInputOrUnavailableFile*'
     }
+    It 'rejects an explicit origin on ordinary replay' {
+        { Get-SantaProviderProfilePlan @script:params -ExpectedSyncOrigin 'https://other.invalid' } | Should -Throw '*UnexpectedSyncOrigin*'
+    }
+    Context 'Zentral review preparation' {
+        BeforeEach {
+            $script:params.PrepareZentralReview = $true
+            $script:params.ExpectedSyncOrigin = 'https://synthetic-provider.invalid'
+            $script:params.QualificationPath = Join-Path $TestDrive ([guid]::NewGuid().ToString() + '.json')
+            $script:token = 'A1' * 32
+            (Get-Content $script:provider -Raw).Replace('/santa/', '/public/santa/sync/').Replace(
+                'Authorization', 'Zentral-Authorization').Replace('SYNTHETIC-CANARY-NOT-A-CREDENTIAL', $script:token) | Set-Content $script:provider
+        }
+        It 'creates a redacted qualification once and round trips through ordinary planning' {
+            $output = & "$script:root/scripts/Get-SantaProviderProfilePlan.ps1" @script:params
+            $path = $script:params.QualificationPath
+            $json = Get-Content $path -Raw
+            "$output$json" | Should -Not -Match "$script:token|synthetic-provider|Synthetic offline review|Bearer"
+            $contract = $json | ConvertFrom-Json
+            $contract.providerRevision | Should -BeExactly (Get-Content "$script:root/experiments/server/zentral-source.lock.json" -Raw | ConvertFrom-Json).commit
+            $contract.evidenceKind | Should -Be 'offline-source-review'
+            $plan = $output | ConvertFrom-Json
+            $plan.publicationAllowed | Should -BeFalse
+            $plan.syncEnabled | Should -BeFalse
+            $files = @(Get-ChildItem $TestDrive -Force -Name | Sort-Object)
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            @(Get-ChildItem $TestDrive -Force -Name | Sort-Object) | Should -Be $files
+            (Get-Content $path -Raw) | Should -BeExactly $json
+            $script:params.Remove('PrepareZentralReview')
+            $script:params.Remove('ExpectedSyncOrigin')
+            (Get-SantaProviderProfilePlan @script:params).fingerprints.qualification | Should -BeExactly $plan.fingerprints.qualification
+        }
+        It 'rejects an invalid Zentral revision before writing' -ForEach @(
+            @{ Revision = '0' * 40 }, @{ Revision = 'A' * 40 }, @{ Revision = 'a' * 39 }, @{ Revision = 123 }
+        ) {
+            $fixture = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+            foreach ($dir in 'scripts','package','profiles/generated','experiments/server') {
+                New-Item -ItemType Directory -Path "$fixture/$dir" -Force | Out-Null
+            }
+            Copy-Item "$script:root/scripts/Santa.ProviderPlan.psm1" "$fixture/scripts/FixturePlan.psm1"
+            Copy-Item "$script:root/package/santa.lock.json" "$fixture/package"
+            Copy-Item "$script:root/profiles/generated/40-configuration.mobileconfig" "$fixture/profiles/generated"
+            @{ commit = $Revision } | ConvertTo-Json | Set-Content "$fixture/experiments/server/zentral-source.lock.json"
+
+            $module = Import-Module "$fixture/scripts/FixturePlan.psm1" -Scope Local -Prefix Fixture -PassThru
+            try {
+                { Get-FixtureSantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.InvalidZentralRevision*'
+            } finally { Remove-Module -ModuleInfo $module }
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+        It 'requires <_> before writing' -ForEach @('EnablePlanning','ExpectedSyncOrigin','ReviewEvidencePath','ProviderProfilePath','ExpectedGroupId','OwnedReceiptPath','QualificationPath') {
+            $path = $script:params.QualificationPath
+            $script:params.Remove($_)
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            $path | Should -Not -Exist
+        }
+        It 'refuses a mismatched <Field> before writing' -ForEach @(
+            @{ Field = 'ExpectedSyncOrigin'; Value = 'https://synthetic-provider.invalid/' }
+            @{ Field = 'ExpectedConfigurationObjectId'; Value = '99999999-9999-4999-8999-999999999999' }
+        ) {
+            $script:params[$Field] = $Value
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*Mismatch*'
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+        It 'requires an existing review file separate from the export' {
+            foreach ($path in @((Join-Path $TestDrive 'missing.txt'), $script:provider)) {
+                $script:params.ReviewEvidencePath = $path
+                { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+                $script:params.QualificationPath | Should -Not -Exist
+            }
+        }
+        It 'rejects empty review evidence' {
+            '   ' | Set-Content $script:reviewPath
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*ReviewEvidenceRequired*'
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+        It 'rejects <Old> changes before writing' -ForEach @(
+            @{ Old = 'https:'; New = 'http:' }
+            @{ Old = '.invalid'; New = '.invalid.example' }
+            @{ Old = '/public/'; New = '/other/../public/' }
+            @{ Old = 'Zentral-Authorization'; New = 'Authorization' }
+            @{ Old = 'Zentral-Authorization'; New = 'Other</key><string>x</string><key>Zentral-Authorization' }
+            @{ Old = 'Bearer A'; New = 'Bearer -' }
+            @{ Old = 'Bearer A'; New = 'Bearer ' }
+            @{ Old = '<integer>1'; New = '<integer>2' }
+        ) {
+            (Get-Content $script:provider -Raw).Replace($Old,$New) | Set-Content $script:provider
+            { Get-SantaProviderProfilePlan @script:params } | Should -Throw '*SantaPlan.*'
+            $script:params.QualificationPath | Should -Not -Exist
+        }
+    }
 }

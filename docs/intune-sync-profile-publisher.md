@@ -17,6 +17,37 @@ exactly one Mac, the device identity, one owned configuration, and its sole unch
 group assignment. It returns a current payload SHA-256 for review. It does not
 retrieve or report endpoint health.
 
+## Prepare the Zentral qualification offline
+
+**One-Mac lab only.** After reviewing the Zentral source at the commit in
+`experiments/server/zentral-source.lock.json` against the pinned Santa client,
+save your actual review notes as a separate, nonempty UTF-8 file. Keep the
+notes, exported profile and receipt in a private local directory outside Git.
+
+Run from the repository root. Set `$privateDir` to the private directory’s absolute
+path. Reuse the ownership receipt and target values supplied to `Inspect`.
+`$tenantId` is the tenant ID, `$groupId` the pilot group ID and `$configurationId`
+the owned configuration profile’s object ID. Replace the example origin with
+the independently confirmed HTTPS origin without a trailing slash.
+
+```powershell
+./scripts/Get-SantaProviderProfilePlan.ps1 -EnablePlanning -PrepareZentralReview `
+  -ExpectedSyncOrigin 'https://zentral.example.invalid' `
+  -ProviderProfilePath "$privateDir/export.mobileconfig" `
+  -ReviewEvidencePath "$privateDir/review.txt" -OwnedReceiptPath "$privateDir/receipt.json" `
+  -ExpectedTenantId $tenantId -ExpectedGroupId $groupId `
+  -ExpectedConfigurationObjectId $configurationId `
+  -QualificationPath "$privateDir/qualification.json"
+```
+
+The planner creates a new qualification once, binding the export, generated
+Monitor baseline and notes by hash. `zentral-enrollment` is a fixed nonsecret
+label. The planner hashes the notes without checking their contents against
+the Santa and Zentral pins. This provides no proof of Mac behavior.
+Preparation makes no requests, grants no consent and leaves sync disabled.
+
+## Apply and restore
+
 For explicit `-Action Apply`, also supply `-ExpectedCurrentProfileSha256`,
 `-ExpectedSyncOrigin`, `-ProviderProfilePath`, `-QualificationPath`,
 `-ReviewEvidencePath`, and a fresh absolute `-CheckpointPath` in an existing local
