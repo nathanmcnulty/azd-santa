@@ -27,7 +27,7 @@ restoring a profile alone is not proof of rule rollback.
 
 | Profile | Evidence available | Still required |
 | --- | --- | --- |
-| Deployment-only | Existing generated profiles, static validation and fixtures | The SANTA-002 real-Mac deployment/health gate |
+| Deployment-only | Generated profiles, static validation, fixtures and SANTA-002 baseline profile receipt on the one-Mac Monitor pilot | Revalidate profile receipt and endpoint health for changed deployments |
 | Workshop | Official managed service and current vendor setup documentation | Selected tenant/config revision, authentication, pinned-client compatibility and one-Mac wire/rule/rollback evidence |
 | Existing Zentral server | Documented configuration/enrollment/profile workflow | Exact installed server release/commit, supported feature intersection and the same one-Mac qualification |
 | Selected self-hosted Zentral on Azure VM | Private real-server protocol, operator, restricted database and reboot qualification; see [database role evidence](database-role-separation.md) | Complete cold azd installation, trusted HTTPS/admission, backup/restore and one-Mac sync/rule/event acceptance |
