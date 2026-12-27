@@ -16,8 +16,9 @@ from django.conf import settings
 
 if not settings.configured:
     settings.configure(SECRET_KEY='synthetic-entra-fixture', INSTALLED_APPS=[
-        'django.contrib.auth', 'django.contrib.contenttypes',
-    ], LOGOUT_REDIRECT_URL='/signed-out/', ROOT_URLCONF=__name__)
+        'django.contrib.auth', 'django.contrib.contenttypes', 'django.contrib.sessions',
+    ], DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}},
+       LOGOUT_REDIRECT_URL='/signed-out/', ROOT_URLCONF=__name__)
     django.setup()
 
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -64,8 +65,11 @@ class Session(dict):
 
 
 class Entra(SimpleTestCase):
+    databases = {'default'}
+
     @classmethod
     def setUpClass(cls):
+        super().setUpClass()
         cls.signer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     def setUp(self):
@@ -276,6 +280,52 @@ class Entra(SimpleTestCase):
         self.assertNotIn(policy.OIDC_FLOW, self.session)
         self.assertTrue(policy._entra_session(request, CONFIG))
 
+    def test_failed_first_login_rolls_back_user_and_database_session(self):
+        from django.contrib.sessions.backends.db import SessionStore
+        from django.contrib.sessions.models import Session as SessionRow
+        from django.db import connection
+
+        self.assertEqual(connection.settings_dict['NAME'], ':memory:')
+        User = get_user_model()
+        with connection.schema_editor() as schema:
+            schema.create_model(User)
+            schema.create_model(SessionRow)
+
+        def create_remote(username, defaults):
+            # Django's fixture user lacks Zentral's remote-account fields.
+            user = User.objects.create_user(username, defaults['email'], is_superuser=True)
+            user.is_remote, user.is_service_account = True, False
+            return user, True
+
+        for failure in ('session', 'evidence', 'unconfirmed'):
+            with self.subTest(failure=failure):
+                self.session = SessionStore()
+                flow = self.start()
+                request = self.request(policy.OIDC_CALLBACK, {'state': flow['state'], 'code': 'synthetic'})
+                save = self.session.save
+
+                def persist(*args, **kwargs):
+                    save(*args, **kwargs)
+                    if failure == 'session' and policy.OIDC_PROOF in self.session:
+                        raise RuntimeError('session write failed')
+
+                with patch.object(policy, '_cache_add', return_value=True), patch('requests.request') as http, \
+                        patch.object(policy, 'get_user_model') as model, patch.object(self.session, 'save', persist), \
+                        patch.object(policy, '_store_operation', return_value=None) as evidence:
+                    http.side_effect = [MockContext(r) for r in self.response(flow)]
+                    model.return_value.objects.get_or_create.side_effect = create_remote
+                    if failure == 'evidence':
+                        evidence.side_effect = RuntimeError('evidence write failed')
+                    response = policy._entra_callback(request, CONFIG)
+                self.assertEqual(response.status_code, 503)
+                model.return_value.objects.get_or_create.assert_called_once()
+                self.assertEqual(evidence.call_count, 0 if failure == 'session' else 1)
+                self.assertFalse(User.objects.exists())
+                self.assertFalse(SessionRow.objects.exists())
+                self.assertFalse(request.user.is_authenticated)
+                self.assertIsNone(self.session.session_key)
+                self.assertEqual(dict(self.session.items()), {})
+
     def test_failed_returning_login_does_not_refresh_enrollment_evidence(self):
         from django.contrib.auth.signals import user_logged_in
 
@@ -297,6 +347,10 @@ class Entra(SimpleTestCase):
             self.assertEqual(policy._entra_callback(request, CONFIG).status_code, 503)
             self.assertEqual(self.session, {})
             evidence.assert_not_called()
+
+    def test_local_only_recovery_probe_reaches_login(self):
+        middleware = policy.RequireOperatorMFA(lambda request: HttpResponse('local'))
+        self.assertEqual(middleware(self.request('/accounts/login/?recovery=1')).content, b'local')
 
     @override_settings(AZD_SANTA_ENTRA=CONFIG, ALLOWED_HOSTS=[ORIGIN.removeprefix("https://")])
     def test_local_recovery_and_readiness_keep_existing_route(self):

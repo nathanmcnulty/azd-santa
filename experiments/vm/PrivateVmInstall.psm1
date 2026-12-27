@@ -276,16 +276,15 @@ function Get-PrivateVmStatus {
 }
 
 function Assert-PrivateOperatorHttps {
-    param([uri]$Origin)
+    param([uri]$Login)
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $handler.UseCookies = $false
     $client = [Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(8)
     try {
-        $login = [uri]::new($Origin, '/accounts/login/')
         try {
-            $response = $client.GetAsync($login, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+            $response = $client.GetAsync($Login, [Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
         } catch {
             throw 'Santa login is unreachable over trusted HTTPS from this workstation. Check VM power and the HTTPS route, then retry. No setup attempt was reserved.'
         }
@@ -422,7 +421,8 @@ function Invoke-PrivateVmOperatorSetup {
     Assert-PrivateProvisionedVmOutputs $values $binding
     if (-not $PSCmdlet.ShouldProcess($EnvironmentName, "Request Santa administrator $attempt and open the local browser")) { return }
 
-    Assert-PrivateOperatorHttps $binding.Origin
+    # The standard login page redirects to Entra when enabled. Probe the local form in both modes.
+    Assert-PrivateOperatorHttps -Login ([uri]::new([uri]$binding.Origin, '/accounts/login/?recovery=1'))
     $stream = [IO.FileStream]::new($intent, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Flush($true) } finally { $stream.Dispose() }
     $null = [IO.Directory]::CreateDirectory($checkpoints)

@@ -119,11 +119,18 @@ application. Use the existing bounded HTTPS setup for the selected runtime.
 - For a disposable Entra-only lab, skip local setup. Loss of Entra access
   means discarding the lab. The recovery URL cannot create a local operator.
 
+The VM bootstrap and recovery preflight checks `/accounts/login/?recovery=1`
+for HTTP 200 in both modes without following redirects. The regular login
+route redirects anonymous users to Entra when enabled.
+
 Open `/accounts/login/` on the selected origin. Successful Entra sign-in creates an
 operator record named `entra-<tenant UUID>-<user object UUID>` with an unusable
 password and a record address of that name followed by `@example.invalid`.
 The `Santa.Operator` role and exact object ID together authorize the one
 pilot administrator. Existing local operators retain their own identities.
+The callback commits the operator and database session together after the
+security store acknowledges enrollment evidence. A failed session or evidence
+write rolls back the new account, leaving first-operator bootstrap available.
 The browser session expires at the earlier of token expiry and one hour.
 The portal's normal POST sign-out discards the Santa session. The next Entra
 sign-in requires a fresh sign-in prompt.
