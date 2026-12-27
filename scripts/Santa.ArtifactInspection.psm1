@@ -45,7 +45,7 @@ function Assert-SantaInspectionComponent {
     $components = @($lock.components)
     if ($lock.manifestVersion -cne '1.0' -or $components.Count -ne 1 -or $components[0].id -cne 'deployment-validation' -or
         $components[0].version -cne '2.0.0' -or $components[0].sourceRepository -cne 'https://github.com/nathanmcnulty/azd-reference' -or
-        $components[0].sourceRevision -cne 'fbb521e468ed129f951e7e13ecf0134986fdbd75') { throw 'ComponentContractMismatch' }
+        $components[0].sourceRevision -cne 'bb4d9a26a093d6ee16b3b19f73619a70aecb3592') { throw 'ComponentContractMismatch' }
     $targets = @('scripts/vendor/Azd.DeploymentValidation/Azd.DeploymentValidation.psd1',
         'scripts/vendor/Azd.DeploymentValidation/Azd.DeploymentValidation.psm1',
         'scripts/vendor/Azd.DeploymentValidation/deployment-validation.schema.json')
