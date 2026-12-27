@@ -127,11 +127,19 @@ rule status.
 
 ## Review a current draft
 
-For a draft in its review window, run the checker with its private evidence.
+From the repository root, create and review a synthetic draft in a private
+temporary directory. Each run uses a unique filename and a one-day UTC window.
 
 ```powershell
-./scripts/Test-SantaRuleCandidate.ps1 -InputPath ./out/candidate.json `
-  -EvidencePath ./tests/fixtures/candidates/events.json -ForReview
+$evidence = './tests/fixtures/candidates/events.json'
+$privateDir = [IO.Directory]::CreateTempSubdirectory('santa-review-')
+$draft = Join-Path $privateDir.FullName "synthetic-$([guid]::NewGuid()).json"
+$evaluation = [DateTimeOffset]::UtcNow
+
+./scripts/New-SantaRuleCandidate.ps1 -InputPath $evidence -Policy BLOCKLIST `
+  -EvaluationTime $evaluation -ReviewExpiresAt $evaluation.AddDays(1) `
+  -OutputPath $draft
+./scripts/Test-SantaRuleCandidate.ps1 -InputPath $draft -EvidencePath $evidence -ForReview
 ```
 
 `-ForReview` requires `-EvidencePath`. After exact replay, the current UTC time
