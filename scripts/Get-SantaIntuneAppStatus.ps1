@@ -57,11 +57,12 @@ if ($receipt.app.displayName -ceq "$appName [$groupId]") {
     $owner += "; group=$groupId"
 }
 if ($receipt.app.displayName -cne $appName) { throw 'The saved app is not the selected Santa package.' }
-$requiredScopes = @('DeviceManagementApps.Read.All','DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All')
+$requiredScopes = @('DeviceManagementManagedDevices.Read.All','Group.Read.All','Device.Read.All')
 $context = Get-MgContext -ErrorAction Stop
 if (-not $context -or $context.Environment -cne 'Global' -or
     [string]$context.AuthType -cnotin @('Delegated','UserProvidedAccessToken') -or
     $context.TenantId -ine $TenantId.ToString('D') -or $context.Account -ine $ExpectedAccount -or
+    ('DeviceManagementApps.Read.All' -notin $context.Scopes -and 'DeviceManagementApps.ReadWrite.All' -notin $context.Scopes) -or
     @($requiredScopes | Where-Object { $_ -notin $context.Scopes }).Count -gt 0) {
     throw 'Use an approved Graph session with the selected tenant, account and read scopes.'
 }

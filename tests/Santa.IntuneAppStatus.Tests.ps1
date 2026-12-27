@@ -22,6 +22,7 @@ Describe 'Intune app status readback' {
         $appId = '88888888-8888-4888-8888-888888888888'
         $appName = "Santa $($lock.release.tag) (azd-santa pilot) [$groupId]"
         @{
+            schemaVersion='1.0'; action='assigned-staged'; appliedAt=[DateTimeOffset]::UtcNow.ToString('o')
             tenantId=$profile.tenantId; account=$profile.account
             app=@{id=$appId;displayName=$appName;committedContentVersion='2'}
             package=@{sha256=$lock.package.sha256}
@@ -30,19 +31,21 @@ Describe 'Intune app status readback' {
         } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $stateFolder 'santa-intune-package-receipt.json')
         $settings = @{TenantId=$profile.tenantId;ExpectedAccount=$profile.account;EnvironmentName='app-status'}
         function Get-MgContext {
-            [pscustomobject]@{TenantId=$profile.tenantId;Account=$profile.account;Environment='Global';AuthType='UserProvidedAccessToken'
-                Scopes=@('DeviceManagementApps.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All','Group.Read.All')}
+            [pscustomobject]@{TenantId=$profile.tenantId;Account=$profile.account;Environment='Global';AuthType=$sessionAuthType
+                Scopes=$sessionScopes}
         }
         function Invoke-MgGraphRequest {
             param($Method,$Uri,$Body,$ContentType,$OutputType)
             $calls.Add("$Method $Uri")
             if ($Method -eq 'POST') {
+                $OutputType | Should -BeExactly 'HttpResponseMessage'
                 $Uri | Should -Be 'https://graph.microsoft.com/v1.0/deviceManagement/reports/microsoft.graph.retrieveDeviceAppInstallationStatusReport'
                 (ConvertFrom-Json $Body).filter | Should -BeExactly "(ApplicationId eq '$appId')"
                 $response = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::OK)
                 $response.Content = [Net.Http.StringContent]::new(($report | ConvertTo-Json -Depth 10 -Compress))
                 return $response
             }
+            $OutputType | Should -BeExactly 'PSObject'
             $Method | Should -BeExactly 'GET'
             switch -Regex ($Uri) {
                 '/groups/[^/?]+\?' {
@@ -71,6 +74,8 @@ Describe 'Intune app status readback' {
     }
 
     BeforeEach {
+        $sessionAuthType = 'UserProvidedAccessToken'
+        $sessionScopes = @('DeviceManagementApps.Read.All','DeviceManagementManagedDevices.Read.All','Device.Read.All','Group.Read.All')
         $calls = [Collections.Generic.List[string]]::new()
         $liveSecurityEnabled = $true
         $liveMailEnabled = $false
@@ -89,6 +94,28 @@ Describe 'Intune app status readback' {
         $result.observation.providerTimestamp | Should -BeExactly '2026-12-12T10:34:25'
         $result.observation.freshness | Should -BeExactly 'unknown-no-offset'
         @($calls | Where-Object { $_ -like 'POST *' }).Count | Should -Be 1
+    }
+
+    It 'reuses the delegated publisher app grant for the same read-only requests' {
+        $sessionAuthType = 'Delegated'
+        $sessionScopes[0] = 'DeviceManagementApps.ReadWrite.All'
+        $result = & $scriptPath @settings
+        $result.state | Should -BeExactly 'reported'
+        @($calls | Where-Object { $_ -like 'GET *' }).Count | Should -Be 5
+        @($calls | Where-Object { $_ -like 'POST *' }).Count | Should -Be 1
+    }
+
+    It 'rejects a publisher session missing <Missing> before any request' -ForEach @(
+        @{Missing='DeviceManagementApps.ReadWrite.All'}
+        @{Missing='DeviceManagementManagedDevices.Read.All'}
+        @{Missing='Device.Read.All'}
+        @{Missing='Group.Read.All'}
+    ) {
+        $sessionAuthType = 'Delegated'
+        $sessionScopes[0] = 'DeviceManagementApps.ReadWrite.All'
+        $sessionScopes = $sessionScopes -ne $Missing
+        { & $scriptPath @settings } | Should -Throw '*read scopes*'
+        $calls.Count | Should -Be 0
     }
 
     It 'returns awaiting-report for <Scenario>' -ForEach @(

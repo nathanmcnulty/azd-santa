@@ -695,12 +695,12 @@
       "feature": "intune-app-status",
       "defaultEnabled": false,
       "scope": "Explicit tenant, one-device pilot group and owned Intune app",
-      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "rationale": "Read-only binding and inline app installation status. An existing DeviceManagementApps.ReadWrite.All grant also satisfies this app read. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+          "sha256": "d752809b3f4efb6bd32cbc813fd476ec9df6d233271b2c6a3a56e60bbb36191f"
         }
       ]
     },
@@ -718,7 +718,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+          "sha256": "d752809b3f4efb6bd32cbc813fd476ec9df6d233271b2c6a3a56e60bbb36191f"
         }
       ]
     },
@@ -736,7 +736,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+          "sha256": "d752809b3f4efb6bd32cbc813fd476ec9df6d233271b2c6a3a56e60bbb36191f"
         }
       ]
     },
@@ -754,7 +754,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneAppStatus.ps1",
-          "sha256": "eef2cadfdb95342adfc0769965b36e01b820f4659f8d2df19050581b049f34d6"
+          "sha256": "d752809b3f4efb6bd32cbc813fd476ec9df6d233271b2c6a3a56e60bbb36191f"
         }
       ]
     },
