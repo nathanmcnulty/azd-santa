@@ -51,8 +51,10 @@ function Read-SyncReceipt([string]$Path,$Target) {
     Assert-Sync (@($objects|Sort-Object -Unique).Count -eq 5)
     $owned=@($receipt.profiles|Where-Object id -CEQ 'configuration')
     Assert-Sync ($owned.Count -eq 1 -and $owned[0].objectId -ieq $Target.configuration)
+    $suffix=" [$(([guid]$Target.group).ToString('D'))]"
+    if ($owned[0].displayName -cne "Santa $release - configuration$suffix") { $suffix='' }
     [pscustomobject]@{receipt=$receipt;sha256=$inputFile.sha256;name=$owned[0].displayName
-        description="[azd-santa:$release`:configuration] Template-owned Intune profile."}
+        description="[azd-santa:$release`:configuration]$suffix Template-owned Intune profile."}
 }
 function Read-SyncSnapshot($Target,$Owned) {
     Assert-SyncContext $Target
@@ -99,6 +101,7 @@ function Merge-SyncProfile($Current,$Material,[string]$ExpectedOrigin) {
     $baseline=Sync-Parse $Material.baseline;$baseSettings=Sync-Payload $baseline
     $text=[Text.UTF8Encoding]::new($false,$true).GetString($Current.bytes)
     $remote=Sync-Parse $text;$settings=Sync-Payload $remote
+    $unsynced=-not ($settings.ContainsKey('SyncBaseURL') -or $settings.ContainsKey('SyncExtraHeaders'))
     $metadata=@('PayloadType','PayloadVersion','PayloadUUID','PayloadIdentifier','PayloadDisplayName','PayloadDescription','PayloadOrganization','PayloadEnabled')
     foreach($key in $baseSettings.Keys){if($key -cnotin $metadata){Assert-Sync ($settings.ContainsKey($key) -and (Sync-Json $settings[$key]) -ceq (Sync-Json $baseSettings[$key]))}}
     foreach($key in $settings.Keys){Assert-Sync ($key -cin (@($baseSettings.Keys)+@($metadata)+@('SyncBaseURL','SyncExtraHeaders')))}
@@ -136,26 +139,51 @@ function Merge-SyncProfile($Current,$Material,[string]$ExpectedOrigin) {
     $merged=Sync-Parse $document.OuterXml
     Assert-Sync ((Sync-Json $merged) -ceq (Sync-Json $remote))
     $bytes=[Text.Encoding]::UTF8.GetBytes($document.OuterXml)
-    [pscustomobject]@{payload=[Convert]::ToBase64String($bytes);hash=(Sync-Hash $bytes)}
+    [pscustomobject]@{payload=[Convert]::ToBase64String($bytes);hash=(Sync-Hash $bytes);unsynced=$unsynced}
+}
+function Get-SyncRestoreProfile($Current,$Intent,[string]$Path) {
+    Assert-Sync ($Intent.restoreAvailable -is [bool] -and $Intent.restoreAvailable -and
+        $Intent.desiredProfileSha256 -is [string] -and $Current.hash.Equals($Intent.desiredProfileSha256))
+    $original=Sync-Input $Path
+    Assert-Sync ($Intent.previousProfileSha256 -is [string] -and $original.sha256.Equals($Intent.previousProfileSha256))
+    $profile=Sync-Parse $original.text
+    $settings=Sync-Payload $profile
+    Assert-Sync ($settings['ClientMode'] -is [long] -and $settings['ClientMode'] -eq 1 -and
+        -not $settings.ContainsKey('SyncBaseURL') -and -not $settings.ContainsKey('SyncExtraHeaders'))
+
+    $live=Sync-Parse ([Text.UTF8Encoding]::new($false,$true).GetString($Current.bytes))
+    $active=Sync-Payload $live
+    $headers=$active['SyncExtraHeaders']
+    Assert-Sync ($active['SyncBaseURL'] -is [string] -and $active['SyncBaseURL'] -cmatch '\Ahttps://[^/?#@]+/public/santa/sync/\z' -and
+        $headers -is [Collections.Generic.Dictionary[string,object]] -and $headers.Count -eq 1 -and
+        $headers['Zentral-Authorization'] -is [string] -and $headers['Zentral-Authorization'] -cmatch '\ABearer [A-Za-z0-9]{64}\z')
+    $null=$active.Remove('SyncBaseURL')
+    $null=$active.Remove('SyncExtraHeaders')
+    # Both byte hashes are pinned above. Ignore dictionary order but preserve array order, case and types.
+    Assert-Sync ([string]::Equals((Sync-Json $live),(Sync-Json $profile),[StringComparison]::Ordinal))
+    [pscustomobject]@{payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($original.text));hash=$original.sha256}
 }
 function Write-SyncRecord([string]$Path,$Value) {
+    $bytes=[Text.Encoding]::UTF8.GetBytes((Sync-Json $Value));Assert-Sync ($bytes.Length -le 32768)
+    Write-SyncFile $Path $bytes
+}
+function Write-SyncFile([string]$Path,[byte[]]$Bytes) {
     Assert-Sync ([IO.Path]::IsPathFullyQualified($Path) -and [IO.Directory]::Exists([IO.Path]::GetDirectoryName($Path)))
     Assert-Sync (-not $Path.StartsWith('\\') -and -not $Path.StartsWith('//'))
     if($IsWindows){Assert-Sync ($Path -cmatch '^[A-Za-z]:[\\/]' -and $Path.Substring(2) -notmatch ':')}
     for($p=[IO.Path]::GetDirectoryName($Path);$p;$p=[IO.Path]::GetDirectoryName($p)){Assert-Sync (-not([IO.File]::GetAttributes($p)-band[IO.FileAttributes]::ReparsePoint))}
-    $bytes=[Text.Encoding]::UTF8.GetBytes((Sync-Json $Value));Assert-Sync ($bytes.Length -le 32768)
     $options=[IO.FileStreamOptions]::new();$options.Mode=[IO.FileMode]::CreateNew;$options.Access=[IO.FileAccess]::Write;$options.Share=[IO.FileShare]::None
     if(-not $IsWindows){$options.UnixCreateMode=[IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite}
     $stream=[IO.FileStream]::new($Path,$options);try{$stream.Write($bytes);$stream.Flush($true)}finally{$stream.Dispose()}
 }
 function Invoke-SantaIntuneSyncProfile {
     [CmdletBinding()]
-    param([ValidateSet('Disabled','Inspect','Apply','Observe')][string]$Action='Disabled',
+    param([ValidateSet('Disabled','Inspect','Apply','Observe','Restore')][string]$Action='Disabled',
         [string]$ExpectedTenantId,[string]$ExpectedAccount,[string]$ExpectedGroupId,[string]$ExpectedGroupDisplayName,
         [string]$ExpectedDeviceObjectId,[string]$ExpectedDeviceId,[string]$ExpectedDeviceName,[string]$ExpectedConfigurationObjectId,
         [string]$OwnedReceiptPath,[string]$ProviderProfilePath,[string]$QualificationPath,[string]$ReviewEvidencePath,
         [string]$ExpectedSyncOrigin,[string]$ExpectedCurrentProfileSha256,[string]$CheckpointPath)
-    if($Action -ceq 'Disabled'){return [pscustomobject]@{state='disabled';cloudWrite=$false;additionalProfileAllowed=$false;assignmentsChanged=$false}}
+    if($Action -eq 'Disabled'){return [pscustomobject]@{state='disabled';cloudWrite=$false;additionalProfileAllowed=$false;assignmentsChanged=$false}}
     $saved=$null
     $stage='Input'; $submission='NoPatchSubmitted'
     try {
@@ -168,40 +196,76 @@ function Invoke-SantaIntuneSyncProfile {
         $owned=Read-SyncReceipt $OwnedReceiptPath $target
         $stage='CachedIdentity'
         Assert-SyncContext $target
-        $stage='GraphRequestContext'
-        $contextSettings=Get-MgRequestContext -ErrorAction Stop -Verbose:$false -Debug:$false
-        $timeout=$contextSettings.ClientTimeout
-        Assert-Sync ($timeout -is [TimeSpan] -and $timeout.Ticks -gt 0 -and
-            $timeout.Ticks % [TimeSpan]::TicksPerSecond -eq 0 -and $timeout.TotalSeconds -le [int]::MaxValue)
-        $saved=@{MaxRetry=[int]$contextSettings.MaxRetry;ClientTimeout=[int]$timeout.TotalSeconds}
-        $null=Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30 -ErrorAction Stop -Verbose:$false -Debug:$false -Confirm:$false
+        if($Action -in @('Apply','Restore')){
+            $stage='GraphRequestContext'
+            $contextSettings=Get-MgRequestContext -ErrorAction Stop -Verbose:$false -Debug:$false
+            $timeout=$contextSettings.ClientTimeout
+            Assert-Sync ($contextSettings.MaxRetry -is [int] -and $timeout -is [TimeSpan] -and $timeout.Ticks -gt 0 -and
+                $timeout.Ticks % [TimeSpan]::TicksPerSecond -eq 0 -and $timeout.TotalSeconds -le [int]::MaxValue)
+            if($contextSettings.MaxRetry -ne 0 -or $timeout.TotalSeconds -ne 30){
+                $saved=@{MaxRetry=$contextSettings.MaxRetry;ClientTimeout=[int]$timeout.TotalSeconds}
+                $null=Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30 -ErrorAction Stop -Verbose:$false -Debug:$false -Confirm:$false
+            }
+        }
         $stage='TargetRead'
         $before=Read-SyncSnapshot $target $owned
-        if($Action -ceq 'Inspect'){return [pscustomobject]@{state='read-only-inspection';target=$target;currentProfileSha256=$before.hash;cloudWrite=$false;nativeAcceptance=$false}}
-        if($Action -ceq 'Observe') {
-            $stage='ObserveCheckpoint'
-            $intent=ConvertFrom-Json (Sync-Input $CheckpointPath).text -AsHashtable -DateKind String
-            Assert-Sync ($intent.scope -ceq 'santa-owned-sync-profile-intent-v1' -and (Sync-Json $intent.target) -ceq (Sync-Json $target) -and
-                $intent.ownershipReceiptSha256 -ceq $owned.sha256 -and $intent.scopeSha256 -ceq $before.scopeHash)
+        if($Action -eq 'Inspect'){return [pscustomobject]@{state='read-only-inspection';target=$target;currentProfileSha256=$before.hash;cloudWrite=$false;nativeAcceptance=$false}}
+        $originalPath=$CheckpointPath+'.original.mobileconfig'
+        $restorePath=$CheckpointPath+'.restore.json'
+        if($Action -in @('Observe','Restore')) {
+            $stage=$Action+'Checkpoint'
+            $checkpoint=Sync-Input $CheckpointPath
+            $intent=ConvertFrom-Json $checkpoint.text -AsHashtable -DateKind String
+            Assert-Sync ($intent.previousProfileSha256 -is [string] -and $intent.desiredProfileSha256 -is [string] -and
+                $intent.scope -ceq 'santa-owned-sync-profile-intent-v1' -and (Sync-Json $target).Equals((Sync-Json $intent.target)) -and
+                $owned.sha256.Equals($intent.ownershipReceiptSha256) -and $before.scopeHash.Equals($intent.scopeSha256))
+        }
+        if($Action -eq 'Observe') {
+            if([IO.File]::Exists($restorePath)){
+                $restore=ConvertFrom-Json (Sync-Input $restorePath).text -AsHashtable -DateKind String
+                Assert-Sync ($restore -is [hashtable] -and $restore.applyCheckpointSha256 -is [string] -and
+                    $restore.desiredProfileSha256 -is [string] -and $restore.previousProfileSha256 -is [string] -and
+                    $checkpoint.sha256 -ceq $restore.applyCheckpointSha256 -and
+                    $intent.previousProfileSha256 -ceq $restore.desiredProfileSha256 -and $intent.desiredProfileSha256 -ceq $restore.previousProfileSha256)
+                $intent=$restore
+            }
             $state=if($before.hash -ceq $intent.desiredProfileSha256){'payload-readback-verified'}elseif($before.hash -ceq $intent.previousProfileSha256){'previous-payload-observed-no-retry'}else{'payload-drift-no-retry'}
             return [pscustomobject]@{state=$state;currentProfileSha256=$before.hash;cloudWrite=$false;nativeAcceptance=$false;automaticReplay=$false}
         }
-        Assert-Sync ($ExpectedCurrentProfileSha256 -cmatch '^[a-f0-9]{64}$' -and $before.hash -ceq $ExpectedCurrentProfileSha256)
-        $stage='ProviderInput'
-        $arguments=@{ProviderProfilePath=$ProviderProfilePath;QualificationPath=$QualificationPath;ReviewEvidencePath=$ReviewEvidencePath
-            OwnedReceiptPath=$OwnedReceiptPath;ExpectedTenantId=$ExpectedTenantId;ExpectedGroupId=$ExpectedGroupId;ExpectedConfigurationObjectId=$ExpectedConfigurationObjectId}
-        $material=& $script:provider {param($a) Read-SantaReviewedProviderMaterial $a} $arguments
-        Assert-Sync ($material.plan.fingerprints.ownershipReceipt -ceq $owned.sha256)
-        $desired=Merge-SyncProfile $before $material $ExpectedSyncOrigin
+        if($Action -eq 'Restore'){
+            $desired=Get-SyncRestoreProfile $before $intent $originalPath
+            $CheckpointPath=$restorePath
+            $record=@{applyCheckpointSha256=$checkpoint.sha256}
+        } else {
+            Assert-Sync ($Action -eq 'Apply')
+            Assert-Sync ($ExpectedCurrentProfileSha256 -cmatch '^[a-f0-9]{64}$' -and $before.hash -ceq $ExpectedCurrentProfileSha256)
+            $stage='ProviderInput'
+            $arguments=@{ProviderProfilePath=$ProviderProfilePath;QualificationPath=$QualificationPath;ReviewEvidencePath=$ReviewEvidencePath
+                OwnedReceiptPath=$OwnedReceiptPath;ExpectedTenantId=$ExpectedTenantId;ExpectedGroupId=$ExpectedGroupId;ExpectedConfigurationObjectId=$ExpectedConfigurationObjectId}
+            $material=& $script:provider {param($a) Read-SantaReviewedProviderMaterial $a} $arguments
+            Assert-Sync ($material.plan.fingerprints.ownershipReceipt -ceq $owned.sha256)
+            $desired=Merge-SyncProfile $before $material $ExpectedSyncOrigin
+            $record=@{scope='santa-owned-sync-profile-intent-v1';target=$target;ownershipReceiptSha256=$owned.sha256
+                scopeSha256=$before.scopeHash;restoreAvailable=$desired.unsynced
+                providerRevision=$material.qualification.providerRevision;reviewSha256=$material.qualification.reviewEvidenceSha256
+                qualificationSha256=$material.plan.fingerprints.qualification;nativeAcceptance=$false}
+        }
         $stage='TargetRecheck'
         $fresh=Read-SyncSnapshot $target $owned
         Assert-Sync ($fresh.hash -ceq $before.hash -and $fresh.scopeHash -ceq $before.scopeHash -and (Sync-Json $fresh.profile) -ceq (Sync-Json $before.profile))
+        $stage='GraphRequestContext'
+        $actual=Get-MgRequestContext -ErrorAction Stop -Verbose:$false -Debug:$false
+        Assert-Sync ($actual.MaxRetry -is [int] -and $actual.MaxRetry -eq 0 -and
+            $actual.ClientTimeout -is [TimeSpan] -and $actual.ClientTimeout -eq [TimeSpan]::FromSeconds(30))
         $stage='Intent'
         Assert-Sync (-not [IO.File]::Exists($CheckpointPath+'.result.json'))
-        Write-SyncRecord $CheckpointPath @{scope='santa-owned-sync-profile-intent-v1';target=$target;ownershipReceiptSha256=$owned.sha256
-            previousProfileSha256=$before.hash;desiredProfileSha256=$desired.hash;scopeSha256=$before.scopeHash
-            providerRevision=$material.qualification.providerRevision;reviewSha256=$material.qualification.reviewEvidenceSha256
-            qualificationSha256=$material.plan.fingerprints.qualification;nativeAcceptance=$false}
+        if($Action -eq 'Apply'){
+            Assert-Sync (-not [IO.File]::Exists($CheckpointPath) -and -not [IO.File]::Exists($restorePath))
+            if($desired.unsynced){Write-SyncFile $originalPath $before.bytes}
+        }
+        $record.previousProfileSha256=$before.hash
+        $record.desiredProfileSha256=$desired.hash
+        Write-SyncRecord $CheckpointPath $record
         $headers=@{}
         if($fresh.profile.Contains('@odata.etag')){
             Assert-Sync ($fresh.profile['@odata.etag'] -is [string] -and $fresh.profile['@odata.etag'] -cmatch '\A(?:W/)?"[\x21\x23-\x7e]{1,256}"\z')
@@ -219,7 +283,7 @@ function Invoke-SantaIntuneSyncProfile {
         [pscustomobject]$result
     } catch {
         $guidance = if ($submission -eq 'NoPatchSubmitted') { 'Check the named stage. Preserve any existing checkpoint.' }
-            else { 'Preserve the checkpoint and use Observe. Do not replay Apply.' }
+            else { 'Preserve the checkpoint and use Observe. Do not replay Apply or Restore.' }
         throw "SantaSync.${stage}.${submission}: $guidance"
     }
     finally {

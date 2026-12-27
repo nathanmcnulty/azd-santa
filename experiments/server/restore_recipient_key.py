@@ -1,7 +1,8 @@
 """Original Unlicense. Pack and unlock a portable encrypted Santa recovery key on Linux."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
+import ctypes
 import getpass
 import hashlib
 import os
@@ -9,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+import uuid
 import warnings
 
 from cryptography.hazmat.primitives import serialization
@@ -18,6 +20,16 @@ import restore_cipher as cipher
 import restore_quarantine as quarantine
 
 KEY_LIMIT = 8192
+RENAME_NOREPLACE = 1
+
+
+def publish(parent, pending, name):
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(pending), parent, os.fsencode(name), RENAME_NOREPLACE) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
 
 
 def private_input(path, stack, maximum):
@@ -68,7 +80,7 @@ def load(path, encrypted_sha256=None):
 
 
 def pack(source_path, destination, recipient_sha256, password):
-    """Use OpenSSL PBES2 encryption; publish only after decrypting and checking the result in memory."""
+    """Use OpenSSL PBES2 encryption and verify the private staged export before publishing."""
     quarantine.need(sys.platform == 'linux' and re.fullmatch(r'[a-f0-9]{64}', recipient_sha256)
                     and type(password) is bytes and 16 <= len(password) <= 512
                     and not any(character in password for character in (b'\n', b'\r', b'\0')))
@@ -87,9 +99,23 @@ def pack(source_path, destination, recipient_sha256, password):
             timeout=20, env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'})
         unchanged()
         encrypted = process.stdout
-        quarantine.need(process.returncode == 0 and 0 < len(encrypted) <= KEY_LIMIT
-                        and fingerprint(serialization.load_der_private_key(encrypted, password=password)) == recipient_sha256)
-        quarantine.Directory(parent).file(name, iter((encrypted,)))
+        quarantine.need(process.returncode == 0 and 0 < len(encrypted) <= KEY_LIMIT)
+        pending = '.recipient-' + uuid.uuid4().hex
+        staged_fd = os.open(pending, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        try:
+            quarantine.need(os.write(staged_fd, encrypted) == len(encrypted))
+            staged = os.pread(staged_fd, KEY_LIMIT + 1, 0)
+            quarantine.need(staged == encrypted
+                            and fingerprint(serialization.load_der_private_key(staged, password=password)) == recipient_sha256)
+            os.fsync(staged_fd)
+            publish(parent, pending, name)
+        finally:
+            try:
+                os.close(staged_fd)
+            finally:
+                with suppress(FileNotFoundError):
+                    os.unlink(pending, dir_fd=parent)
+        os.fsync(parent)
     return {'scope': 'azd-santa-portable-recipient-key-v1', 'recipient_sha256': recipient_sha256,
             'encrypted_key_sha256': hashlib.sha256(encrypted).hexdigest()}
 

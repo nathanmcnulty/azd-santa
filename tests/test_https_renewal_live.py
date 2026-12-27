@@ -73,8 +73,7 @@ def fetch_root(port, context):
 
 def qualify(caddy, source, tools, directory):
     lock = json.loads((ROOT / 'experiments/server/caddy.lock.json').read_bytes())
-    from held_https_readiness import LINUX_CADDY_SHA256
-    expected = lock['windowsAmd64Validation']['binarySha256'] if os.name == 'nt' else LINUX_CADDY_SHA256
+    expected = lock['windowsAmd64Validation' if os.name == 'nt' else 'linuxAmd64']['binarySha256']
     if hashlib.sha256(caddy.read_bytes()).hexdigest() != expected:
         raise ValueError('Expected the pinned Caddy binary for this host.')
     suffix = '.exe' if os.name == 'nt' else ''

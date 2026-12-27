@@ -91,3 +91,34 @@ This established that reader/token integration case, with no network PUT.
 Live selected-subnet mutation/readback and power-loss qualification remain open.
 See [the planner](private-storage-endpoint.md) and
 [off-host retention](offhost-ciphertext-retention.md).
+
+## Administrator entry for retention
+
+Run `experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1` from the
+repository used for the VM azd environments. The script defaults to `Disabled`
+and does no work in that mode. For every active action, supply `TenantId`,
+`SubscriptionId`, `SourceEnvironment`, `SourceVmInstanceId`,
+`SourceAttemptDirectory`, `VerifierEnvironment`, `VerifierVmInstanceId` and
+`VerifierAttemptDirectory`. Use immutable VM instance GUIDs and two distinct
+absolute local journal paths below trusted existing parent directories. Retain
+the same paths across processes and exclude concurrent local writers.
+
+Use `-Action ApplySource` and `-Action ApplyVerifier` separately when each exact
+subnet update has been authorized. Each action calls the guarded setter for one
+target. A target with a supported endpoint already present still gets its own
+journal and needs no PUT. An existing journal blocks another apply to that path.
+
+Use `-Action Observe` after a pending result, interruption or process restart.
+Supply the same target and journal arguments, plus `Location`,
+`BackupResourceGroupName`, `BackupStoreName` and the independently retained
+`OwnershipId` of the existing store. The observer reads each available attempt
+using fresh ARM GETs. A missing or unavailable observation leaves selection
+pending. Once both readbacks confirm supported endpoint state, the existing
+GET-only store selector performs its own fresh ownership, topology and firewall
+checks for both targets. An unknown PUT can remain unknown even when its current
+endpoint state qualifies for selection. Keep the original attempt evidence.
+
+The entry is manual and independent of azd hooks and the separate explicit
+backup-store creation command. If the store is absent or fails validation,
+selection fails. Endpoint readiness and store selection establish no live
+ciphertext transfer or recovery result.

@@ -444,7 +444,8 @@ def compare(observed,expected,dispositions,*,fingerprint_key):
                 for item in model['fields']:
                     if not (item['local'] and item['concrete'] and item['column'] is not None):continue
                     if item['primary_key'] or item['unique']:
-                        need(any(v['type'] in ('p','u') and v['columns']==[item['column']] for v in constraints))
+                        constraint_types = ('p',) if item['primary_key'] else ('p', 'u')
+                        need(any(v['type'] in constraint_types and v['columns']==[item['column']] for v in constraints))
                     if item['target'] is not None and item['db_constraint'] is not False:
                         remote=by_label[item['related']]
                         need(any(v['type']=='f' and v['columns']==[item['column']]

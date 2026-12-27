@@ -40,8 +40,8 @@
       ],
       "evidence": [
         "Reconciled reviewed tracking tip 47242ce384f98e80b6b6f218d13388bc0ee02d54 against freshly fetched origin/main bc9c9a4124796a11db677aea90c038727da46f4f in a clean owned worktree. No dirty canonical bytes, source files or unrelated branch history were copied.",
-        "Current main adds pull request #25, which closes issue #24 and resolves the paginated profile-status read defect. The repository has no open issues; open dependency pull request #23 does not overlap these tracking paths. SANTA-002 remains proposed because the source fix does not prove effective Monitor-profile delivery on the test Mac.",
-        "Items SANTA-002, SANTA-003, SANTA-004, SANTA-005, SANTA-006 remain proposed because their existing acceptance gates are not satisfied by the current source changes alone.",
+        "At the 2026-10-04 review, main included pull request #25, which closed issue #24 and resolved the paginated profile-status read defect. The repository had no open issues. Open dependency pull request #23 did not overlap these tracking paths. SANTA-002 remained proposed because the source fix did not prove effective Monitor-profile delivery on the test Mac.",
+        "At that review, SANTA-002, SANTA-003, SANTA-004, SANTA-005 and SANTA-006 remained proposed because the source changes alone did not satisfy their acceptance gates.",
         "Exact current-source offline validation generated a mutation-free what-if plan, validated five MONITOR profiles and package/cleanup fixtures, passed 39/39 Pester tests, and left committed generated profiles unchanged. No package upload, assignment, Graph/Azure mutation or real-Mac endpoint operation occurred."
       ],
       "blocker": null,
@@ -52,7 +52,7 @@
       "title": "Close the Monitor-mode macOS profile-delivery evidence gate",
       "kind": "verification",
       "priority": "P1",
-      "status": "proposed",
+      "status": "done",
       "wave": 2,
       "problem": "Package/local health and portal assignment status do not establish effective profile receipt on the test Mac.",
       "scope": [
@@ -77,7 +77,13 @@
         "README.md",
         "AGENTS.md"
       ],
-      "evidence": [],
+      "evidence": [
+        "2026-12-27 authorized one-Mac Monitor pilot. The Mac serial matched the exact Intune enrollment. The current group-scoped collector returned five compliant rows with assignmentProven and deliveryReadiness both true.",
+        "All five Microsoft Graph v1.0 profiles were version 1. Their decoded payloads matched the deployment XML after trimming only trailing CR and LF characters. Modification times matched the collector report.",
+        "On the Mac, system_profiler SPConfigurationProfileDataType showed matching payload identifiers and UUIDs for all five payloads. All ten expected settings matched after normalizing OpenStep representations, including PPPC and background service management. Managed preferences matched exactly across four keys, including all seven static rules.",
+        "santad and santactl matched Santa 2026.8 build 244. Santa was running in Monitor mode with the system extension active. An earlier doctor check showed the expected disabled sync state.",
+        "Baseline receipt acceptance only. Changed-revision transitions and provider qualification remain open. The comparison does not establish byte-for-byte identity on the Mac or verify every OS permission grant."
+      ],
       "blocker": null
     },
     {
@@ -131,6 +137,7 @@
         "docs/",
         "scripts/Santa.Candidates.psm1",
         "scripts/New-SantaRuleCandidate.ps1",
+        "scripts/Test-SantaRuleCandidate.ps1",
         "schemas/candidate-1.1.schema.json",
         "tests/"
       ],
@@ -152,6 +159,7 @@
         "README.md",
         "docs/candidate-drafts.md",
         "scripts/New-SantaRuleCandidate.ps1",
+        "scripts/Test-SantaRuleCandidate.ps1",
         "scripts/Santa.Candidates.psm1",
         "schemas/event.schema.json",
         "schemas/candidate-1.1.schema.json",
@@ -160,7 +168,10 @@
       "evidence": [
         "Source implementation adds a local-only deterministic 1.1 draft generator with an explicit binary policy, bounded normalized input, evidence/identity/output digests, review expiry, aggregate-only output and unperformed-counterfactual null. The existing 1.0 candidate/rule contracts remain unchanged. docs/candidate-drafts.md defines evidence, approval, conflict, publication and rollback boundaries.",
         "Partial progress only: normalization/provenance, performed counterfactuals against effective rules, bound human approval, optional GitHub/Azure DevOps transports, authorized publisher and real endpoint/rollback/Monitor-to-Lockdown gates remain open. A generated draft is not approval, rule delivery, effective enforcement or a live rule expiry mechanism.",
-        "PowerShell 7.6.6/Pester 6.2.0 required offline validation passed all 111 repository tests (14 candidate cases), with zero parser/analyzer findings. Independent review recomputed all three digest stages and exact output bytes outside the production implementation. Existing generated Monitor profiles, package and 1.0 contracts remain unchanged; no service, Graph, assignment, rule publication or endpoint operation occurred."
+        "PowerShell 7.6.6/Pester 6.2.0 required offline validation passed all 111 repository tests (14 candidate cases), with zero parser/analyzer findings. Independent review recomputed all three digest stages and exact output bytes outside the production implementation. Existing generated Monitor profiles, package and 1.0 contracts remain unchanged; no service, Graph, assignment, rule publication or endpoint operation occurred.",
+        "PR #345 merged as 94644865430ee5fc941acc7fb643b4918edea1be from reviewed head 801cb746d698e90f8c86401395aa964f92794ffb. Test-SantaRuleCandidate.ps1 checks internal consistency by default. With -EvidencePath it rebuilds the 1.1 draft in memory from private normalized events using the recorded policy, evaluation time and review expiry. Only a byte-for-byte match, including the evidence digest, observation times and counts, returns evidenceMatched = true. A mismatch throws.",
+        "Replay proves only that the selected event projection reproduces the draft. Reviewers must still verify raw evidence provenance and normalization, check current expiry, resolve conflicts and run a counterfactual against the exact effective rules and configuration. Human approval must bind the reviewed commit, exact draft, evidence, policy, provider configuration and one-device target.",
+        "Publication requires separate authorization and an expiry recheck. Optional GitHub or Azure DevOps transport grants no publish authority. Server acceptance, actual client application and rollback of the owned rule on the pilot Mac each need separate proof. The pilot remains in Monitor pending independent Lockdown approval."
       ],
       "blocker": null,
       "claim": {
@@ -293,7 +304,9 @@
         "AGENTS.md",
         "package/santa.lock.json"
       ],
-      "evidence": [],
+      "evidence": [
+        "docs/backend-status.md records one restricted HTTPS VM trial with native Monitor sync, a synthetic rule decision and observed rollback. The trial was retired; provider switching, failure handling, rotation and recovery remain open."
+      ],
       "blocker": null
     },
     {
@@ -301,7 +314,7 @@
       "title": "Spike self-hosted Azure public sync architecture and protocol security",
       "kind": "discovery",
       "priority": "P2",
-      "status": "in-progress",
+      "status": "done",
       "wave": 3,
       "problem": "The operator selected self-hosted Azure, but server implementation, identity binding, cost and native compatibility remain unqualified.",
       "scope": [
@@ -334,15 +347,10 @@
       "evidence": [
         "2026-10-19 reconciled main and all open drafts; reuse exact reviewed PR #31 4b837cd9447fcf231706b72005545bbe4092f25d and #32 receipt. #36 retains profile planning; #33 retains native and selected-provider qualification.",
         "Original loopback-only public-v1 subset models bounded synthetic authentication, compressed JSON, replay handling, immutable paging and empty/rollback refusal. This is not a production server, native Santa test, permission grant or deployment.",
-        "Offline template validation passed on PowerShell 7.6.6/Pester 6.2.0 with 112/112 repository tests, including the registered 20-case local HTTP harness. Canonical permission schema and backlog rendering checks passed; generated baseline profiles remain unchanged. Native/Azure qualification, deployment and publication are not authorized or completed."
+        "Offline template validation passed on PowerShell 7.6.6/Pester 6.2.0 with 112/112 repository tests, including the registered 20-case local HTTP harness. Canonical permission schema and backlog rendering checks passed; generated baseline profiles remain unchanged. Native/Azure qualification, deployment and publication are not authorized or completed.",
+        "2026-12-11 verified the merged offline architecture decision and reran all 20 synthetic local HTTP cases at f4b3a5644efdc30f57fd7ab85669cee88df0a68b. Maintained-server, Container Apps and real-Mac qualification remain separate."
       ],
-      "blocker": null,
-      "claim": {
-        "owner": "codex-santa-backend-coordinator",
-        "worktree": "E:/azd-santa-worktrees/durable-spike-20261022",
-        "baseRevision": "7b396fd4f8eda7b970d7294b525d8cfcd2c627cc",
-        "startedAt": "2026-11-06T19:28:04Z"
-      }
+      "blocker": null
     }
   ]
 }

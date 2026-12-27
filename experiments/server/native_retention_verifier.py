@@ -187,11 +187,13 @@ class Verifier:
         with ExitStack() as stack:
             folder, _ = blob.parent(self.path / 'offer.json', stack)
             offer = read_at(folder, 'offer.json', 4096)
-            self.check_offer(offer, require_current=False)
+            value, _ = self.check_offer(offer, require_current=False)
             blob.need(read_at(folder, 'intent.json', 4096) == blob.encoded({'offer_sha256': sha(offer), **self.binding}))
             try:
                 submitted = read_at(folder, 'submitted.json', 4096)
             except FileNotFoundError:
+                if int(time.time()) >= value['expires']:
+                    return {'state': 'offer-expired'}
                 return {'state': 'offered', 'offer': b64(offer)}
             blob.need(submitted == blob.encoded({'offer_sha256': sha(offer)}))
             try:

@@ -71,7 +71,7 @@ class Entra(SimpleTestCase):
     def setUp(self):
         self.factory = RequestFactory(HTTP_HOST=ORIGIN.removeprefix('https://'))
         self.session = Session()
-        username = policy._entra_identity(CONFIG)
+        username = f'entra-{TENANT}-{OPERATOR}'
         self.user = SimpleNamespace(pk=1, username=username, email=username + '@example.invalid',
                                     is_authenticated=True, is_active=True, is_superuser=True,
                                     is_remote=True, is_service_account=False, has_usable_password=lambda: False,
@@ -99,7 +99,7 @@ class Entra(SimpleTestCase):
     def token(self, flow, **changes):
         now = int(time.time())
         claims = dict(iss=CONFIG['issuer'], aud=CLIENT, tid=TENANT, oid=OPERATOR, sub='synthetic',
-                      ver='2.0', nonce=flow['nonce'], roles=[policy.OIDC_ROLE],
+                      ver='2.0', nonce=flow['nonce'], roles=['Santa.Operator'],
                       exp=now + 120, nbf=now - 1, iat=now - 1)
         claims.update(changes)
         return jwt.encode(claims, self.signer, algorithm='RS256', headers={'kid': 'fixture'})
@@ -175,12 +175,16 @@ class Entra(SimpleTestCase):
 
     @patch('requests.request')
     def test_wrong_nonce_tenant_identity_or_role(self, http):
-        flow = self.start()
-        for field, value in (('nonce', 'different'), ('tid', CLIENT), ('oid', CLIENT),
-                             ('roles', []), ('roles', policy.OIDC_ROLE)):
-            with self.subTest(field=field, value=value):
-                self.assertFalse(policy._entra_claims(CONFIG, self.exchange(http, flow, **{field: value}),
-                                                      flow['nonce']))
+        with patch.object(policy, '_cache_add', return_value=True), patch.object(policy, 'get_user_model') as model:
+            for field, value in (('nonce', 'different'), ('tid', CLIENT), ('oid', CLIENT),
+                                 ('roles', []), ('roles', ['Santa.Reader']), ('roles', 'Santa.Operator')):
+                with self.subTest(field=field, value=value):
+                    flow = self.start()
+                    http.side_effect = [MockContext(r) for r in self.response(flow, **{field: value})]
+                    request = self.request(policy.OIDC_CALLBACK, {'state': flow['state'], 'code': 'synthetic'})
+                    self.assertEqual(policy._entra_callback(request, CONFIG).status_code, 403)
+                    self.assertNotIn(policy.OIDC_PROOF, self.session)
+            model.assert_not_called()
 
     @patch.object(policy, '_cache_add', return_value=False)
     @patch.object(policy, '_entra_exchange')
@@ -226,6 +230,8 @@ class Entra(SimpleTestCase):
             request = self.request(policy.OIDC_CALLBACK, params)
             callback = middleware(request)
             self.assertEqual(callback.url, '/')
+            model.return_value.objects.get_or_create.assert_called_once_with(
+                username=self.user.username, defaults={'email': self.user.email, 'is_remote': True, 'is_superuser': True})
             self.assertEqual(request.get_full_path_info(), policy.OIDC_CALLBACK)
             self.assertNotEqual(user.password, persisted_password)
             self.assertEqual(self.session[HASH_SESSION_KEY], persisted_hash)

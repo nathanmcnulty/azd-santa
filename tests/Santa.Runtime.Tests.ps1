@@ -39,14 +39,14 @@ Describe 'Supported management and development baseline' {
         @($lock.components).Count | Should -Be 1
         $component = $lock.components[0]
         $component.id | Should -BeExactly 'deployment-validation'
-        $component.version | Should -BeExactly '2.0.0'
-        $component.sourceRevision | Should -BeExactly 'fbb521e468ed129f951e7e13ecf0134986fdbd75'
+        $component.version | Should -BeExactly '2.0.1'
+        $component.sourceRevision | Should -BeExactly '7a9acb61881b9be057f17e8c39d97ca9f68c0679'
         @($component.files).Count | Should -Be 3
         foreach ($file in $component.files) {
             (Get-FileHash -LiteralPath (Join-Path $script:root $file.target) -Algorithm SHA256).Hash.ToLowerInvariant() | Should -BeExactly $file.sha256
         }
         $manifest = Import-PowerShellDataFile (Join-Path $script:root 'scripts/vendor/Azd.DeploymentValidation/Azd.DeploymentValidation.psd1')
-        $manifest.ModuleVersion | Should -BeExactly '2.0.0'
+        $manifest.ModuleVersion | Should -BeExactly '2.0.1'
         $manifest.PowerShellVersion | Should -BeExactly '7.6'
     }
 }

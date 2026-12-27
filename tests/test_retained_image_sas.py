@@ -158,6 +158,29 @@ class ImageSasTests(unittest.TestCase):
                 for record in (self.root / (transfer.packet_sha256 + '-restore-input-' + permission)).iterdir():
                     self.assertNotIn('sig=', record.read_text())
 
+    def test_retention_gate_fences_image_and_restore_issuance_before_any_post(self):
+        self.protocol.context['user']['name'] = 'operator@example.com'
+        transfer = self.restore_transfer()
+        for kind in ('image', 'restore'):
+            for permission in ('c', 'r'):
+                with self.subTest(kind=kind, permission=permission):
+                    def drift(url, row):
+                        if '/blobServices/default?' in url:
+                            reads = sum(c[1] == url for c in self.protocol.calls)
+                            if reads == 4:
+                                row['properties']['containerDeleteRetentionPolicy']['days'] = 8
+
+                    self.protocol.calls.clear()
+                    self.protocol.graph_mutation = drift
+                    issuer = (self.issuer(permission) if kind == 'image' else
+                              RestoreInputSasIssuer(self.selection, transfer, permission,
+                                  cli=self.protocol.cli, transport=self.protocol.transport))
+                    with self.assertRaises(arm.ArmRejected):
+                        issuer.issue(self.root, apply=True)
+                    self.assertEqual(sum('/blobServices/default?' in c[1] for c in self.protocol.calls), 4)
+                    self.assertFalse(any(c[0] == 'POST' for c in self.protocol.calls))
+                    self.assertIsNone(issuer._token)
+
     def test_restore_issuance_rejects_changed_operator_before_post(self):
         transfer = self.restore_transfer()
         for _ in range(2):

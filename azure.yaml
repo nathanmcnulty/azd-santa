@@ -9,16 +9,16 @@ hooks:
       continueOnError: false
   postprovision:
     - shell: pwsh
-      run: ./scripts/Post-Provision.ps1
-      interactive: true
-      continueOnError: false
-    - shell: pwsh
       run: ./scripts/New-DeploymentPlan.ps1
       interactive: false
       continueOnError: false
     - shell: pwsh
       run: ./scripts/Test-SantaTemplate.ps1
       interactive: false
+      continueOnError: false
+    - shell: pwsh
+      run: ./scripts/Post-Provision.ps1
+      interactive: true
       continueOnError: false
 requiredVersions:
   azd: ">= 1.23.0"

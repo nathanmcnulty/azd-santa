@@ -34,6 +34,7 @@ Describe 'Optional private VM azd installation' {
             Mock Invoke-PrivateAzd { param($Arguments, $Json) if ($Json) { $script:values } }
             Mock Invoke-PrivateAzure { throw 'Unexpected Azure mutation.' }
             Mock Get-SantaPrivateVmDeploymentTarget { $script:target }
+            Mock Get-SantaHttpsEndpointFacts { throw 'Unexpected HTTPS discovery.' }
             Mock Complete-SantaBackendInstallation { [pscustomobject]@{ Path = 'synthetic-binding' } }
             Mock Start-Sleep {}
         }
@@ -78,6 +79,7 @@ Describe 'Optional private VM azd installation' {
             $script:values.Remove('SANTA_PRIVATE_BACKEND_INSTALL')
             Invoke-PrivateVmAzdHook postprovision
             $script:values.SANTA_PRIVATE_BACKEND_INSTALL = 'false'
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'false'
             Invoke-PrivateVmAzdHook postprovision
             $script:shutdownCalls.Count | Should -Be 2
             foreach ($call in $script:shutdownCalls) {
@@ -90,6 +92,7 @@ Describe 'Optional private VM azd installation' {
             }
             Should -Invoke Get-SantaPrivateVmDeploymentTarget -Times 2
             Should -Invoke Invoke-PrivateAzure -Times 2 -ParameterFilter { $Arguments[1] -eq 'auto-shutdown' }
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 0
             Should -Invoke Send-PrivateInstallCommand -Times 0
             Should -Invoke Complete-SantaBackendInstallation -Times 0
         }
@@ -178,10 +181,72 @@ Describe 'Optional private VM azd installation' {
             (Get-PrivateVmHeldHttpsReadiness -EnvironmentName synthetic).acme_empty | Should -BeTrue
             Should -Invoke Invoke-PrivateAzure -Times 1 -Exactly
         }
-        It 'rejects ambiguous origin opt-in before shutdown or installation' -ForEach @(@{value='https://evil.invalid'},@{value=$true}) {
-            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = $value
-            { Invoke-PrivateVmAzdHook postprovision } | Should -Throw '*must be true or false*'
+        It 'rejects invalid <flag> input <label> in either phase before writes or target selection' -ForEach @(
+            @{ Flag = 'SANTA_PRIVATE_BACKEND_INSTALL'; Value = 'True'; Label = 'uppercase' },
+            @{ Flag = 'SANTA_PRIVATE_BACKEND_INSTALL'; Value = $true; Label = 'boolean' },
+            @{ Flag = 'SANTA_PRIVATE_HTTPS_ORIGIN'; Value = 'https://example.invalid'; Label = 'URL' },
+            @{ Flag = 'SANTA_PRIVATE_HTTPS_ORIGIN'; Value = $true; Label = 'boolean' }
+        ) {
+            $script:values[$Flag] = $Value
+            Mock New-ProvisioningPublicKey { 'ssh-rsa AAAA azd-private-provisioning-only' }
+            foreach ($phase in @('preprovision', 'postprovision')) {
+                { Invoke-PrivateVmAzdHook $phase } | Should -Throw "*$Flag must be true or false*"
+            }
+            Should -Invoke New-ProvisioningPublicKey -Times 0 -Exactly
+            @(Get-ChildItem -LiteralPath $script:privateDirectory -Force).Count | Should -Be 0
+            Should -Invoke Invoke-PrivateAzd -Times 0 -Exactly -ParameterFilter { $Arguments[1] -eq 'set' }
+            Should -Invoke Get-SantaPrivateVmDeploymentTarget -Times 0 -Exactly
             Should -Invoke Invoke-PrivateAzure -Times 0 -Exactly
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 0 -Exactly
+        }
+        It 'rejects fresh HTTPS without backend opt-in even when a public key override already exists' {
+            $script:values.Remove('SANTA_PRIVATE_BACKEND_INSTALL')
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            $script:values.SANTA_VM_SSH_PUBLIC_KEY = 'user-supplied-public-key'
+            foreach ($phase in @('preprovision', 'postprovision')) {
+                { Invoke-PrivateVmAzdHook $phase } | Should -Throw '*requires SANTA_PRIVATE_BACKEND_INSTALL=true*'
+            }
+            @(Get-ChildItem -LiteralPath $script:privateDirectory -Force).Count | Should -Be 0
+            Should -Invoke Invoke-PrivateAzd -Times 0 -Exactly -ParameterFilter { $Arguments[1] -eq 'set' }
+            Should -Invoke Get-SantaPrivateVmDeploymentTarget -Times 0 -Exactly
+            Should -Invoke Invoke-PrivateAzure -Times 0 -Exactly
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 0 -Exactly
+        }
+        It 'schedules shutdown on the selected VM before a failed HTTPS discovery' {
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            $script:shutdownScheduled = $false
+            Mock Invoke-PrivateAzure {
+                $Arguments[0..8] -join ' ' | Should -BeExactly "vm auto-shutdown --subscription $($script:target.SubscriptionId) --resource-group $($script:target.ResourceGroup) --name $($script:target.VmName) --time"
+                $script:shutdownScheduled = $true
+                @{ status = 'Enabled' }
+            }
+            Mock Get-SantaHttpsEndpointFacts {
+                $script:shutdownScheduled | Should -BeTrue
+                throw 'Synthetic HTTPS discovery failure.'
+            }
+            Mock New-PrivateSourceBundle { throw 'Unexpected bundle creation.' }
+            { Invoke-PrivateVmAzdHook postprovision } | Should -Throw '*Synthetic HTTPS discovery failure*'
+            Should -Invoke Invoke-PrivateAzure -Times 1 -Exactly
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 1 -Exactly -ParameterFilter { $WaitForProvisioning }
+            Should -Invoke New-PrivateSourceBundle -Times 0 -Exactly
+            Should -Invoke Complete-SantaBackendInstallation -Times 0 -Exactly
+        }
+        It 'stops before HTTPS discovery and installation when shutdown scheduling fails' {
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            Mock Invoke-PrivateAzure { throw 'Synthetic shutdown scheduling failure.' }
+            Mock New-PrivateSourceBundle { throw 'Unexpected bundle creation.' }
+            { Invoke-PrivateVmAzdHook postprovision } | Should -Throw '*Synthetic shutdown scheduling failure*'
+            Should -Invoke Invoke-PrivateAzure -Times 1 -Exactly -ParameterFilter { $Arguments[1] -eq 'auto-shutdown' }
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 0 -Exactly
+            Should -Invoke New-PrivateSourceBundle -Times 0 -Exactly
+            Should -Invoke Complete-SantaBackendInstallation -Times 0 -Exactly
+        }
+        It 'rejects a stale VM instance output before shutdown or HTTPS discovery' {
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            $script:values.SANTA_VM_INSTANCE_ID = '44444444-4444-4444-8444-444444444444'
+            { Invoke-PrivateVmAzdHook postprovision } | Should -Throw '*provisioned VM outputs missing/mismatched*'
+            Should -Invoke Invoke-PrivateAzure -Times 0 -Exactly
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 0 -Exactly
             Should -Invoke Complete-SantaBackendInstallation -Times 0 -Exactly
         }
         It 'keeps maximum chunk commands below the packet bound and requires their exact receipt' {
@@ -214,13 +279,16 @@ Describe 'Optional private VM azd installation' {
         }
         It 'rejects a missing, malformed or differently scoped deployment before any write' -ForEach @(
             @{ Id = '' }, @{ Id = '/selected/deployment' },
+            @{ Id = @('/subscriptions/11111111-1111-4111-8111-111111111111/providers/Microsoft.Resources/deployments/private-test') },
             @{ Id = '/subscriptions/99999999-9999-4999-8999-999999999999/providers/Microsoft.Resources/deployments/private-test' },
             @{ Id = '/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/other/providers/Microsoft.Resources/deployments/private-test' }
         ) {
             $script:values.SANTA_VM_DEPLOYMENT_ID = $Id
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
             Mock Send-PrivateInstallCommand { throw 'Unexpected delivery.' }
             { Invoke-PrivateVmAzdHook postprovision } | Should -Throw '*canonical deployment*'
             Should -Invoke Invoke-PrivateAzure -Times 0
+            Should -Invoke Get-SantaHttpsEndpointFacts -Times 0
             Should -Invoke Send-PrivateInstallCommand -Times 0
             Should -Invoke Complete-SantaBackendInstallation -Times 0
             Should -Invoke Invoke-PrivateAzd -Times 0 -ParameterFilter { $Arguments[0] -eq 'env' -and $Arguments[1] -eq 'set' }

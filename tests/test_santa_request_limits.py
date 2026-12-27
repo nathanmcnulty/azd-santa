@@ -91,11 +91,17 @@ class Decoder(unittest.TestCase):
                 self.rejects(raw)
 
     def test_event_budget_counts_all_protocol_collections_together(self):
-        data = {name: [{}] for name in limits.EVENT_COLLECTIONS}
-        small = limits.Limits(events=len(data))
-        self.assertEqual(limits.decode_bytes(json.dumps(data).encode(), limits=small), data)
-        data['events'].append({})
-        self.rejects(json.dumps(data).encode(), status=413, limits=small)
+        data = {
+            'events': [{}],
+            'file_access_events': [{}],
+            'audit_events': [{}],
+            'network_mount_events': [{}],
+            'network_flow_events': [{}],
+            'usb_mount_events': [{}],
+        }
+        raw = json.dumps(data).encode()
+        self.assertEqual(limits.decode_bytes(raw, limits=limits.Limits(events=6)), data)
+        self.rejects(raw, status=413, limits=limits.Limits(events=5))
         for value in ({}, None, [None], [3]):
             self.rejects(json.dumps({'events': value}).encode())
         self.assertEqual(limits.decode_bytes(json.dumps({'events': [{}] * 100}).encode())['events'], [{}] * 100)

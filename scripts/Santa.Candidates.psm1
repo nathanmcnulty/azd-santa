@@ -91,6 +91,25 @@ function Resolve-SantaCandidatePath {
     $full
 }
 
+function Read-SantaCandidateInput {
+    param([string]$inputFile)
+
+    # On Unix, File.Exists also accepts special files such as FIFOs.
+    if (-not $IsWindows) {
+        & /bin/test -f $inputFile
+        if ($LASTEXITCODE -ne 0) { throw 'Input must be a regular non-reparse file.' }
+    }
+    $stream = [IO.File]::Open($inputFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -gt 1MB) { throw 'Input exceeds the 1 MiB limit.' }
+        $bytes = [byte[]]::new([int]$length)
+        $stream.ReadExactly($bytes, 0, $bytes.Length)
+        if ($stream.ReadByte() -ne -1) { throw 'Input changed while being read.' }
+    } finally { $stream.Dispose() }
+    return ,$bytes
+}
+
 function New-SantaRuleCandidate {
     <#
     .SYNOPSIS
@@ -109,17 +128,33 @@ function New-SantaRuleCandidate {
         [Parameter(Mandatory)][datetimeoffset]$ReviewExpiresAt,
         [Parameter(Mandatory)][string]$OutputPath
     )
-    if ($ReviewExpiresAt -le $EvaluationTime -or ($ReviewExpiresAt - $EvaluationTime).TotalDays -gt 30) {
+    $outputFile = Resolve-SantaCandidatePath $OutputPath -NewFile
+    $draft = New-SantaCandidateDraft $InputPath $Policy $EvaluationTime $ReviewExpiresAt
+    $outputBytes = $draft.bytes
+    if ($PSCmdlet.ShouldProcess($outputFile, 'Create offline Santa draft (no rule publication)')) {
+        $output = [IO.File]::Open($outputFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $output.Write($outputBytes, 0, $outputBytes.Length) } finally { $output.Dispose() }
+    }
+    [pscustomobject]@{ candidateId = $draft.candidateId; outputDigest = $draft.outputDigest; eventCount = $draft.eventCount; outputPath = $outputFile; whatIf = [bool]$WhatIfPreference }
+}
+
+function Assert-SantaReviewWindow {
+    param([datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt)
+
+    if ($ReviewExpiresAt -le $EvaluationTime -or ($ReviewExpiresAt - $EvaluationTime) -gt [timespan]::FromDays(30)) {
         throw 'ReviewExpiresAt must be after EvaluationTime and within 30 days.'
     }
+}
+
+function New-SantaCandidateDraft {
+    param(
+        [string]$InputPath, [string]$Policy, [datetimeoffset]$EvaluationTime, [datetimeoffset]$ReviewExpiresAt,
+        [Collections.Generic.HashSet[string]]$RawDigests, [switch]$ForReview
+    )
+
+    Assert-SantaReviewWindow $EvaluationTime $ReviewExpiresAt
     $inputFile = Resolve-SantaCandidatePath $InputPath
-    $outputFile = Resolve-SantaCandidatePath $OutputPath -NewFile
-    $stream = [IO.File]::Open($inputFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        if ($stream.Length -gt 1MB) { throw 'Input exceeds the 1 MiB limit.' }
-        $bytes = [byte[]]::new([int]$stream.Length)
-        $stream.ReadExactly($bytes, 0, $bytes.Length)
-    } finally { $stream.Dispose() }
+    $bytes = Read-SantaCandidateInput $inputFile
     $null = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
     $options = [System.Text.Json.JsonDocumentOptions]::new(); $options.MaxDepth = 32
     $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes), $options)
@@ -155,6 +190,7 @@ function New-SantaRuleCandidate {
         $item = $events[$id]; $normalizedEvent = $item.event
         if ($null -ne $binary -and $binary -cne $normalizedEvent.binary.sha256) { throw 'Events must select exactly one binary SHA-256.' }
         $binary = $normalizedEvent.binary.sha256
+        if ($null -ne $RawDigests) { $null = $RawDigests.Add($normalizedEvent.rawEvidence.sha256) }
         $null = $devices.Add($normalizedEvent.device.pseudonymousId)
         if ($item.observed -lt $first) { $first = $item.observed }
         if ($item.observed -gt $last) { $last = $item.observed }
@@ -175,12 +211,146 @@ function New-SantaRuleCandidate {
     }
     $candidate.Insert(1, 'candidateId', 'candidate-' + (Get-SantaDigest (ConvertTo-SantaJsonByteArray $candidate) 'santa/candidate/1.1'))
     $candidate.Add('outputDigest', (Get-SantaDigest (ConvertTo-SantaJsonByteArray $candidate)))
-    $outputBytes = ConvertTo-SantaJsonByteArray $candidate
-    if ($PSCmdlet.ShouldProcess($outputFile, 'Create offline Santa draft (no rule publication)')) {
-        $output = [IO.File]::Open($outputFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        try { $output.Write($outputBytes, 0, $outputBytes.Length) } finally { $output.Dispose() }
+    [pscustomobject]@{
+        bytes = ConvertTo-SantaJsonByteArray $candidate
+        normalizedFileSha256 = if ($ForReview) { Get-SantaDigest $bytes }
+        candidateId = $candidate.candidateId
+        outputDigest = $candidate.outputDigest
+        eventCount = $ids.Length
     }
-    [pscustomobject]@{ candidateId = $candidate.candidateId; outputDigest = $candidate.outputDigest; eventCount = $ids.Length; outputPath = $outputFile; whatIf = [bool]$WhatIfPreference }
 }
 
-Export-ModuleMember -Function New-SantaRuleCandidate
+function ConvertTo-SantaCandidateFieldOrder {
+    param([Collections.IDictionary]$Value, [Collections.IDictionary]$Schema)
+
+    # The 1.1 contract lists fields in wire order, including nested objects.
+    $ordered = [ordered]@{}
+    foreach ($name in $Schema.required) {
+        $field = $Value[$name]
+        if ($field -is [Collections.IDictionary]) {
+            $field = ConvertTo-SantaCandidateFieldOrder $field $Schema.properties[$name]
+        }
+        $ordered.Add($name, $field)
+    }
+    $ordered
+}
+
+function Test-SantaRuleCandidate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$InputPath,
+        [ValidateNotNullOrEmpty()][string]$EvidencePath,
+        [switch]$ForReview,
+        [ValidateNotNullOrEmpty()][string[]]$RawEvidencePath
+    )
+
+    $remaining = $null
+    if ($PSBoundParameters.ContainsKey('RawEvidencePath')) {
+        if (-not $EvidencePath) { throw 'RawEvidencePath requires EvidencePath.' }
+        $remaining = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    }
+    if ($ForReview -and -not $EvidencePath) { throw 'ForReview requires EvidencePath.' }
+    $inputFile = Resolve-SantaCandidatePath $InputPath
+    $bytes = Read-SantaCandidateInput $inputFile
+
+    $utf8 = [Text.UTF8Encoding]::new($false, $true)
+    $json = $utf8.GetString($bytes)
+    $options = [System.Text.Json.JsonDocumentOptions]::new()
+    $options.MaxDepth = 32
+    $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes), $options)
+    try {
+        # Reuse duplicate-key detection before schema validation or conversion.
+        $null = [AzdSanta.CandidateJson]::Canonical($document.RootElement)
+    } finally { $document.Dispose() }
+
+    $schema = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../schemas/candidate-1.1.schema.json') -Raw
+    if (-not (Test-Json -Json $json -Schema $schema -ErrorAction SilentlyContinue)) {
+        throw 'Candidate does not satisfy candidate-1.1.schema.json.'
+    }
+    $candidate = ConvertFrom-Json -InputObject $json -AsHashtable -DateKind String -Depth 32
+    # A schema regex ending in $ can also match before a trailing newline.
+    if ($candidate.evidenceDigest.Length -ne 64 -or $candidate.proposedRule.identifier.Length -ne 64) {
+        throw 'Candidate evidenceDigest and rule identifier must be exactly 64 characters.'
+    }
+    $timestamps = foreach ($timestamp in @($candidate.evaluationTime, $candidate.reviewExpiresAt,
+            $candidate.observation.firstSeen, $candidate.observation.lastSeen)) {
+        $parsed = [datetimeoffset]::MinValue
+        if (-not [datetimeoffset]::TryParseExact($timestamp, "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) {
+            throw 'Candidate timestamps must use canonical UTC encoding.'
+        }
+        $parsed
+    }
+    $evaluation, $expiry, $first, $last = $timestamps
+    Assert-SantaReviewWindow $evaluation $expiry
+    $observation = $candidate.observation
+    if ($first -gt $last -or $last -gt $evaluation -or
+        ($observation.eventCount -eq 1 -and $first -ne $last)) {
+        throw 'Candidate observation times are inconsistent.'
+    }
+    if ($observation.eventCount -gt 256 -or $observation.deviceCount -gt $observation.eventCount) {
+        throw 'Candidate observation counts are inconsistent.'
+    }
+
+    $canonical = ConvertTo-SantaCandidateFieldOrder $candidate (ConvertFrom-Json -InputObject $schema -AsHashtable)
+    $encoded = $utf8.GetString((ConvertTo-SantaJsonByteArray $canonical))
+    if (-not [string]::Equals($json, $encoded, [StringComparison]::Ordinal)) {
+        throw 'Candidate bytes do not match the canonical 1.1 encoding.'
+    }
+
+    $canonical.Remove('outputDigest')
+    $canonical.Remove('candidateId')
+    $candidateId = 'candidate-' + (Get-SantaDigest (ConvertTo-SantaJsonByteArray $canonical) 'santa/candidate/1.1')
+    if (-not [string]::Equals($candidateId, $candidate.candidateId, [StringComparison]::Ordinal)) {
+        throw 'Candidate candidateId does not match the recomputed identity.'
+    }
+
+    $canonical.Insert(1, 'candidateId', $candidateId)
+    $outputDigest = Get-SantaDigest (ConvertTo-SantaJsonByteArray $canonical)
+    if (-not [string]::Equals($outputDigest, $candidate.outputDigest, [StringComparison]::Ordinal)) {
+        throw 'Candidate outputDigest does not match the recomputed digest.'
+    }
+
+    $result = [ordered]@{ candidateId = $candidateId; outputDigest = $outputDigest }
+    if ($PSBoundParameters.ContainsKey('EvidencePath')) {
+        $draft = New-SantaCandidateDraft -InputPath $EvidencePath -Policy $candidate.proposedRule.policy `
+            -EvaluationTime $evaluation -ReviewExpiresAt $expiry -RawDigests $remaining -ForReview:$ForReview
+        if (-not [Linq.Enumerable]::SequenceEqual[byte]($bytes, $draft.bytes)) {
+            throw 'Candidate bytes do not match the supplied evidence.'
+        }
+        $result.evidenceMatched = $true
+        if ($null -ne $remaining) {
+            $mismatch = 'Raw evidence files must match the distinct event digests exactly.'
+            if ($RawEvidencePath.Count -ne $remaining.Count) { throw $mismatch }
+            foreach ($path in $RawEvidencePath) {
+                try {
+                    $digest = Get-SantaDigest (Read-SantaCandidateInput (Resolve-SantaCandidatePath $path))
+                } catch {
+                    throw 'Cannot read raw evidence. Supply regular local files up to 1 MiB each.'
+                }
+                if (-not $remaining.Remove($digest)) { throw $mismatch }
+            }
+            $result.rawEvidenceMatched = $true
+        }
+    }
+    if ($ForReview) {
+        $now = Get-Date -AsUTC
+        if ($now -lt $evaluation.UtcDateTime -or $now -ge $expiry.UtcDateTime) {
+            throw 'Current UTC time is outside the candidate review window.'
+        }
+        $result.candidateFileSha256 = Get-SantaDigest $bytes
+        $result.normalizedFileSha256 = $draft.normalizedFileSha256
+        $result.policy = $candidate.proposedRule.policy
+        $result.binarySha256 = $candidate.proposedRule.identifier
+        $result.evidenceDigest = $candidate.evidenceDigest
+        $result.eventCount = $observation.eventCount
+        $result.deviceCount = $observation.deviceCount
+        $result.firstSeen = $observation.firstSeen
+        $result.lastSeen = $observation.lastSeen
+        $result.reviewExpiresAt = $candidate.reviewExpiresAt
+        $result.riskFlags = $candidate.riskFlags
+    }
+    [pscustomobject]$result
+}
+
+Export-ModuleMember -Function New-SantaRuleCandidate, Test-SantaRuleCandidate

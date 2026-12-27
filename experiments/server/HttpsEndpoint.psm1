@@ -59,8 +59,20 @@ function Invoke-SantaEndpointProcess {
     }
 }
 
+function ConvertFrom-SantaEndpointJson([string]$Text,[switch]$PreserveDateStrings) {
+    # Check the JSON still present at this boundary before PowerShell can collapse keys.
+    $options=[System.Text.Json.JsonDocumentOptions]::new()
+    $options.MaxDepth=48
+    $options.AllowDuplicateProperties=$false
+    [System.Text.Json.JsonDocument]::Parse($Text,$options).Dispose()
+    $dateOptions=@{}
+    if($PreserveDateStrings) { $dateOptions.DateKind='String' }
+    $value=ConvertFrom-Json @dateOptions -InputObject $Text -Depth 48 -AsHashtable -NoEnumerate -ErrorAction Stop
+    return ,$value
+}
+
 function Invoke-SantaEndpointAzJson {
-    param([string[]]$Arguments,[ValidateRange(1,300)][int]$TimeoutSeconds=30,[switch]$AllowEmpty)
+    param([string[]]$Arguments,[ValidateRange(1,300)][int]$TimeoutSeconds=30,[switch]$AllowEmpty,[switch]$PreserveDateStrings)
     try {
         $az=@(Get-Command az -CommandType Application -ErrorAction Stop)[0].Source
         $args=@($Arguments)+@('--only-show-errors','-o','json')
@@ -80,7 +92,7 @@ function Invoke-SantaEndpointAzJson {
             if($AllowEmpty) { return }
             throw 'A complete JSON reply is required.'
         }
-        $value=ConvertFrom-Json -InputObject $text -Depth 48 -AsHashtable -NoEnumerate -ErrorAction Stop
+        $value=ConvertFrom-SantaEndpointJson $text -PreserveDateStrings:$PreserveDateStrings
         return ,$value
     } catch { throw 'Selected cached ARM operation failed or is unknown; no authentication fallback or automatic retry.' }
 }

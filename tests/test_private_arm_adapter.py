@@ -369,6 +369,46 @@ class CachedArmTests(unittest.TestCase):
                 adapter.initialize(live=True)
             self.assertEqual(len([c for c in self.protocol.calls if c[0] == 'POST']), 1)
 
+    def test_retention_rejection_on_initialize_and_fresh_mint_for_both_roles(self):
+        for permission in ('c', 'r'):
+            for initialized in (False, True):
+                with self.subTest(permission=permission, initialized=initialized):
+                    self.protocol = Protocol()
+                    adapter = self.adapter(permission)
+                    if initialized:
+                        adapter.initialize(live=True)
+
+                    def drift(url, row):
+                        if '/blobServices/default?' in url:
+                            row['properties']['isVersioningEnabled'] = False
+
+                    self.protocol.graph_mutation = drift
+                    if initialized:
+                        with self.assertRaises(retention.RetentionRejected):
+                            adapter.mint(apply=True)
+                    else:
+                        with self.assertRaises(arm.ArmRejected):
+                            adapter.initialize(live=True)
+                    self.assertFalse(any(method == 'POST' for method, _, _ in self.protocol.calls))
+
+    def test_fresh_mint_rejects_non_ascii_service_identity_before_post(self):
+        for permission in ('c', 'r'):
+            with self.subTest(permission=permission):
+                self.protocol = Protocol()
+                adapter = self.adapter(permission)
+                adapter.initialize(live=True)
+                self.protocol.calls.clear()
+
+                def malformed_service_identity(url, row):
+                    if '/blobServices/default?' in url:
+                        row['id'] = row['id'].replace('/subscriptions/', '/\u017fubscriptions/')
+
+                self.protocol.graph_mutation = malformed_service_identity
+                with self.assertRaises(retention.RetentionRejected):
+                    adapter.mint(apply=True)
+                self.assertTrue(any('/blobServices/default?' in url for _, url, _ in self.protocol.calls))
+                self.assertFalse(any(method == 'POST' for method, _, _ in self.protocol.calls))
+
     def test_pre_post_fresh_graph_failure_has_no_post(self):
         adapter = self.ready()
         self.protocol.graph_mutation = lambda url, row: row.update(etag=str(time.monotonic()))

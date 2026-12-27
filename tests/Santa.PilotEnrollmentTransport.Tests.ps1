@@ -44,6 +44,44 @@ Describe 'One bound recipient-sealed pilot profile export'{
     Synthetic-Envelope $SetupRequest $Enrollment
    }
   }
+  It 'reads only the saved device and refuses deployment drift before sending status' {
+   $null=Invoke-SantaPilotEnrollment @script:pilotArguments -Action Create
+   $script:pilotArguments.Remove('Serial')
+   $script:pilotArguments.Remove('HardwareUuid')
+   $original=[IO.File]::ReadAllText($script:output+'.intent.json')
+   Mock Send-PilotEnrollment {param($SetupRequest,$Enrollment,$Operation)
+    $Operation|Should -BeExactly 'status'
+    $Enrollment.serial|Should -BeExactly 'C02GF7BBQ6L4'
+    $program=New-PilotEnrollmentProgram $SetupRequest $Enrollment status
+    $bytes=[Text.Encoding]::UTF8.GetByteCount($program)
+    $bytes|Should -BeLessOrEqual 65536
+    @{scope='azd-santa-pilot-status-v1';context_sha256=(Pilot-Hash (Pilot-Json $Enrollment));session_active=$false;preflight_utc=$null;postflight_utc=$null}|ConvertTo-Json -Compress
+   }
+   (Invoke-SantaPilotEnrollment @script:pilotArguments -Action Status).State|Should -BeExactly 'NoCheckIn'
+   [IO.File]::ReadAllText($script:output+'.intent.json')|Should -BeExactly $original
+   $script:pilotArguments.Binding=@{}+$script:binding
+   $script:pilotArguments.Binding.ComposeSha256='c'*64
+   {Invoke-SantaPilotEnrollment @script:pilotArguments -Action Status}|Should -Throw '*Intent.NoCreateSubmitted*'
+   Should -Invoke Send-PilotEnrollment -Exactly -Times 1 -ParameterFilter {$Operation -ceq 'status'}
+  }
+  It 'prioritizes active sessions and validates observations before displaying them' {
+   $digest='a'*64
+   $row=@{scope='azd-santa-pilot-status-v1';context_sha256=$digest;session_active=$true;preflight_utc=$null;postflight_utc=$null}
+   (Read-PilotStatus ($row|ConvertTo-Json) $digest).State|Should -BeExactly Started
+   $row.preflight_utc='2026-01-01T00:00:00.000001Z'
+   $row.postflight_utc='2026-01-01T00:00:00.000002Z'
+   (Read-PilotStatus ($row|ConvertTo-Json) $digest).State|Should -BeExactly Started
+   $row.session_active=$false
+   $status=Read-PilotStatus ($row|ConvertTo-Json) $digest
+   $status.State|Should -BeExactly Completed
+   $status.PostflightUtc|Should -BeExactly $row.postflight_utc
+   $row.preflight_utc='2026-01-01T00:00:00.000003Z'
+   (Read-PilotStatus ($row|ConvertTo-Json) $digest).State|Should -BeExactly Started
+   {Read-PilotStatus ($row|ConvertTo-Json) ('b'*64)}|Should -Throw
+   {Read-PilotStatus (($row+@{secret='canary'})|ConvertTo-Json) $digest}|Should -Throw
+   $row.preflight_utc='canary'
+   {Read-PilotStatus ($row|ConvertTo-Json) $digest}|Should -Throw
+  }
   It 'defaults to no cloud, files, request key or enrollment attempt'{
    (Invoke-SantaPilotEnrollment @script:pilotArguments).cloudWrite|Should -BeFalse
    Should -Invoke Pilot-Read -Times 0;Should -Invoke Send-PilotEnrollment -Times 0

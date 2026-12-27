@@ -474,6 +474,15 @@ class EntraStartup(unittest.TestCase):
         self.assertEqual(calls[0].args[1][-3:], [self.selected[name] for name in service.APPS])
         self.assertFalse(any(call.args[1][3] in ('start', 'run') for call in calls))
 
+    def test_guard_pins_current_controller_and_rechecks_before_start(self):
+        self.assertEqual(service.sha(Path(service.__file__).read_bytes()), entra_runtime.CONTROLLER_SHA256)
+        self.runtime.check_entra()
+        (self.runtime.manifest_path.parent / 'conf/entra-secret').write_bytes(b'changed')
+        with patch.object(service.Runtime, 'start_ids') as start:
+            with self.assertRaisesRegex(ValueError, 'credential checksum'):
+                self.runtime.start_ids('start-apps', service.APPS)
+            start.assert_not_called()
+
     def test_matching_hash_with_world_readable_credential_blocks_start(self):
         self.metadata.st_mode = 0o100444
         self.assert_start_blocked('credential metadata')

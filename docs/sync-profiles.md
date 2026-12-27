@@ -27,7 +27,7 @@ restoring a profile alone is not proof of rule rollback.
 
 | Profile | Evidence available | Still required |
 | --- | --- | --- |
-| Deployment-only | Existing generated profiles, static validation and fixtures | The SANTA-002 real-Mac deployment/health gate |
+| Deployment-only | Generated profiles, static validation, fixtures and SANTA-002 baseline profile receipt on the one-Mac Monitor pilot | Revalidate profile receipt and endpoint health for changed deployments |
 | Workshop | Official managed service and current vendor setup documentation | Selected tenant/config revision, authentication, pinned-client compatibility and one-Mac wire/rule/rollback evidence |
 | Existing Zentral server | Documented configuration/enrollment/profile workflow | Exact installed server release/commit, supported feature intersection and the same one-Mac qualification |
 | Selected self-hosted Zentral on Azure VM | Private real-server protocol, operator, restricted database and reboot qualification; see [database role evidence](database-role-separation.md) | Complete cold azd installation, trusted HTTPS/admission, backup/restore and one-Mac sync/rule/event acceptance |
@@ -51,6 +51,31 @@ event collection and rule scope before any assignment. Keep the baseline
 Endpoint Security, TCC, background-service and notification requirements. Do not
 add the Workshop network extension merely to enable sync. Configuration downloaded
 from a live tenant is credential-bearing material, not a repository fixture.
+
+Run a local inspection of a vendor-generated XML profile before planning
+the pilot. Pass the expected hostname from the approved Workshop tenant
+separately from the profile path.
+
+```powershell
+./scripts/Get-SantaWorkshopProfileInspection.ps1 `
+    -ExpectedTenantHost '<tenant>.workshop.cloud' `
+    -ProfilePath '<private-local-profile-path>'
+```
+
+The inspection checks the selected HTTPS `/santa` endpoint and refuses an
+explicit mode other than Monitor. It summarizes the bearer or certificate
+channel, the profile's transfer setting, and the number of additional
+settings without emitting their values. Review any additional settings
+against the effective Monitor baseline. For mTLS, review the managed
+certificate channel separately. Custom hosts or additional authentication
+headers need separate review. Keep vendor profiles in private storage and
+use a newly approved configuration if inspection finds a mismatch.
+
+A matching profile still requires a review of the tenant and pilot tag's
+effective mode, supported client version, credentials, and sync behavior.
+The inspector does not assign a profile, establish a protocol version, or
+extend the Zentral publisher to Workshop. Complete the existing one-Mac
+sync and rollback qualification before claiming telemetry works.
 
 ## Existing Zentral setup packet
 
@@ -113,7 +138,9 @@ ownership plan. Revoke only
 the exact enrollment/token/certificate selected for this pilot, after confirming
 it is not shared. Verify server rule/configuration rollback and effective client
 state independently; do not assume that disabling sync removes previously
-downloaded rules. Preserve SANTA-002 and the broader live gates until proven.
+downloaded rules. SANTA-002 confirmed only baseline profile receipt on the
+Monitor pilot Mac. Revision transitions, provider qualification and broader
+live checks remain open.
 
 ## Offline planning helper
 

@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from blob_retention import (Blob, Store, SelectedTarget, GUID, arm_selection,
+from blob_retention import (Blob, Store, SelectedTarget, GUID, BLOB_SERVICE_SUFFIX,
+                            STORAGE_ARM_API_VERSION, arm_selection,
                             encoded, need, resource_id, tags_by_key, unique)
 
 BOUND = 8 * 1024 * 1024
@@ -28,8 +29,10 @@ def plan(intent):
     group = sub + '/resourceGroups/' + intent['store_group']
     account = group + '/providers/Microsoft.Storage/storageAccounts/' + intent['store_name']
     targets = []
-    requests = {group: '2025-04-01', account: '2025-06-01',
-        account + '/blobServices/default/containers/native-captures': '2025-06-01'}
+    service = account + BLOB_SERVICE_SUFFIX
+    requests = {group: '2025-04-01', account: STORAGE_ARM_API_VERSION,
+        service: STORAGE_ARM_API_VERSION,
+        service + '/containers/native-captures': STORAGE_ARM_API_VERSION}
     for selection in (intent['source'], intent['verifier']):
         if selection is None:
             need(len(targets) == 1)

@@ -40,6 +40,29 @@ class VerifyCommandTests(unittest.TestCase):
         self.assertEqual(plan['target']['instance_id'], self.fixture.selected.verifier.instance_id)
         cli.assert_not_called()
 
+    def test_observe_reports_expired_offer_without_issuing(self):
+        operation = self.create(Mock(side_effect=AssertionError('unexpected CLI call')))
+        root = Path('/unused')
+        reply = {'state': 'offer-expired', 'batch_sha256': 'a' * 64, 'scope': command.verifier.SCOPE,
+                 'record_sha256': operation.job.binding['record_sha256']}
+        with patch.object(command, 'journal_root', return_value=root), \
+             patch.object(command, 'journal_read', return_value=operation.plan), \
+             patch.object(operation, '_read_target', return_value=operation.job.target), \
+             patch.object(operation, '_submit', side_effect=lambda *args, **kwargs: reply.copy()) as submit, \
+             patch.object(operation.job, 'issue') as issue, \
+             patch.object(operation, '_request_script', wraps=operation._request_script) as request_script:
+            self.assertEqual(operation.observe(root, operation.plan_sha256),
+                             {'state': 'offer-expired', 'scope': command.verifier.SCOPE,
+                              'plan_sha256': operation.plan_sha256})
+            self.assertEqual(request_script.call_args.args[0], {'action': 'observe'})
+            self.assertEqual(submit.call_count, 1)
+            issue.assert_not_called()
+            with self.assertRaises(command.blob.RetentionRejected):
+                operation._send({'action': 'offer'})
+            reply['offer'] = 'unexpected'
+            with self.assertRaises(command.blob.RetentionRejected):
+                operation.observe(root, operation.plan_sha256)
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux guest filesystem and shell')
     def test_completed_get_recovers_from_lost_response_through_observe(self):
         selected = self.fixture.selected

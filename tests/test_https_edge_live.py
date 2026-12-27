@@ -27,8 +27,7 @@ class ActualHeaders(unittest.TestCase):
         from cryptography.x509.oid import NameOID
         binary = Path(os.environ['SANTA_CADDY_EXE'])
         lock = json.loads(edge.candidate.LOCK.read_bytes())
-        expected = (lock['windowsAmd64Validation']['binarySha256'] if os.name == 'nt'
-                    else 'a563843e11cbce39c557bd429ebb787d56f49d51d9bbb3292cd9b36b37a60cdf')
+        expected = lock['windowsAmd64Validation' if os.name == 'nt' else 'linuxAmd64']['binarySha256']
         self.assertEqual(hashlib.sha256(binary.read_bytes()).hexdigest(), expected)
 
         calls = []

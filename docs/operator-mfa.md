@@ -61,12 +61,13 @@ password reset alone never resets MFA. Its later private acceptance is recorded
 in [operator recovery](operator-recovery.md). The customer `azd` bootstrap and
 private setup-link delivery flow remain separate implementation work.
 
-
 ## Entra operator onboarding
 
-The private community core can use a single-tenant Microsoft Entra web application
-for the selected HTTPS origin. Use the ShareMyLab tenant and a disposable user
-for rehearsal. The Entra app requires a **Web** redirect URI of
+Local MFA remains the default. The optional VM installer does not configure
+Entra through `azd`. This candidate requires separate fresh staging with a
+selected HTTPS origin and a single-tenant Microsoft Entra web application.
+Use a disposable user only in a separately approved lab rehearsal.
+The Entra app requires a **Web** redirect URI of
 `https://<selected-host>/accounts/entra/callback/`, a confidential client secret,
 and a user app role with value `Santa.Operator`. Require enterprise application
 assignment and assign that role to the selected user's object ID. The portal
@@ -114,8 +115,8 @@ The browser session expires at the earlier of token expiry and one hour.
 The portal's normal POST sign-out discards the Santa session. The next Entra
 sign-in requires a fresh sign-in prompt.
 
-Use that record name and address for the operator identity in the existing
-one-device enrollment command. The remote operator must sign in to the
+Use that record name and address as `-OperatorUsername` and `-OperatorEmail`
+for one-device enrollment and Status. The remote operator must sign in to the
 selected runtime before enrollment. The worker checks a short-lived record in
 the same guarded security store before it can create the Monitor enrollment.
 The existing deployment binding and encrypted recipient checks still apply.
@@ -141,6 +142,39 @@ synthetic rehearsal, use a disposable recovery recipient and deliver its
 passphrase through separate operator-controlled local storage. Keep the
 ciphertext, recipient material and passphrase out of test logs and source
 control.
+
+## Evidence for an optional Entra browser rehearsal
+
+See the [Entra operator sign-in roadmap](entra-operator-auth-roadmap.md) for the
+separate VM and Container Apps designs and their approval gates.
+
+For an authorized rehearsal of an Entra candidate, record the exact source SHA,
+runtime binding, selected HTTPS origin, UTC window and redacted case outcomes.
+Use the [fresh selected origin](fresh-https-origin.md) and the separate certificate
+and application windows described in the
+[Azure hostname qualification](azure-hostname-tls-qualification.md). Confirm
+ordinary browser trust, an exclusive tester route, independent expiry and
+cleanup access before opening the application window.
+
+- **Callback and session:** Observe the browser return to the exact registered
+  Web callback and record the app's acceptance and a correlated app-scoped
+  Entra sign-in event. In the same browser, load a protected Santa page and
+  confirm the expected operator identity and access. Verify that sign-out and
+  session expiry each require a new sign-in on the protected route.
+- **Tenant and role denial:** Use separate fresh browser sessions for a wrong
+  tenant and a tenant user without `Santa.Operator`. Record where each denial
+  occurs (Entra assignment or tenant policy, or Santa callback validation)
+  and verify that neither case can load the protected page. Record an upstream
+  denial as such when the request never reaches Santa.
+- **Cleanup:** Read back revocation of the disposable credential and assignment
+  and absence of owned directory objects, including deleted items where
+  applicable. Verify listener shutdown, restored deny-all ingress, absence of
+  owned disposable Azure resources, and removal of private browser fixtures
+  and rehearsal files. Keep expiry in force through terminal readback.
+
+Keep credential values, callback query strings, tokens, cookies and raw
+identity claims out of shared evidence. A held HTTPS response or a redirect to
+Entra proves only that stage. Record any case that did not complete as open.
 
 ## Actual private request acceptance, 2026-11-06
 

@@ -1,7 +1,11 @@
-# Backlog
+# Work tracking
 
-Use [the task list](docs/backlog.md) and its [canonical JSON](docs/backlog.json).
+Use [GitHub Issues](https://github.com/nathanmcnulty/azd-santa/issues) to track work.
 
-The Markdown view is generated. Edit the JSON, then regenerate the view using the reference tooling. Existing TODO, roadmap and execution files retain design and historical evidence; their remaining work is reconciled through this backlog.
+The [historical backlog assessment](docs/backlog.md) and its [JSON source](docs/backlog.json) record earlier pilot evidence and decisions.
 
-Before claiming work, read applicable instructions, check current source, active worktree owners and dependencies. `proposed` is an idea awaiting selection; `ready` is bounded local work. A backlog status never authorizes live deployment, tenant writes, delivery, publication, merges, cleanup or required-check changes.
+## Earlier issue decisions
+
+- **SANTA-002** — Close the Monitor-mode macOS profile-delivery evidence gate. [#33](https://github.com/nathanmcnulty/azd-santa/issues/33)
+- **SANTA-004** — Design deterministic Git-reviewed rule candidates. [#32](https://github.com/nathanmcnulty/azd-santa/issues/32)
+- **SANTA-007** — Qualify a selected sync provider on the one-device Monitor pilot. [#33](https://github.com/nathanmcnulty/azd-santa/issues/33)

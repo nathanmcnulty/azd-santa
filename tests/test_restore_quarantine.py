@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import tarfile
 import tempfile
@@ -246,13 +247,64 @@ class Quarantine(unittest.TestCase):
                 tempfile.TemporaryDirectory(dir=Path.home()) as recovery:
             private = Path(origin) / 'recipient.der'
             private.touch(mode=0o600)
-            private.write_bytes(self.key.private_bytes(serialization.Encoding.DER,
-                serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            original = self.key.private_bytes(serialization.Encoding.DER,
+                serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            private.write_bytes(original)
             exported = Path(origin) / 'recipient.encrypted.der'
+            write = os.write
+
+            def fail_staging_write(fd, data):
+                write(fd, data[:16])
+                self.assertFalse(os.path.lexists(exported))
+                raise OSError('synthetic staging write failure')
+
+            with patch.object(recipient_key.os, 'write', side_effect=fail_staging_write):
+                with self.assertRaisesRegex(OSError, 'synthetic staging write failure'):
+                    recipient_key.pack(private, exported, digest(self.public), password)
+            self.assertEqual(set(Path(origin).iterdir()), {private})
+            self.assertEqual(private.read_bytes(), original)
+
+            exported.touch(mode=0o600)
+            existing = b'existing synthetic recipient export'
+            exported.write_bytes(existing)
+            with self.assertRaises(FileExistsError):
+                recipient_key.pack(private, exported, digest(self.public), password)
+            self.assertEqual(exported.read_bytes(), existing)
+            self.assertEqual(set(Path(origin).iterdir()), {private, exported})
+            exported.unlink()
+
             report = recipient_key.pack(private, exported, digest(self.public), password)
             encrypted = exported.read_bytes()
+            self.assertEqual(private.read_bytes(), original)
+            self.assertEqual(set(Path(origin).iterdir()), {private, exported})
             self.assertEqual(report['encrypted_key_sha256'], digest(encrypted))
             self.assertEqual(exported.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(exported.stat().st_nlink, 1)
+
+            interrupted = Path(origin) / 'interrupted.der'
+            publish = recipient_key.publish
+
+            def kill_after_publication(parent, pending, name):
+                publish(parent, pending, name)
+                os.kill(os.getpid(), signal.SIGKILL)
+
+            child = os.fork()
+            if child == 0:
+                try:
+                    with patch.object(recipient_key, 'publish', side_effect=kill_after_publication):
+                        recipient_key.pack(private, interrupted, digest(self.public), password)
+                finally:
+                    os._exit(1)
+            _, status = os.waitpid(child, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
+            self.assertEqual(interrupted.stat().st_nlink, 1)
+            self.assertEqual(set(Path(origin).iterdir()), {private, exported, interrupted})
+            self.assertEqual(private.read_bytes(), original)
+            self.assertEqual(exported.read_bytes(), encrypted)
+            with patch.object(recipient_key, 'passphrase', return_value=password):
+                key = recipient_key.load(interrupted, digest(interrupted.read_bytes()))
+            self.assertEqual(recipient_key.fingerprint(key), digest(self.public))
+
             portable = Path(recovery) / exported.name
             portable.touch(mode=0o600)
             portable.write_bytes(encrypted)

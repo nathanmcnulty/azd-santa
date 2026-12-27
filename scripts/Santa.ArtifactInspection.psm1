@@ -44,8 +44,8 @@ function Assert-SantaInspectionComponent {
     $lock = Get-Content -LiteralPath (Join-Path $script:Root 'azd-components.lock.json') -Raw | ConvertFrom-Json
     $components = @($lock.components)
     if ($lock.manifestVersion -cne '1.0' -or $components.Count -ne 1 -or $components[0].id -cne 'deployment-validation' -or
-        $components[0].version -cne '2.0.0' -or $components[0].sourceRepository -cne 'https://github.com/nathanmcnulty/azd-reference' -or
-        $components[0].sourceRevision -cne 'fbb521e468ed129f951e7e13ecf0134986fdbd75') { throw 'ComponentContractMismatch' }
+        $components[0].version -cne '2.0.1' -or $components[0].sourceRepository -cne 'https://github.com/nathanmcnulty/azd-reference' -or
+        $components[0].sourceRevision -cne '7a9acb61881b9be057f17e8c39d97ca9f68c0679') { throw 'ComponentContractMismatch' }
     $targets = @('scripts/vendor/Azd.DeploymentValidation/Azd.DeploymentValidation.psd1',
         'scripts/vendor/Azd.DeploymentValidation/Azd.DeploymentValidation.psm1',
         'scripts/vendor/Azd.DeploymentValidation/deployment-validation.schema.json')
@@ -86,7 +86,11 @@ function Test-SantaInspectionDomain {
             if ([string]$state.collectedAt -cnotmatch '(?:Z|[+-]\d{2}:\d{2})$') { throw 'InvalidArtifact' }
             $time = [datetimeoffset]::Parse([string]$state.collectedAt, [Globalization.CultureInfo]::InvariantCulture)
             if ($time -gt $Now -or $time -lt $Now.AddHours(-24)) { throw 'StaleArtifact' }
-            $result = Test-SantaIntuneProfileReport -State $state
+            $suffix = " [$(([guid]$Target.pilotGroupId).ToString('D'))]"
+            $scoped = @($state.profiles | Where-Object {
+                ([string]$_.displayName).EndsWith($suffix, [StringComparison]::Ordinal)
+            }).Count -gt 0
+            $result = Test-SantaIntuneProfileReport -State $state -GroupScoped:$scoped
             if (-not $result.deliveryReadiness) { return New-AzdCheckOutcome -Status warning -Summary 'Saved required-profile evidence is pending or inconsistent; current delivery remains unobserved.' -Actual @{ artifactConforms=$false; code='ProfilesPending'; sha256=$file.sha256 } }
             return New-AzdCheckOutcome -Status pass -Summary 'Saved required-profile report conforms; this is not fresh Intune delivery proof.' -Actual @{ artifactConforms=$true; code='ProfileArtifactConforms'; sha256=$file.sha256 }
         }

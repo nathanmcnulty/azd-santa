@@ -37,6 +37,18 @@ Describe 'Release lock and profiles' {
         Test-SantaPackageVerificationReceipt -Path (Join-Path $script:root 'tests/fixtures/package/verified.json') | Should -BeTrue
     }
 
+    It 'rejects a wrong <Check> output digest with all other receipt fields intact' -ForEach @(
+        # Raw package SHA-256 and SHA-256 of metadata text with an extra LF, respectively.
+        @{ Check = 'sha256'; Digest = '0aaa970c7ddc63fe6a55c3144c825acb7f6bfa9cb15bcba1bffcaf2b5efc952a' }
+        @{ Check = 'packageMetadata'; Digest = 'c941dcb23d6ae149c08b371d73ddb1104e67a0fbe607e86066cba7a81c286312' }
+    ) {
+        $receipt = Get-Content -Raw (Join-Path $script:root 'tests/fixtures/package/verified.json') | ConvertFrom-Json
+        $receipt.checks.$Check.outputSha256 = $Digest
+        $path = Join-Path $TestDrive "$Check-output-digest.json"
+        $receipt | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path
+        { Test-SantaPackageVerificationReceipt -Path $path } | Should -Throw "*checks.$Check.outputSha256*"
+    }
+
     It 'rejects signing identity and package metadata drift' {
         $receipt = Get-Content -Raw (Join-Path $script:root 'tests/fixtures/package/verified.json') | ConvertFrom-Json
         foreach ($mutation in @(
@@ -125,7 +137,7 @@ Describe 'Readiness and rule safety' {
         $scriptText | Should -Match '/usr/local/bin/santactl status'
         $scriptText | Should -Match '/usr/local/bin/santactl doctor'
         $scriptText | Should -Match '\[\+\] No configuration errors detected'
-        $scriptText | Should -Match '\[\+\] Sync is disabled'
+        $scriptText | Should -Match 'doctorDisposition=known-sync-disabled-exit'
         $scriptText | Should -Match 'systemextensionsctl list com\.apple\.system_extension\.endpoint_security'
         $scriptText | Should -Match 'santa_extension_line'
         $scriptText | Should -Match 'Multiple Santa Endpoint Security extension rows'
@@ -159,6 +171,73 @@ Describe 'Fixture sync adapter' {
     }
 }
 
+Describe 'Organization selection for profile packaging' {
+    BeforeAll {
+        $fixtureRoot = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'organization-fixture')
+        $fixtureScripts = New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'scripts')
+        foreach ($name in @('New-DeploymentPlan.ps1', 'New-SantaProfiles.ps1', 'Invoke-SantaIntuneProfiles.ps1', 'Santa.Template.psm1', 'Santa.ProviderPlan.psm1')) {
+            Copy-Item -LiteralPath (Join-Path $script:root "scripts/$name") -Destination $fixtureScripts
+        }
+        Copy-Item -LiteralPath (Join-Path $script:root 'profiles') -Destination $fixtureRoot -Recurse
+        $fixturePackage = New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'package')
+        Copy-Item -LiteralPath (Join-Path $script:root 'package/santa.lock.json') -Destination $fixturePackage
+        $publisherParameters = @{
+            TenantId = '11111111-1111-4111-8111-111111111111'
+            PilotGroupId = '22222222-2222-4222-8222-222222222222'
+            ExpectedGroupDisplayName = 'Santa pilot'
+            ExpectedDeviceName = 'Pilot-Mac'
+            ExpectedAccount = 'pilot@example.invalid'
+        }
+    }
+
+    It 'renders all five plan payloads and both profile sets for <scenario>' -ForEach @(
+        @{ scenario = 'the documented setting alone'; azd = 'AZD & Company'; legacy = $null; explicit = $null; expected = 'AZD & Company' }
+        @{ scenario = 'both environment settings'; azd = 'AZD & Company'; legacy = 'Legacy Corp'; explicit = $null; expected = 'AZD & Company' }
+        @{ scenario = 'an explicit override'; azd = 'AZD & Company'; legacy = 'Legacy Corp'; explicit = 'Explicit Corp'; expected = 'Explicit Corp' }
+        @{ scenario = 'the legacy fallback'; azd = $null; legacy = 'Legacy Corp'; explicit = $null; expected = 'Legacy Corp' }
+        @{ scenario = 'the default'; azd = $null; legacy = $null; explicit = $null; expected = 'Contoso' }
+    ) {
+        $previousAzd = $env:AZD_SANTA_ORGANIZATION
+        $previousLegacy = $env:SANTA_ORGANIZATION
+        try {
+            $env:AZD_SANTA_ORGANIZATION = $azd
+            $env:SANTA_ORGANIZATION = $legacy
+            $organizationParameters = @{}
+            if ($null -ne $explicit) { $organizationParameters.Organization = $explicit }
+            $planPath = Join-Path $fixtureRoot 'out/organization-plan.json'
+            $renderedPath = Join-Path $fixtureRoot 'out/standalone-profiles'
+            $expectedPath = Join-Path $fixtureRoot 'out/expected-profiles'
+            $expectedProfiles = @(New-SantaProfileSet -Organization $expected -OutputPath $expectedPath)
+            & (Join-Path $fixtureScripts 'New-DeploymentPlan.ps1') @organizationParameters -OutputPath $planPath | Out-Null
+            & (Join-Path $fixtureScripts 'New-SantaProfiles.ps1') @organizationParameters -OutputPath $renderedPath
+            $publisher = & (Join-Path $fixtureScripts 'Invoke-SantaIntuneProfiles.ps1') @publisherParameters @organizationParameters | ConvertFrom-Json
+            $publisher.mode | Should -BeExactly 'what-if'
+            $plan = Get-Content -LiteralPath $planPath -Raw | ConvertFrom-Json
+            $plan.organization | Should -BeExactly $expected
+            $profiles = @($plan.operations | Where-Object action -eq 'create-or-update-custom-profile')
+            $profiles.Count | Should -Be 5
+            $expectedNames = $expectedProfiles | ForEach-Object { Split-Path -Leaf $_ }
+            $profiles.graph.body.payloadFileName | Should -Be $expectedNames
+            foreach ($operation in $profiles) {
+                $body = $operation.graph.body
+                $name = $body.payloadFileName
+                $published = @($publisher.profiles | Where-Object fileName -CEQ $name)
+                $published.Count | Should -Be 1
+                $body.displayName | Should -BeExactly $published[0].displayName
+                $body.description | Should -BeExactly "[azd-santa:$($plan.release):$($published[0].id)] Template-owned Intune profile."
+                $expectedBytes = [Convert]::ToHexString([IO.File]::ReadAllBytes((Join-Path $expectedPath $name)))
+                [Convert]::ToHexString([Convert]::FromBase64String($body.payload)) | Should -BeExactly $expectedBytes -Because $name
+                [Convert]::ToHexString([IO.File]::ReadAllBytes((Join-Path $renderedPath $name))) | Should -BeExactly $expectedBytes -Because $name
+                [Convert]::ToHexString([IO.File]::ReadAllBytes((Join-Path $fixtureRoot "out/intune-profiles/$name"))) | Should -BeExactly $expectedBytes -Because $name
+            }
+        }
+        finally {
+            $env:AZD_SANTA_ORGANIZATION = $previousAzd
+            $env:SANTA_ORGANIZATION = $previousLegacy
+        }
+    }
+}
+
 Describe 'Mutation boundary' {
     It 'uses only a tagged AZD orchestration resource group in Bicep' {
         $bicep = Get-Content -Raw (Join-Path $script:root 'infra/main.bicep')
@@ -176,6 +255,9 @@ Describe 'Mutation boundary' {
         $plan.mode | Should -Be 'what-if'
         $plan.performsMutation | Should -BeFalse
         $plan.authorizationRequiredForApply | Should -BeTrue
+        $healthEvidence = ($plan.operations | Where-Object action -eq 'verify-endpoint').evidence
+        $healthEvidence | Should -Contain 'profiles status -type enrollment'
+        $healthEvidence | Should -Not -Contain 'profiles show'
         $plan.packageVerification.state | Should -Be 'verified'
         $plan.packageVerification.uploadBlocked | Should -BeFalse
         (@($plan.operations | Where-Object action -eq 'create-upload-commit-required-pkg'))[0].order | Should -BeGreaterThan 60
@@ -190,6 +272,35 @@ Describe 'Mutation boundary' {
         $missingPlan = Get-Content -Raw (Join-Path $TestDrive 'missing-plan.json') | ConvertFrom-Json
         $missingPlan.packageVerification.state | Should -Be 'missing'
         $missingPlan.packageVerification.uploadBlocked | Should -BeTrue
+    }
+
+    It 'uses explicit, azd, legacy and placeholder pilot group values in that order' {
+        $previousAzd = $env:AZD_SANTA_PILOT_GROUP_ID
+        $previousLegacy = $env:SANTA_PILOT_GROUP_ID
+        $azdGroup = '11111111-1111-4111-8111-111111111111'
+        $legacyGroup = '22222222-2222-4222-8222-222222222222'
+        $explicitGroup = '33333333-3333-4333-8333-333333333333'
+        $path = Join-Path $TestDrive 'pilot-group-plan.json'
+        try {
+            foreach ($case in @(
+                @{ azd = $azdGroup; legacy = $legacyGroup; args = @{ PilotGroupId = $explicitGroup }; expected = $explicitGroup }
+                @{ azd = $azdGroup; legacy = $legacyGroup; args = @{}; expected = $azdGroup }
+                @{ azd = $null; legacy = $legacyGroup; args = @{}; expected = $legacyGroup }
+                @{ azd = $null; legacy = $null; args = @{}; expected = '00000000-0000-0000-0000-000000000000' }
+            )) {
+                $env:AZD_SANTA_PILOT_GROUP_ID = $case.azd
+                $env:SANTA_PILOT_GROUP_ID = $case.legacy
+                $selection = $case.args
+                & (Join-Path $script:root 'scripts/New-DeploymentPlan.ps1') @selection -OutputPath $path | Out-Null
+                $plan = Get-Content -Raw $path | ConvertFrom-Json
+                $plan.pilotGroupId | Should -BeExactly $case.expected
+                ($plan.operations | Where-Object action -eq 'assign-pilot-group').targetGroupId | Should -BeExactly $case.expected
+            }
+        }
+        finally {
+            $env:AZD_SANTA_PILOT_GROUP_ID = $previousAzd
+            $env:SANTA_PILOT_GROUP_ID = $previousLegacy
+        }
     }
 
     It 'keeps the Intune apply script guarded and free of device-code fallback' {
@@ -293,7 +404,8 @@ Describe 'Mutation boundary' {
         $scriptText = Get-Content -Raw (Join-Path $script:root 'scripts/Get-SantaIntuneProfileStatus.ps1')
         $scriptText | Should -Match "DeviceManagementConfiguration.Read.All"
         $scriptText | Should -Match "DeviceManagementManagedDevices.Read.All"
-        $scriptText | Should -Not -Match "(?i)-Method\s+(POST|PATCH|DELETE)|syncDevice|UseDevice(Code|Authentication)"
+        $readReport = "-Method POST -Uri '/beta/deviceManagement/reports/getConfigurationPoliciesReportForDevice'"
+        $scriptText.Replace($readReport, '') | Should -Not -Match "(?i)-Method\s+(POST|PATCH|DELETE)|syncDevice|UseDevice(Code|Authentication)"
     }
 
     It 'includes a pilot status from the second Graph page in readiness evidence' {
@@ -452,6 +564,11 @@ Describe 'Managed endpoint health channels' {
         $azure = Get-Content -Raw (Join-Path $script:root 'azure.yaml')
         $post = Get-Content -Raw (Join-Path $script:root 'scripts/Post-Provision.ps1')
         $azure | Should -Match 'postprovision:'
+        $postHooks = ($azure -split '(?m)^  postprovision:\s*$')[1]
+        $postScripts = [regex]::Matches($postHooks, '(?m)^      run: (\./scripts/[^\r\n]+)') |
+            ForEach-Object { $_.Groups[1].Value }
+        @($postScripts) | Should -Be @('./scripts/New-DeploymentPlan.ps1', './scripts/Test-SantaTemplate.ps1', './scripts/Post-Provision.ps1')
+        [regex]::Matches($postHooks, '(?m)^      continueOnError: false$').Count | Should -Be 3
         $post | Should -Match 'AZD_SANTA_DEPLOY_INTUNE_HEALTH_SCRIPT'
         $post | Should -Match '-ReuseReceipt -Apply'
         $post | Should -Match 'AZD_SANTA_DEPLOY_INTUNE_PROFILES'

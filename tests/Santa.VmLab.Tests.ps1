@@ -4,8 +4,13 @@ Describe 'Optional synthetic VM lab boundaries' {
         $root = Split-Path $PSScriptRoot -Parent
         $lab = Join-Path $root 'experiments/vm'
     }
-    It 'keeps root deployment compute-free and the experiment free of Intune hooks' {
-        Get-Content (Join-Path $root 'infra/main.bicep') -Raw | Should -Not -Match 'Microsoft.Compute/'
+    It 'keeps the root deployment compute-free and runs the opt-in backend on a VM' {
+        Get-Content (Join-Path $root 'infra/main.bicep') -Raw | Should -Not -Match 'Microsoft\.(Compute|Web)/'
+        $labTemplate = Get-Content (Join-Path $lab 'infra/main.bicep') -Raw
+        $hostTemplate = Get-Content (Join-Path $lab 'infra/host.bicep') -Raw
+        $labTemplate | Should -Match "module host '\./host\.bicep'"
+        $hostTemplate | Should -Match 'Microsoft\.Compute/virtualMachines@'
+        "$labTemplate`n$hostTemplate" | Should -Not -Match 'Microsoft\.Web/(serverfarms|sites)'
         Get-Content (Join-Path $lab 'azure.yaml') -Raw | Should -Match 'Install-PrivateBackend.ps1 -Phase postprovision'
         Get-Content (Join-Path $lab 'PrivateVmInstall.psm1') -Raw | Should -Match 'SANTA_PRIVATE_BACKEND_INSTALL'
         Get-Content (Join-Path $lab 'azure.yaml') -Raw | Should -Not -Match 'Post-Provision|New-SantaProfiles'

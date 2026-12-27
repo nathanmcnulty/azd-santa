@@ -9,6 +9,7 @@ Describe 'Offline held-closed HTTPS candidate' {
         $lock = Get-Content (Join-Path $root 'experiments/server/caddy.lock.json') -Raw | ConvertFrom-Json
         $lock.sourceCommit | Should -Match '^[a-f0-9]{40}$'
         $lock.linuxAmd64.archiveSha256 | Should -Match '^[a-f0-9]{64}$'
+        $lock.linuxAmd64.binarySha256 | Should -Match '^[a-f0-9]{64}$'
         $lock.windowsAmd64Validation.binarySha256 | Should -Match '^[a-f0-9]{64}$'
         (Get-Content (Join-Path $root 'azure.yaml') -Raw) | Should -Not -Match 'caddy|https_proxy'
         (Get-Content (Join-Path $root 'experiments/vm/azure.yaml') -Raw) | Should -Not -Match 'caddy|https_proxy'

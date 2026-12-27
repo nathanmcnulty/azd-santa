@@ -18,7 +18,7 @@ from restore_recipient_key import private_input
 from retained_image_delivery import read_at, write_at
 from retained_image_export import IMAGE_NAMES
 from retained_image_handoff import b64, boot, decode, sha
-from retained_image_load import verify_or_load
+from retained_image_load import DockerCliUnavailable, verify_or_load
 from retained_image_parts import checked_completion, checked_document
 
 SCOPE = 'azd-santa-retained-image-key-handoff-v1'
@@ -122,5 +122,7 @@ class Handoff:
                 **{name: self._context[name] for name in ('completion_sha256', 'inventory_sha256',
                                                         'image_name', 'image_id')},
                 socket=socket, attempt=attempt, seconds=seconds)
+        except DockerCliUnavailable:
+            raise blob.RetentionRejected(DockerCliUnavailable.diagnostic) from None
         except Exception:
             raise blob.RetentionRejected('Retained image load rejected or unknown; preserve the journal') from None

@@ -9,12 +9,15 @@ identity or grant is added. The selected 2026-11-14 private candidate passed
 first-attempt cold installation and client finalization. Backup, recovery faults,
 trusted browser access and native-device acceptance remain separate gates.
 
-Preprovision automatically supplies Azure Linux's public provisioning key. It
-generates RSA-3072 in memory, exports only the OpenSSH public portion and disposes
-the throwaway private key. A stable nonsecret `.pub` artifact prevents incidental
-key changes across reruns. Existing user-supplied public input is retained. This
-does not provide SSH access or a private-key download; explicit SSH would require
-a separate operator choice and network review.
+Preprovision checks that `SANTA_PRIVATE_BACKEND_INSTALL` and
+`SANTA_PRIVATE_HTTPS_ORIGIN`, when set, use lowercase `true` or `false`. Fresh
+HTTPS requires backend installation. The hook then supplies Azure Linux's
+public provisioning key. It generates RSA-3072 in memory, exports only the
+OpenSSH public portion and disposes the throwaway private key. A stable nonsecret
+`.pub` artifact prevents incidental key changes across reruns. Existing
+user-supplied public input is retained. This does not provide SSH access or a
+private-key download; explicit SSH would require a separate operator choice and
+network review.
 
 In azd 1.34.1, `up` initializes the Bicep provider before its provisioning graph
 runs `preprovision`. The outer key parameter therefore has an empty default
@@ -117,15 +120,16 @@ need their own build and live qualification.
 
 ## Installation flow
 
-Postprovision verifies authoritative Bicep VM resource/instance/deployment outputs
-against cached selected account/group/VM readback. Every azd command explicitly
-targets this nested project and selected environment. Postprovision validates
-the exact VM and configures a two-hour UTC auto-shutdown schedule for both
-host-only and private-backend runs. Private backend installation still requires
-the explicit opt-in. When enabled, installation creates a content-addressed source bundle,
-gzip-compresses it and transfers bounded 24-KiB encoded chunks,
-each acknowledged before submission. Compressed and uncompressed hashes plus
-per-file checks protect assembly; no arbitrary archive paths are extracted.
+Postprovision repeats the flag checks, verifies the selected Azure VM and
+validates the Bicep VM resource, instance and deployment outputs. Every azd
+command explicitly targets this nested project and selected environment. Both
+host-only and private-backend runs configure the verified VM to shut down at
+the UTC time two hours ahead. The shutdown command must succeed before any
+optional HTTPS discovery or backend installation. When enabled, installation
+creates a content-addressed source bundle, gzip-compresses it and transfers
+bounded 24-KiB encoded chunks, each acknowledged before submission. Compressed
+and uncompressed hashes plus per-file checks protect assembly; no arbitrary
+archive paths are extracted.
 Different compression attempts have independent staging directories. The full
 raw command is capped at 64 KiB, below the large packets that failed silently in
 earlier qualification. No setup credential or private key enters this transport.

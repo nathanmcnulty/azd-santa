@@ -18,7 +18,7 @@ from restore_guest_readback import SCOPE as GUEST_SCOPE
 from restore_packet_operator import CARRIER_ROOT, delivery_binding
 from restore_quarantine_journal import is_digest
 from restore_sealed_inputs import RECIPIENT_ROOT, check_offer, operation, sha
-from restore_tooling_bundle import MAX_BUNDLE, WORKER_SCOPES, stage
+from restore_tooling_bundle import MAX_BUNDLE, WORKER_SCOPES, read_bundle, stage
 from retained_image_delivery import read_at, write_at
 from retained_image_handoff import boot, decode
 from retained_image_load import RecoveryDocker
@@ -213,8 +213,7 @@ def main():
     parser.add_argument('--local-preview', action='store_true')
     inputs = vars(parser.parse_args())
     try:
-        with Path(inputs.pop('tooling')).open('rb') as stream:
-            tooling = stream.read(MAX_BUNDLE + 1)
+        tooling = read_bundle(inputs.pop('tooling'))
         maximum = database.MAX_PREVIEW if inputs['local_preview'] else database.MAX_REQUEST
         request = sys.stdin.buffer.read(maximum + 1)
         reply = launch(request, tooling=tooling, **inputs)

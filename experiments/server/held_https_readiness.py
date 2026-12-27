@@ -15,7 +15,6 @@ import urllib.request
 
 HELD_UNIT = 'azd-santa-pilot-https-held.service'
 FIREWALL_UNIT = 'azd-santa-https-firewall-443.service'
-LINUX_CADDY_SHA256 = 'a563843e11cbce39c557bd429ebb787d56f49d51d9bbb3292cd9b36b37a60cdf'
 
 
 def require(value, message):
@@ -49,7 +48,8 @@ def render_request(facts):
     for name in ('https_edge.py', 'prepare_https_proxy.py'):
         raw[str(BINARY_DIR / name)] = source_bytes(Path(__file__).with_name(name))
     files = {path: sha256(content) for path, content in raw.items()}
-    files[str(binary)] = LINUX_CADDY_SHA256
+    lock = json.loads(edge.candidate.LOCK.read_bytes())
+    files[str(binary)] = lock['linuxAmd64']['binarySha256']
     return dict(facts=facts, files=files, state=str(STATE), binary=str(binary))
 
 

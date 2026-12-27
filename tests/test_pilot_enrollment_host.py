@@ -25,7 +25,7 @@ def docker(arguments,**kwargs):
  builtins._pilot_calls.append('worker');compile(arguments[-1],'container_wrapper','exec')
  assert 'operator_access' not in arguments[-1] and 'os.fsync(parent)' in arguments[-1]
  assert arguments[:2]==['exec','-i'] and kwargs['timeout']==180
- payload=loads(kwargs['input']);assert payload['operation'] in ('create','observe')
+ payload=loads(kwargs['input']);assert payload['operation'] in ('create','observe','status')
  return ('SANTA_PILOT_ENVELOPE:'+json.dumps(builtins._pilot_envelope)).encode()
 """
 
@@ -48,6 +48,16 @@ class Composer(unittest.TestCase):
   self.assertEqual(self.calls,['parse','metadata','runtime','worker'])
   self.assertIn('SANTA_PILOT_DONE:'+self.envelope['context_sha256'],result)
   self.assertNotIn('synthetic-public',result)
+ def test_status_uses_fresh_transport_context_and_only_observation_fields(self):
+  setup=json.loads(base64.b64decode(self.context['setup_request']))
+  setup.update(context_sha256='f'*64,recipient_public_key='fresh')
+  self.context.update(operation='status',setup_request=base64.b64encode(canonical(setup)).decode())
+  with self.assertRaises(AssertionError):self.run_context(self.context)
+  self.envelope=dict(scope='azd-santa-pilot-status-v1',context_sha256=self.envelope['context_sha256'],
+                     session_active=True,preflight_utc=None,postflight_utc='2026-01-01T00:00:00.000000Z')
+  self.assertIn('SANTA_PILOT_DONE:'+setup['context_sha256'],self.run_context(self.context))
+  self.envelope['sync_session']='canary'
+  with self.assertRaises(AssertionError):self.run_context(self.context)
  def test_binding_origin_recipient_or_source_drift_reject_before_worker(self):
   for field,value in [('deployment_sha256','0'*64),('origin','https://other.example.test'),('recipient_public_key','other'),('operator_username','other')]:
    context=copy.deepcopy(self.context);context['enrollment'][field]=value;self.calls.clear()

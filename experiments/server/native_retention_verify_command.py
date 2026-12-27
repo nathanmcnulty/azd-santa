@@ -72,6 +72,8 @@ class VerifyCommand(SelectedVmCommand):
         elif reply.get('state') == 'offered':
             blob.need(set(reply) == {'state', 'offer'})
             self.job.check_offer(decode(reply['offer'], 4096), require_current=False)
+        elif reply.get('state') == 'offer-expired':
+            blob.need(request['action'] == 'observe' and set(reply) == {'state'})
         else:
             blob.need(set(reply) == {'state'} and reply['state'] in ('not-attempted', 'submitted-unknown'))
         return reply

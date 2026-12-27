@@ -1,18 +1,15 @@
 """Controlled SQL/Django adapter fixtures only; no actual PostgreSQL proof."""
 import copy
-import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-spec=importlib.util.spec_from_file_location('restore_census',Path(__file__).resolve().parents[1]/'experiments/server/restore_census.py')
-c=importlib.util.module_from_spec(spec)
-import sys
-sys.modules[spec.name]=c;spec.loader.exec_module(c)
-sys.path.insert(0, str(Path(spec.origin).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'experiments/server'))
+import restore_census as c
 import restore_census_review as review
 from restore_authority_transaction import Target
 
@@ -338,6 +335,25 @@ class CensusTests(unittest.TestCase):
             else:self.db.catalog['constraints']=[v for v in self.db.catalog['constraints'] if v['type']!='p']
             observed=self.collect()
             with self.assertRaises(c.CensusRejected):c.compare(observed,observed,self.mapping(observed),fingerprint_key=KEY)
+
+    def test_matching_manifests_reject_unique_in_place_of_scalar_primary_key(self):
+        field = self.registry.models[1]._meta.local_fields[0]
+        field.unique = True  # Django primary-key fields also report uniqueness.
+        constraint, = (row for row in self.db.catalog['constraints'] if row['table'] == 'auth_group')
+        constraint.update(name='auth_group_id_key', type='u', definition='UNIQUE (id)')
+        observed = self.collect()
+        expected = copy.deepcopy(observed)
+        self.assertTrue(observed.receipt['complete_supported_data'])
+        with self.assertRaises(c.CensusRejected):
+            c.compare(observed, expected, self.mapping(expected), fingerprint_key=KEY)
+
+    def test_non_primary_unique_field_accepts_unique_constraint(self):
+        self.registry.models[0]._meta.local_fields[1].unique = True
+        self.db.catalog['constraints'].append(dict(schema='public', table='accounts_user',
+            name='secret_key', type='u', columns=['secret'], definition='UNIQUE (secret)'))
+        observed = self.collect()
+        receipt = c.compare(observed, copy.deepcopy(observed), self.mapping(observed), fingerprint_key=KEY)
+        self.assertTrue(receipt['exact_match'])
 
     def test_pg18_oid_wire_requires_numeric_cast_without_weakening_classifier(self):
         observed=self.collect();self.assertTrue(observed.receipt['complete_supported_data'])

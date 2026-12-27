@@ -8,6 +8,24 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/deployments/read; Microsoft.Resources/deployments/write; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/write",
+      "principal": "Signed-in Azure deployment operator using existing authority",
+      "phase": "deployment",
+      "feature": "root-azd-provision",
+      "defaultEnabled": true,
+      "scope": "Subscription-scoped ARM deployment in the selected subscription and creation or update of the environment resource group rg-azd-santa-${environmentName}, tagged azd-env-name and azd-solution",
+      "rationale": "The default azd provision ARM template deploys only the tagged resource group and outputs its name. The template creates no Azure compute, calls no Microsoft Graph API, and assigns no roles. This informational inventory records template-derived operations and authorizes no grants. Live validation of the AZD provision and hook path remains open in https://github.com/nathanmcnulty/azd-santa/issues/29. The exact effective RBAC and sufficient end-to-end action set remain unverified.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "infra/main.bicep",
+          "sha256": "8c30e81bc022e04bfeea8c9dbcc22ce673fe6849287d1305db2e096d47a079e3"
+        }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
       "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit selected cached Azure CLI user (existing rights only)",
       "phase": "deployment",
@@ -19,11 +37,11 @@
       "evidence": [
         {
           "path": "experiments/server/PilotEnrollmentTransport.psm1",
-          "sha256": "eaee072836dce277596abf51af5f3d82a76512aa4349ba40ca27a31b6631c47c"
+          "sha256": "871b79de9f7024bea3772df88520c0311c86356e6f33ca1991eac069c758ff14"
         },
         {
           "path": "experiments/server/Invoke-SantaPilotEnrollment.ps1",
-          "sha256": "bd9603bc44cd4e8cd16a6f4588b279c3d789bb6d10bc2109f645578b56077558"
+          "sha256": "3b66875eb992868151b5a4ce0841ba93f0d2bc2dfc45747779c2d58242b4496e"
         },
         {
           "path": "experiments/server/PilotEnrollmentProfile.cs",
@@ -31,37 +49,39 @@
         },
         {
           "path": "experiments/server/pilot_enrollment_host.py",
-          "sha256": "a7f208f323100a20a5fe4e9a98c07a72f6ed95f4a1100817de705adec822fefb"
+          "sha256": "ee7167977f059ec12e74035d955cb51f84d77def337ebdfa4e0d8d8292530662"
         },
         {
           "path": "experiments/server/pilot_enrollment.py",
-          "sha256": "2a01fd8858bd9c98dc904fb494019c8fd7764c152f081581872608a7867edb45"
+          "sha256": "b1fc935cc222c4c18134afa1fe10696275943080bd52e3e1dba751ae6f2f572e"
         },
         {
           "path": "experiments/server/SetupTransport.psm1",
-          "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa"
+          "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         }
       ]
     },
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/providers/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/write; Microsoft.Resources/deployments/read; Microsoft.Resources/deployments/write; Microsoft.Resources/deployments/validate/action; Microsoft.Resources/deployments/whatIf/action; Microsoft.Resources/deployments/exportTemplate/action; Microsoft.Storage/checkNameAvailability/read; Microsoft.Storage/storageAccounts/write; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/write; Microsoft.Storage/storageAccounts/blobServices/containers/write; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/virtualNetworks/subnets/joinViaServiceEndpoint/action; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/providers/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Resources/subscriptions/resourceGroups/write; Microsoft.Resources/deployments/read; Microsoft.Resources/deployments/write; Microsoft.Resources/deployments/validate/action; Microsoft.Resources/deployments/whatIf/action; Microsoft.Resources/deployments/exportTemplate/action; Microsoft.Storage/checkNameAvailability/read; Microsoft.Storage/storageAccounts/write; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/write; Microsoft.Storage/storageAccounts/blobServices/containers/write; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/virtualNetworks/subnets/joinViaServiceEndpoint/action; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
       "principal": "Explicit selected cached independent backup-store deployment operator (existing rights only)",
       "phase": "deployment",
       "feature": "independent-backup-store-creation",
       "defaultEnabled": false,
       "scope": "Generated fresh independent resource group/storage/deployment in the selected subscription; exact selected source and optional verifier owned subnets only",
-      "rationale": "Default is a no-cloud plan. Explicit Apply verifies cached context, fresh generated names, provider/region and actual owned successful regional Storage endpoints, validates/what-ifs the existing template, repeats preflight and writes exclusive local intent before one fixed-ARM application PUT using an in-memory cached token. Observe never submits; on Succeeded it reads the exact selected subscription deployment through az deployment sub export, which requires Microsoft.Resources/deployments/exportTemplate/action. Export is read-only; an unavailable, denied or malformed export fails closed. No provider registration, network/policy remediation, role grant, SAS/key request, automatic replay or deletion is performed; control-plane races and actual Azure acceptance remain gaps.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. Default is a no-cloud plan. Explicit Apply verifies cached context, fresh generated names, provider/region and actual owned successful regional Storage endpoints, validates/what-ifs the existing template, repeats preflight and writes exclusive local intent before one fixed-ARM application PUT using an in-memory cached token. Observe never submits; on Succeeded it reads the exact selected subscription deployment through az deployment sub export, which requires Microsoft.Resources/deployments/exportTemplate/action. Export is read-only; an unavailable, denied or malformed export fails closed. No provider registration, network/policy remediation, role grant, SAS/key request, automatic replay or deletion is performed; control-plane races and actual Azure acceptance remain gaps.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         {
           "path": "experiments/server/BackupStoreDeployment.psm1",
-          "sha256": "8625a5fca753789059ad7a0869999fc0ba1a20bd60a4a9f95b686aa19ac8aed8"
+          "sha256": "3006fb30f55297d827520f55a0231a6c52e25aa54dc2cc7a967368b886c9cf20"
         },
         {
           "path": "experiments/server/Invoke-SantaBackupStoreDeployment.ps1",
@@ -69,11 +89,11 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",
-          "sha256": "9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b"
+          "sha256": "218dff5fd7a95668a40a299ab92f745ba99ba002fedb520eb3dcb0a4310c346e"
         },
         {
           "path": "experiments/backup-store/main.bicep",
@@ -94,9 +114,13 @@
       "feature": "optional-private-vm-storage-endpoint-update",
       "defaultEnabled": false,
       "scope": "Exact selected owned canonical subnet and VM instance only, conditional on fresh target/network/ETag checks",
-      "rationale": "Explicit Apply reserves one local attempt, invokes fresh preservation-aware selection, captures cached ARM token only in memory, repeats selection and issues one direct If-Match subnet PUT without proxy/redirect/retry. GET-only same-handle observation cannot replay or infer a lost response. No Bicep/VNet/NSG/VM write, role/provider grant, credential persistence or ingress change. Bounded shared CLI capture is integrated offline; actual cached-token acquisition, selected-network readback and outer invocation containment remain separate required gates.",
+      "rationale": "Explicit Apply reserves one local attempt, invokes fresh preservation-aware selection, captures cached ARM token only in memory, repeats selection and issues one direct If-Match subnet PUT without proxy/redirect/retry. GET-only same-handle observation cannot replay or infer a lost response. No Bicep/VNet/NSG/VM write, role/provider grant, credential persistence or ingress change. Bounded shared CLI capture is integrated offline; actual cached-token acquisition, selected-network readback and outer invocation containment remain separate required gates. The administrator entry applies to one explicitly chosen source or verifier per invocation with distinct operator-owned journals.",
       "evidenceState": "code",
       "evidence": [
+        {
+          "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
+          "sha256": "01c9c545b7483680d0153785f85ba541f86f2349ebd1a9dda0f3e653a24ee87f"
+        },
         {
           "path": "experiments/vm/PrivateStorageEndpointUpdate.psm1",
           "sha256": "aa3fe97def8c437cd4657920299dfbae51a9e2b21b259c52ffc18431999f88f8"
@@ -107,7 +131,7 @@
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         }
       ]
     },
@@ -174,26 +198,31 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Compute/virtualMachines/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read",
       "principal": "Explicit cached CLI operator selecting an existing independently owned backup store",
       "phase": "discovery",
       "feature": "offhost-backup-store-selection",
       "defaultEnabled": false,
       "scope": "Exact selected tenant/subscription, independent store RG/account/container and one or two explicitly selected solution VM instances and owned networks",
-      "rationale": "GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. GET-only producer defaults to a no-CLI plan; explicit ReadArm validates cached context, independent RG ownership, VM/network linkage and before/after observations. No authentication fallback, SAS, provisioning, network changes or role grants. Copied receipts are not authority; missing or unrelated resources cannot become create/update eligibility. The retention preparation entry uses this existing selector only after fresh supported same-handle endpoint readback for both explicitly selected targets.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
+        {
+          "path": "experiments/server/Invoke-SantaRetentionEndpointPreparation.ps1",
+          "sha256": "01c9c545b7483680d0153785f85ba541f86f2349ebd1a9dda0f3e653a24ee87f"
+        },
         {
           "path": "experiments/server/BackupStoreSelection.psm1",
-          "sha256": "9e6b14153d46d6b7799718deb87aa50e3c1146ded1db13801926595dbcf11f4b"
+          "sha256": "218dff5fd7a95668a40a299ab92f745ba99ba002fedb520eb3dcb0a4310c346e"
         },
         {
           "path": "experiments/server/backup_store_selection.py",
-          "sha256": "3934eeb139470803086ecbbeba26ed20a2c982c5bd4125a4b88d6e4e2ccd6bdc"
+          "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0"
         },
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         }
       ]
     },
@@ -216,40 +245,43 @@
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
+      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit selected cached ARM operator; source and independent verifier receive only private exact-blob capabilities",
       "phase": "runtime",
       "feature": "offhost-ciphertext-retention",
       "defaultEnabled": false,
       "scope": "Exact independently owned Storage account/container/blob and verified solution VM instance/NIC/subnet/NSG bindings; one source target and a different selected owned verifier",
-      "rationale": "The private cached-CLI callback reuses the existing selector for fresh independent RG/VM/network readbacks and one exact listServiceSas request and handles short-lived HTTPS create-only/read-only capabilities without account-key retrieval or role assignment. listServiceSas is powerful account-level authority; code blob restriction does not narrow that RBAC action. The source command uses Action Run Command to deliver the sealed capability to a once-only relay with manager/cgroup terminal checks. Actual Azure delivery and guest terminal behavior remain qualification gates. Blob byte verification does not authenticate the envelope, retain images/portable keys, establish current authority or restore applications.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. The private cached-CLI callback reuses the existing selector for fresh independent RG/VM/network readbacks and one exact listServiceSas request and handles short-lived HTTPS create-only/read-only capabilities without account-key retrieval or role assignment. listServiceSas is powerful account-level authority; code blob restriction does not narrow that RBAC action. The source command uses Action Run Command to deliver the sealed capability to a once-only relay with manager/cgroup terminal checks. Actual Azure delivery and guest terminal behavior remain qualification gates. Blob byte verification does not authenticate the envelope, retain images/portable keys, establish current authority or restore applications.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/blob_retention.py", "sha256": "b1a60042d4fa2e1f970c7b0f114a04b749dcb387da39427e18743f893ec22f2b" },
-        { "path": "experiments/server/native_retention_verifier.py", "sha256": "fb99e7b19af802bc6a88222cca235c5946845351afdbd3809fa7b5fe9aec7ea1" },
-        { "path": "experiments/server/native_retention_verify_command.py", "sha256": "2299b4bb50c5878ce44babfbb2afcd4761b1bcbe0a49669f12b2040c7e9d236e" },
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
+        { "path": "experiments/server/native_retention_verifier.py", "sha256": "2cc5e670faa3054d0460c7bf897d72f9f2270ecf674d3bddb23a10c405262124" },
+        { "path": "experiments/server/native_retention_verify_command.py", "sha256": "ae97713dfaa2d30b2ccf133ff5a8564594748999094e7514d64491e33415935c" },
         { "path": "experiments/server/native_retention_upload_command.py", "sha256": "2ed46ca2ea98d5ac8e1c5dee85c75394c49edcc4e4bf11740f6267bc7e8696d0" },
-        { "path": "experiments/server/native_retention_upload_guest.py", "sha256": "a49b25f58dc065d673be7352c6a94888cfc017eaef8415b1f1a413a4251cdf50" },
+        { "path": "experiments/server/native_retention_upload_guest.py", "sha256": "9d86f5ef11ac414a6a1dfb599a676f9f0fcefdafb40bb0349600d095af0c4e01" },
         { "path": "experiments/server/native_capture_record_command.py", "sha256": "365377b462d09c4e8eda67cb1b58bb7f9a491a9c38754a57305a2dda48ce338a" },
-        { "path": "experiments/server/blob_capability_relay.py", "sha256": "3d0a399109cd060e991b14f5c3ece706b4f09ca08ab4e1061abee2290d9b4070" },
+        { "path": "experiments/server/blob_capability_relay.py", "sha256": "f6cdaf1b7aec46737ee2fa7b35a98fa98a7b7ee96a29614c8600d03b0e4f5da1" },
         { "path": "experiments/server/private_arm_adapter.py", "sha256": "69a8abfdbe60e0826a7e000a092794ec4bb32425522fc06d41ce1f64da22e82f" }
       ]
     },
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
+      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read; Microsoft.Compute/virtualMachines/runCommand/action",
       "principal": "Explicit cached ARM operator for the selected retained image operation",
       "phase": "runtime",
       "feature": "offhost-image-artifact-retention",
       "defaultEnabled": false,
       "scope": "Selected owned account, source and verifier networks, and one role for an exact pinned image part manifest",
-      "rationale": "The issuer reuses cached ARM context and fresh owned store and VM checks, then requests one exact-object create or read SAS per part. The journal prevents replay on the retained root. Storage authorization is account-scoped and remains subject to the existing role and policy. Action Run Command supports encrypted delivery to a digest-pinned runner on the exact selected VM. An explicit Action Run Command installs the digest-bound guest runner before acquiring an offer or capabilities. Live Azure archive delivery and image transfer remain qualification gates.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. The issuer reuses cached ARM context and fresh owned store and VM checks, then requests one exact-object create or read SAS per part. The journal prevents replay on the retained root. Storage authorization is account-scoped and remains subject to the existing role and policy. Action Run Command supports encrypted delivery to a digest-pinned runner on the exact selected VM. An explicit Action Run Command installs the digest-bound guest runner before acquiring an offer or capabilities. Live Azure archive delivery and image transfer remain qualification gates.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/private_arm_adapter.py", "sha256": "69a8abfdbe60e0826a7e000a092794ec4bb32425522fc06d41ce1f64da22e82f" },
         { "path": "experiments/server/retained_image_sas.py", "sha256": "6d81ecce55272c91450462dc3ec280a53f0a495f7e5f5041ec1508320b00fbd3" },
-        { "path": "experiments/server/retained_image_run_command.py", "sha256": "18927077a537a7108feec02be1b408780a1d577b32f4a5850e9d795acf818091" },
+        { "path": "experiments/server/retained_image_run_command.py", "sha256": "1cf785b0fc9786c2041a4ca9903d81ea21400105af7c911c3de6beb3f95ca694" },
         { "path": "experiments/server/retained_image_delivery.py", "sha256": "55807fd74ed3f4a67a00a103964e4b7a1b21516ca9b315b3eccc72059bcb0cab" },
         { "path": "experiments/server/retained_image_export.py", "sha256": "5010bc751b9e3be826b7630c221129fa6345951224459143944e6f9c138183d0" },
         { "path": "experiments/server/retained_image_export_job.py", "sha256": "745aa9f963c1526924babcc2adf9b0829048ec54763a1bec2746b5729fff52b6" },
@@ -257,22 +289,24 @@
         { "path": "experiments/server/retained_image_export_command.py", "sha256": "fa35247a4da93a0edbd21a48f1804e295be9b703ac3a5c2f51931f5c0855cb74" },
         { "path": "experiments/server/retention_image_inventory.py", "sha256": "1743939d67a7e0ccf02f2c63ea50e03b4e25dd25f13be6d08f2dc56e61a68b93" },
         { "path": "experiments/server/retained_image_inventory_command.py", "sha256": "4f54cd13580d9da5d12d0eaf10eb1f2b557773a2d85c28155fcee63565913a2a" },
-        { "path": "experiments/server/retained_image_operator.py", "sha256": "e2fecb1b530fbd1986e346100ead0f85191f60671935fd3cdac4bdaf39fea6aa" },
+        { "path": "experiments/server/retained_image_operator.py", "sha256": "173f5b806981ea2e05d2b1332b86d6b0ef831204a76a0fa94163441001bc5bdf" },
         { "path": "experiments/server/retained_image_runner.py", "sha256": "8033c367e86bc5452ad0c5d8815411cfa08483cbd5182d08ee62c32d3110a0d5" }
       ]
     },
     {
       "resource": "Azure Resource Manager",
       "kind": "azure-rbac",
-      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read",
+      "permission": "Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Storage/storageAccounts/read; Microsoft.Storage/storageAccounts/blobServices/read; Microsoft.Storage/storageAccounts/blobServices/containers/read; Microsoft.Storage/storageAccounts/listServiceSas/action; Microsoft.Compute/virtualMachines/read; Microsoft.Network/networkInterfaces/read; Microsoft.Network/networkSecurityGroups/read; Microsoft.Network/virtualNetworks/read; Microsoft.Network/virtualNetworks/subnets/read",
       "principal": "Explicit selected cached Azure operator",
       "phase": "runtime",
       "feature": "restore-input-sas-issuance",
       "defaultEnabled": false,
       "scope": "Selected private backup store, distinct owned sender and receiver VMs, and one exact recovery packet",
-      "rationale": "An explicit issuance uses existing account-scoped authority after fresh ARM readback and a durable reservation. Each request targets one blob and one role. It keeps SAS values in memory and does not grant roles, change network access or submit a guest command.",
+      "rationale": "Existing operator authority must cover GET of the exact selected account Blob service (blobServices/default, API 2025-06-01) to check versioning and both seven-day retention policies. An explicit issuance uses existing account-scoped authority after fresh ARM readback and a durable reservation. Each request targets one blob and one role. It keeps SAS values in memory and does not grant roles, change network access or submit a guest command.",
       "evidenceState": "code",
       "evidence": [
+        { "path": "experiments/server/backup_store_selection.py", "sha256": "4793b3c168719855792dbf57492cc6004f070e38593b30ecbcc4d26dbf9188e0" },
+        { "path": "experiments/server/blob_retention.py", "sha256": "dd0c18acb5a4616c4ee8a9184e0b3893709eb1c2e5b1741b3e25445ac2a0f79a" },
         { "path": "experiments/server/restore_input_sas.py", "sha256": "738e0faef67514e169ba199ef2b833eaf8dc5c54bf169c658427975e33268606" }
       ]
     },
@@ -336,7 +370,7 @@
       "evidenceState": "code",
       "evidence": [
         { "path": "experiments/server/restore_worker_transport.py", "sha256": "e1e89a191eb2d1981f803195c597e6091e0be75cdc629e80dd83f692b17f271b" },
-        { "path": "experiments/server/restore_worker.py", "sha256": "4b1d77edfc652a27bf07155ec3982c7baf3d1c62c91e01fcf71d154693856eac" },
+        { "path": "experiments/server/restore_worker.py", "sha256": "c8abdde3a9f78a714a26a1627098799493fe325aa99569913a1ad5f3993f6145" },
         { "path": "experiments/server/restore_admin_transport.py", "sha256": "751197265e2c7f29cc26869811db214e2404ff74a7bff5252954ff0ea6b4fc54" }
       ]
     },
@@ -354,7 +388,7 @@
       "evidence": [
         {
           "path": "experiments/server/HttpsEndpoint.psm1",
-          "sha256": "d527d16b77aa73dfdf96d371ebd307a2c7d1e08e4898c5702e31d6a60e739e63"
+          "sha256": "a468d71a40b1f7ec04c4f90cff6759e5bb527a354cd3853e740c6d83c43990d9"
         },
         {
           "path": "experiments/server/New-SantaHttpsCandidate.ps1",
@@ -382,16 +416,17 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "12e03bee6293ab8de8830e7e20388d693ebe117518051f7a6608fd92b95af8bd" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "61b808442cc9788992d1ce5a897395c08cc92bd8678e06ac1c11d63e49d8c08a" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
-        { "path": "experiments/server/held_https_readiness.py", "sha256": "0aac3c930f261efed7d4bfe24358ffb42e13c4ecee7fe1512cbc2724673da202" },
+        { "path": "experiments/server/held_https_readiness.py", "sha256": "566c608869634be643d8e8597e729e4aa45f947b68913d8d3ace39b2729bdd93" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
-        { "path": "experiments/server/private_install.py", "sha256": "80f38dcfcf1d8b3666215051dd8fa5bf2fe547e41affca6dedb26170def10a41" },
+        { "path": "experiments/server/private_install.py", "sha256": "8ec1696b5f98d6175e63427b1058697b18152b5c6cb18d5b4ed68df9290e84ec" },
         { "path": "experiments/server/private_install_transport.py", "sha256": "eb6650d4738affbcad192c304fef3348b40a4608c550c31d33bd757b6b11aa48" },
-        { "path": "experiments/server/prepare_held_https.py", "sha256": "acbf1b485462cd86bfce98fe3f7b4d8cbb8c822ce73306cd4971d05aa42d7a3e" },
+        { "path": "experiments/server/prepare_held_https.py", "sha256": "4a3a515a9a74567a3aa51a5fb6f227f65a74c2c38cdd11fe13b3056af0fced7e" },
         { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "e45c46392b5b2b95b00c7ee250817acff904b0991c3c8fc823d7a7d4588f4418" },
+        { "path": "experiments/server/entra_runtime.py", "sha256": "aca46f659cebd993172960045cc665fa2d1e7afaadc36810584ef47af65f041b" },
         { "path": "experiments/server/stage_runtime.py", "sha256": "d874372c460d2c095144ba4a63ed65e7cb056ba0d7c08d34323a32c9dd0456f2" },
-        { "path": "experiments/server/operator_mfa.py", "sha256": "299c9fde0ab7484c9fbdf412eec3829996be3d7ce54e22c6d7488a5b315a6756" }
+        { "path": "experiments/server/operator_mfa.py", "sha256": "16ebc3f9e4f4f2b4de37e885ee1fe296e381ec655e343de2661609479347b32b" }
       ]
     },
     {
@@ -409,6 +444,23 @@
         { "path": "experiments/vm/Invoke-SantaHeldCertificateTrial.ps1", "sha256": "d8f6c0f834d60be9b18ae0aa8202f5f1eb844dae71ed76eb41517dd3ee570c50" },
         { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "3680b442d03d0bd148ca3b8039a9c446f358c2824988e9d37f85027d4ba00ec2" },
         { "path": "experiments/server/certificate_ingress.py", "sha256": "44d505927d7c0789fe2e405de0712d6c4f954ca77f1fe96b85709c1ae31921d7" }
+      ]
+    },
+    {
+      "resource": "Azure Resource Manager",
+      "kind": "azure-rbac",
+      "permission": "Microsoft.Resources/subscriptions/read; Microsoft.Resources/subscriptions/resourceGroups/read; Microsoft.Compute/virtualMachines/read; Microsoft.Resources/deployments/read; Microsoft.Compute/virtualMachines/instanceView/read",
+      "principal": "Selected optional VM lab status operator (existing rights only)",
+      "phase": "deployment",
+      "feature": "optional-private-vm-status",
+      "defaultEnabled": false,
+      "scope": "Explicit nested azd environment, selected subscription, tagged group and VM, and bound ARM deployment only",
+      "rationale": "The standalone status command reads the selected azd values and Azure CLI account selection, then reads the exact resource group, VM, deployment and one VM instance view. It reports management state and validated local evidence. This inventory describes read operations from source and does not grant access or verify effective RBAC.",
+      "evidenceState": "code",
+      "evidence": [
+        {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "61b808442cc9788992d1ce5a897395c08cc92bd8678e06ac1c11d63e49d8c08a"},
+        {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}
       ]
     },
     {
@@ -438,7 +490,7 @@
       "rationale": "Source-pinned read-only host observer verifies selected initialized runtime and machine-produces a nonsecret installation receipt and local operator binding. No setup mutation, cloud deployment, service restart, marker initialization, grant or authentication flow is performed by finalization; the actual installer/hook remains a separate gate.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" },
         { "path": "experiments/server/installation_readback.py", "sha256": "78ee746115226404f1239febf5cc2c9a90dc0de0ffff3a93484779161bb887dd" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "c92e27812aaa787d95e7159e7e7da162d5fa7c8ea1b19f6035377860d34a7499" }
       ]
@@ -454,7 +506,7 @@
       "scope": "Exact selected tenant/subscription, environment and tagged private pilot RG/VM only",
       "rationale": "Generate a local operator binding from a trusted checksum-pinned selected installation receipt after reusing read-only account/group/immutable-VM preflight. This function does not invoke Run Command, authenticate, mutate azd state or grant permissions; receipt producer and live qualification remain separate gates.",
       "evidenceState": "code",
-      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" }]
+      "evidence": [{ "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" }]
     },
     {
       "resource": "Azure Resource Manager",
@@ -468,7 +520,7 @@
       "rationale": "Optional operator setup checks cached selected account/group/VM, then sends a hash-pinned stdlib host program to verify private runtime bindings and invoke the installed sealed operator command or ciphertext-only readback. The VM operator command reads its binding from the selected azd environment and verifies trusted HTTPS reachability before reserving a local attempt. Setup remains separate from provisioning; no grants are created.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/server/SetupTransport.psm1", "sha256": "0f12d4c9c96ff8b7142a08928a2bab45bd57483b91e1cd0b52a664a074f6a1fa" },
+        { "path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1" },
         { "path": "experiments/server/Invoke-SantaOperatorSetup.ps1", "sha256": "cf7d4e36a2dea3a44e5342deb1bbd5b6402250a7495e8165fbf2f9cc09b25e49" },
         { "path": "experiments/vm/Invoke-PrivateBackendOperatorSetup.ps1", "sha256": "4c9e7aca9d8269d00660ef339fd5bd23480da85360100f75c83f1c93aa68437f" },
         { "path": "experiments/server/operator_setup_host.py", "sha256": "c92e27812aaa787d95e7159e7e7da162d5fa7c8ea1b19f6035377860d34a7499" }
@@ -535,8 +587,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "583a1e2df40eb616b44c401ee86648d9597154a322f601742718bf5cb3b25d6f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -554,8 +606,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "583a1e2df40eb616b44c401ee86648d9597154a322f601742718bf5cb3b25d6f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -568,13 +620,13 @@
       "feature": "intune-package-publication",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "Existing manually invoked source requests this scope. This inventories the current request, not effective consent, minimal sufficiency or approval to grant it.",
+      "rationale": "Package Apply uses this existing delegated permission to read the current Intune enrollment for the verified pilot Entra registration, then checks it against the saved readiness report before app inventory.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "583a1e2df40eb616b44c401ee86648d9597154a322f601742718bf5cb3b25d6f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -592,8 +644,8 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntunePackage.ps1",
-          "sha256": "583a1e2df40eb616b44c401ee86648d9597154a322f601742718bf5cb3b25d6f",
-          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntunePackage.ps1"
+          "sha256": "b7e5aaee27f45947bb70ef4373ce3af3d469db0a6c2e86fe77d6414f96a73e56",
+          "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/c9329e0f8d9200fa62431503f71b9c30c69f9556/scripts/Invoke-SantaIntunePackage.ps1"
         }
       ]
     },
@@ -611,7 +663,7 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntuneProfiles.ps1",
-          "sha256": "abfe8321ccc723e849407097ab4438669471d3e170f3de2024ebea990e814885",
+          "sha256": "420117544decb5a4da362e97ddcfc53d658631dce53815c6b31b8f4b0f994be8",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntuneProfiles.ps1"
         }
       ]
@@ -630,8 +682,80 @@
       "evidence": [
         {
           "path": "scripts/Invoke-SantaIntuneProfiles.ps1",
-          "sha256": "abfe8321ccc723e849407097ab4438669471d3e170f3de2024ebea990e814885",
+          "sha256": "420117544decb5a4da362e97ddcfc53d658631dce53815c6b31b8f4b0f994be8",
           "documentationUrl": "https://github.com/nathanmcnulty/azd-santa/blob/9bd95c94fcf80c0bbc128896bfb7d8188f17cfaa/scripts/Invoke-SantaIntuneProfiles.ps1"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "DeviceManagementApps.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. An existing DeviceManagementApps.ReadWrite.All grant also satisfies this app read. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "b2d8b08714964610c1bbaabb7a85f4f873b2585269b6a8f36fb0a3dbe506dd3a"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "DeviceManagementManagedDevices.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "b2d8b08714964610c1bbaabb7a85f4f873b2585269b6a8f36fb0a3dbe506dd3a"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "Group.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "b2d8b08714964610c1bbaabb7a85f4f873b2585269b6a8f36fb0a3dbe506dd3a"
+        }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
+      "permission": "Device.Read.All",
+      "principal": "Selected signed-in pilot operator",
+      "phase": "discovery",
+      "feature": "intune-app-status",
+      "defaultEnabled": false,
+      "scope": "Explicit tenant, one-device pilot group and owned Intune app",
+      "rationale": "Read-only binding and inline app installation status. The command reuses existing Graph permissions and does not start sign-in or grant consent.",
+      "evidenceState": "code",
+      "evidence": [
+        {
+          "path": "scripts/Get-SantaIntuneAppStatus.ps1",
+          "sha256": "b2d8b08714964610c1bbaabb7a85f4f873b2585269b6a8f36fb0a3dbe506dd3a"
         }
       ]
     },
@@ -644,12 +768,12 @@
       "feature": "intune-profile-status",
       "defaultEnabled": false,
       "scope": "Explicit selected tenant and one-device Santa pilot",
-      "rationale": "The profile reader requires this scope. UseExistingSession checks the delegated Graph session without starting sign-in.",
+      "rationale": "Reads profile configuration and delivery status, including a read-only POST to getConfigurationPoliciesReportForDevice when deviceConfigurationStates returns HTTP 429. UseExistingSession checks the delegated Graph session without starting sign-in.",
       "evidenceState": "code",
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -667,7 +791,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -685,7 +809,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -703,7 +827,7 @@
       "evidence": [
         {
           "path": "scripts/Get-SantaIntuneProfileStatus.ps1",
-          "sha256": "a1bc61509c3b95e61e166608a22fc6f3c19269c2fb0bbea6f61445ec214ba5f0"
+          "sha256": "6439d85c79b3316590bc2301610c180b6a74cde5ea7c3e5f5fb62879ed9cc607"
         }
       ]
     },
@@ -712,15 +836,15 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "58ec1dc5786bfe1ea02222d1c7312c461a3e588dde7ac88f8d60f7fde01c6fc1",
+          "sha256": "61159918e961850a6596724a43e93f53cd8208473a8dc6bbcf6d4eaf7ee368c9",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "76fb14665de1c8261a0a2ce6fbf77345cf5ad796874b6dff36f8a87b0aea81e5",
+          "sha256": "351c0e80e1bf2d71ede8a1dd5de0ec3c2c5f9e33c88eaf87ad229bd931f2f738",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "1d183be5d7a08d27e72c336203d531fdbf001506cecec7d91ee23bfa949229cd",
+          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -738,15 +862,15 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "58ec1dc5786bfe1ea02222d1c7312c461a3e588dde7ac88f8d60f7fde01c6fc1",
+          "sha256": "61159918e961850a6596724a43e93f53cd8208473a8dc6bbcf6d4eaf7ee368c9",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "76fb14665de1c8261a0a2ce6fbf77345cf5ad796874b6dff36f8a87b0aea81e5",
+          "sha256": "351c0e80e1bf2d71ede8a1dd5de0ec3c2c5f9e33c88eaf87ad229bd931f2f738",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "1d183be5d7a08d27e72c336203d531fdbf001506cecec7d91ee23bfa949229cd",
+          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],
@@ -764,15 +888,15 @@
       "phase": "deployment",
       "evidence": [
         {
-          "sha256": "58ec1dc5786bfe1ea02222d1c7312c461a3e588dde7ac88f8d60f7fde01c6fc1",
+          "sha256": "61159918e961850a6596724a43e93f53cd8208473a8dc6bbcf6d4eaf7ee368c9",
           "path": "scripts/Santa.SyncProfilePublisher.psm1"
         },
         {
-          "sha256": "76fb14665de1c8261a0a2ce6fbf77345cf5ad796874b6dff36f8a87b0aea81e5",
+          "sha256": "351c0e80e1bf2d71ede8a1dd5de0ec3c2c5f9e33c88eaf87ad229bd931f2f738",
           "path": "scripts/Invoke-SantaIntuneSyncProfile.ps1"
         },
         {
-          "sha256": "1d183be5d7a08d27e72c336203d531fdbf001506cecec7d91ee23bfa949229cd",
+          "sha256": "7debd3c178bb035f16dc858ce6585d8366d923727defae13f0d0373753570c59",
           "path": "scripts/Santa.ProviderPlan.psm1"
         }
       ],

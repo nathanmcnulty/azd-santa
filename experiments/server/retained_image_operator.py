@@ -16,14 +16,13 @@ from retained_image_parts import MAX_MANIFEST, checked_document
 from retained_image_sas import ImageSasIssuer
 from retained_image_run_command import RunCommand
 import retained_image_runner as runner
-from restore_tooling_bundle import MAX_BUNDLE
+from restore_tooling_bundle import MAX_BUNDLE, read_regular_file
 
 SCOPE = 'azd-santa-image-retention-operator-v1'
 
 
 def read_bytes(path, maximum):
-    with Path(path).open('rb') as stream:
-        value = stream.read(maximum + 1)
+    value = read_regular_file(path, maximum)
     blob.need(0 < len(value) <= maximum)
     return value
 

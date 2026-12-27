@@ -19,27 +19,40 @@ compose=(docker --host unix:///var/run/docker.sock compose --project-name "$proj
 test "$(sysctl -n vm.max_map_count)" = 1048576
 "${compose[@]}" config --quiet
 timeout 120 "${compose[@]}" up --detach db redis rabbitmq elastic
-ready=false
-for attempt in {1..60}; do
-    if "${compose[@]}" exec -T db pg_isready -U zentral -d zentral >/dev/null 2>&1; then
-        ready=true
-        break
-    fi
-    sleep 2
-done
-test "$ready" = true
-"${compose[@]}" run --rm --no-deps --entrypoint python web server/manage.py shell --no-imports -c \
-    "import importlib; importlib.import_module('zentral.core.stores.provisioning'); from zentral.core.stores.models import Store; assert Store.objects.count()==1; s=Store.objects.get(provisioning_uid='elasticsearch'); assert s.backend=='ELASTICSEARCH' and s.admin_console"
+
+readiness_failed() {
+    printf 'Manual resume failed during %s readiness (status %s). Preserve evidence in %s and inspect the runtime before retrying.\n' \
+        "$1" "$2" "$logs" >&2
+    exit "$2"
+}
+
+# Bound each polling phase as a whole, including retries and their sleeps.
+# The extra time above 60 * 2s allows for probe execution. Kill the local
+# process group at the deadline so a TERM-resistant child cannot outlive it.
+timeout --signal=KILL 150s /bin/bash -c '
+    for attempt in {1..60}; do
+        if "$@" exec -T db pg_isready -U zentral -d zentral >/dev/null 2>&1; then
+            exit 0
+        fi
+        sleep 2
+    done
+    exit 1
+' _ "${compose[@]}" || readiness_failed database "$?"
+timeout --signal=KILL 120s "${compose[@]}" run --rm --no-deps --entrypoint python web server/manage.py shell --no-imports -c \
+    "import importlib; importlib.import_module('zentral.core.stores.provisioning'); from zentral.core.stores.models import Store; assert Store.objects.count()==1; s=Store.objects.get(provisioning_uid='elasticsearch'); assert s.backend=='ELASTICSEARCH' and s.admin_console" \
+    || readiness_failed 'Django store' "$?"
 timeout 120 "${compose[@]}" up --detach --no-deps workers celery
-ready=false
-for attempt in {1..60}; do
-    if "${compose[@]}" exec -T rabbitmq rabbitmqctl list_queues name consumers --formatter json > "$logs/queues.json" 2> "$logs/queues.stderr" &&
-        python3 -c "import json,pathlib; q=json.loads(pathlib.Path('$logs/queues.json').read_text()); assert all(any(row['name']==name and row['consumers']>0 for row in q) for name in ('store_events_Elasticsearch','enrich_events','process_events'))"; then
-        ready=true
-        break
-    fi
-    sleep 2
-done
-test "$ready" = true
+timeout --signal=KILL 150s /bin/bash -c '
+    logs=$1
+    shift
+    for attempt in {1..60}; do
+        if "$@" exec -T rabbitmq rabbitmqctl list_queues name consumers --formatter json > "$logs/queues.json" 2> "$logs/queues.stderr" &&
+            python3 -c "import json,pathlib,sys; q=json.loads(pathlib.Path(sys.argv[1]).read_text()); assert all(any(row[\"name\"]==name and row[\"consumers\"]>0 for row in q) for name in (\"store_events_Elasticsearch\",\"enrich_events\",\"process_events\"))" "$logs/queues.json"; then
+            exit 0
+        fi
+        sleep 2
+    done
+    exit 1
+' _ "$logs" "${compose[@]}" || readiness_failed RabbitMQ "$?"
 timeout 120 "${compose[@]}" up --detach --no-deps web
 echo SANTA_PRIVATE_MANUAL_RESUME_STARTED
