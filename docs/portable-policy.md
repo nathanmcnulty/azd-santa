@@ -24,7 +24,9 @@ Keep that file in your organization's secure recovery storage. It holds the
 key and storage location. Anyone with the file and backup data can read and
 modify the policy. Losing the file and the VM makes the backups unusable.
 
-For a replacement, retire the previous VM group first, retain the policy group
+For a replacement, verify the backup, stop sync, then use Stop and Retire.
+Retire checks the recovery file and disconnects the old subnet from the
+matching policy store before deleting the VM group. Keep the policy group
 and use a new lab name. Recover the file with owner-only permissions (0600).
 Use the same setup account for Azure CLI and delegated registration.
 
@@ -54,8 +56,8 @@ and uploads a new one only on change. Check the `azd-santa-policy.service`
 journal for the last verified filename. A deallocated VM cannot run the job.
 The first check after replacement can create a new baseline copy. Scheduled
 reads check the configured operator without requiring a fresh browser session.
-Restoring rules requires current Entra sign-in. This pilot has no external
-failure notifications yet.
+Restoring rules requires current Entra sign-in. The optional [maintenance timer](https-edge.md#schedule-maintenance) sends
+failure alerts when the controller can reach its mail service.
 
 ## What the replacement needs
 

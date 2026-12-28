@@ -160,6 +160,10 @@ def main():
               and re.fullmatch('[a-z0-9][a-z0-9-]{1,31}', environment))
     restore = selector != 'new'
     host.need(not restore or selector == 'latest' or store.NAME.fullmatch(selector))
+    if mode == 'location':
+        record = load_recovery(path, subscription, tenant)
+        print(json.dumps(dict(source=record['source'], account=record['account'])))
+        return
     if mode == 'plan':
         command.pilot.private_directory(path.parent)
         if restore:

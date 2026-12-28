@@ -5,7 +5,9 @@ param(
     [Parameter(Mandatory)][guid]$TenantId,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
-    [Parameter(Mandatory)][guid]$VmInstanceId
+    [Parameter(Mandatory)][guid]$VmInstanceId,
+    [ValidatePattern('\Astsp[a-z0-9]{13}\z')][string]$PolicyAccount,
+    [ValidatePattern('\A[a-z0-9-]{2,32}\z')][string]$PolicySource
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -34,7 +36,10 @@ function Invoke-LabAzure {
     if ($result) { ($result -join "`n") | ConvertFrom-Json -AsHashtable }
 }
 
-function Get-LabInventory {
+$policyGroup = "rg-azd-santa-policy-$PolicySource"
+$storeId = "/subscriptions/$subscription/resourceGroups/$policyGroup/providers/Microsoft.Storage/storageAccounts/$PolicyAccount"
+function Get-LabInventory([switch]$Detached) {
+    $script:linked = $false
     $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $SubscriptionId -EnvironmentName $EnvironmentName `
         -ReadAzure { param($Arguments) Invoke-LabAzure $Arguments }
     if ($target.TenantId -ine $TenantId.ToString() -or $target.VmInstanceId -ine $VmInstanceId.ToString() -or
@@ -70,7 +75,14 @@ function Get-LabInventory {
         $network = $account['networkRuleSet']
         if ($null -eq $network) { continue }
         foreach ($rule in $network['virtualNetworkRules']) {
-            if ($rule['virtualNetworkResourceId'] -like "$vnetId/subnets/*") {
+            $subnet = $rule['virtualNetworkResourceId'] ?? $rule['id']
+            if ($subnet -like "$vnetId/subnets/*") {
+                if (!$Detached -and $PolicyAccount -and $PolicySource -and $account['id'] -ieq $storeId -and
+                    $account['tags']['azd-santa-policy'] -ceq $PolicySource -and $subnet -ieq "$vnetId/subnets/host" -and
+                    $network['defaultAction'] -eq 'Deny' -and $network['virtualNetworkRules'].Count -eq 1) {
+                    $script:linked = $true
+                    continue
+                }
                 throw 'A storage account still references the lab subnet.'
             }
         }
@@ -79,10 +91,20 @@ function Get-LabInventory {
 }
 
 $initial = @(Get-LabInventory)
-if (-not $PSCmdlet.ShouldProcess($groupId, 'Permanently delete this disposable VM lab, including disk and public IP')) { return }
+$detach = $script:linked
+$operation = 'Permanently delete this disposable VM lab, including disk and public IP'
+if ($detach) { $operation += ". Disconnect its subnet from $storeId and preserve the policy archive" }
+if (-not $PSCmdlet.ShouldProcess($groupId, $operation)) { return }
 $current = @(Get-LabInventory)
 if (Compare-Object -ReferenceObject $initial -DifferenceObject $current) { throw 'Lab inventory changed before deletion.' }
 
+if ($detach -ne $script:linked) { throw 'Policy link changed before retirement.' }
+if ($detach) {
+    $null = Invoke-LabAzure @('storage','account','network-rule','remove','--resource-group',$policyGroup,
+        '--account-name',$PolicyAccount,'--subnet',"$vnetId/subnets/host")
+    $after = @(Get-LabInventory -Detached)
+    if (Compare-Object $initial $after) { throw 'Lab inventory changed after disconnecting storage.' }
+}
 try {
     $null = Invoke-LabAzure @('group', 'delete', '--name', $group, '--yes', '--no-wait')
 } catch {

@@ -158,6 +158,17 @@ if ($Action -eq 'Up') {
 if ($Action -eq 'Retire') {
     $retire = @{EnvironmentName=$EnvironmentName; TenantId=$binding.TenantId
         SubscriptionId=$binding.SubscriptionId; VmInstanceId=$binding.VmInstanceId}
+    $saved = & $vm {
+        param($name)
+        Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+    } $EnvironmentName
+    if ($saved['SANTA_POLICY_BACKUP'] -ceq 'true') {
+        $location = & python3 -I -B $controller location $saved['SANTA_POLICY_FILE'] unused latest $EnvironmentName $binding.SubscriptionId $binding.TenantId
+        if ($LASTEXITCODE) { throw 'Verify the separate recovery file before retiring this server.' }
+        $store = $location | ConvertFrom-Json
+        $retire.PolicyAccount = $store.account
+        $retire.PolicySource = $store.source
+    }
     & "$PSScriptRoot/Remove-SantaVmLab.ps1" @retire
     return
 }
