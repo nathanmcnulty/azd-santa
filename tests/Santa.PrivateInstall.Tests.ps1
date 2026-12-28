@@ -227,6 +227,17 @@ Describe 'Optional private VM azd installation' {
                 $ExpectedOrigin -ceq 'https://pilot.westus2.cloudapp.azure.com' -and $Target.VmInstanceId -eq $script:target.VmInstanceId
             }
         }
+        It 'rechecks the approved Entra origin and VM before each guided HTTPS action' {
+            $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
+            $script:values.SANTA_PRIVATE_ENTRA = 'true'
+            Mock Get-SantaHttpsEndpointFacts { @{ Fqdn = 'changed.example' } }
+            Mock Assert-PrivateStatusBinding {}
+            $approved = @{ Origin = 'https://approved.example' }
+            { Get-PrivateVmHeldHttpsReadiness synthetic -ApprovedBinding $approved } | Should -Throw '*approved origin*'
+            { Invoke-PrivateVmHeldCertificateTrial synthetic -ApprovedBinding $approved -WhatIf } | Should -Throw '*approved origin*'
+            { Invoke-PrivateVmRestrictedHttpsWindow synthetic '1.1.1.1/32' -ApprovedBinding $approved -WhatIf } | Should -Throw '*approved origin*'
+            Should -Invoke Assert-PrivateStatusBinding -Times 3 -Exactly
+        }
         It 'validates the staged guest proof through the selected azd environment' {
             $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
             $root = '/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-azd-santa-vm-synthetic/providers'

@@ -22,20 +22,35 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
         if ($Arguments[0] -eq 'up' -and $Arguments -contains 'fail') { throw 'hidden details' }
         return $Arguments -join ' '
     }
-    @{AZURE_ENV_NAME='lab01'; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
-      SANTA_PRIVATE_ENTRA='true'; SANTA_OPERATOR_BINDING_PATH="$PSScriptRoot/operator-binding-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}
+    $script:lab = $Arguments[3]
+    $entra = if ($script:lab -eq 'localonly') { 'false' } else { 'true' }
+    $envName = if ($script:lab -eq 'wrong') { 'other' } else { $script:lab }
+    @{AZURE_ENV_NAME=$envName; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
+      SANTA_PRIVATE_ENTRA=$entra; SANTA_OPERATOR_BINDING_PATH="$PSScriptRoot/operator-binding-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}
 }
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
 function Read-PrivateVmStatusFile { '{}' }
-function ConvertFrom-PrivateVmStatusJson { @{EnvironmentName='lab01'; TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Origin='https://lab.example'} }
+function ConvertFrom-PrivateVmStatusJson { @{EnvironmentName=$script:lab; VmInstanceId='abc'; TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Origin='https://lab.example'} }
 function Assert-SantaPrivateDestination {}
 function Assert-SantaSetupBinding {}
 function Assert-PrivateProvisionedVmOutputs {}
+function Assert-TestApproval($binding) {
+    if ($binding.Origin -cne 'https://lab.example' -or $binding.VmInstanceId -cne 'abc') { throw 'Missing approval' }
+}
+function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding) {
+    Assert-TestApproval $ApprovedBinding
+    @{acme_empty=($EnvironmentName -ne 'full')}
+}
+function Invoke-PrivateVmHeldCertificateTrial($EnvironmentName,$Mode,$ApprovedBinding) {
+    Assert-TestApproval $ApprovedBinding
+    "$EnvironmentName $Mode"
+}
+function Invoke-PrivateVmRestrictedHttpsWindow($EnvironmentName,$SourceCidr,$ApprovedBinding) {
+    Assert-TestApproval $ApprovedBinding
+    "$EnvironmentName $SourceCidr"
+}
 Export-ModuleMember -Function @()
 '@ | Set-Content "$vm/PrivateVmInstall.psm1"
-        'param($EnvironmentName) @{acme_empty=($EnvironmentName -eq "empty")}' | Set-Content "$vm/Get-SantaHeldHttpsReadiness.ps1"
-        'param($EnvironmentName,$Mode) "$EnvironmentName $Mode"' | Set-Content "$vm/Invoke-SantaHeldCertificateTrial.ps1"
-        'param($EnvironmentName,$SourceCidr) "$EnvironmentName $SourceCidr"' | Set-Content "$vm/Invoke-SantaRestrictedHttpsWindow.ps1"
         @'
 param($Action,$Serial,$HardwareUuid,$OperatorUsername,$OperatorEmail,$PrivateOutputPath,$Account,$DeploymentBindingPath,[switch]$ReadbackOnUnknown)
 if ($Action -eq 'Plan') { return @{scope='santa-pilot-enrollment-plan-v1'} }
@@ -63,6 +78,14 @@ $PSBoundParameters
         { & $command @install -EnvironmentName used } | Should -Throw '*rg-azd-santa-vm-used*'
         @(& $command @install -EnvironmentName used -WhatIf).Count | Should -Be 2
         { & $command @install -EnvironmentName fail } | Should -Throw '*Do not retry Install*'
+    }
+    It 'rejects non-Entra and wrong environments before confirmation for <_>' -ForEach @('Certificate','Open') {
+        { & $command localonly -Action $_ -SourceCidr 192.0.2.1/32 -WhatIf } | Should -Throw '*Entra HTTPS lab*'
+        { & $command wrong -Action $_ -SourceCidr 192.0.2.1/32 -WhatIf } | Should -Throw '*Wrong environment*'
+    }
+    It 'stops before endpoint selection under WhatIf' {
+        & $command drift -Action Open -SourceCidr 192.0.2.1/32 -WhatIf | Should -BeNullOrEmpty
+        & $command drift -Action Certificate -WhatIf | Should -BeNullOrEmpty
     }
     It 'issues only for empty storage and passes through the restricted source' {
         (& $command empty -Action Certificate -Confirm:$false) | Should -Be 'empty Issue'

@@ -11,7 +11,7 @@ ZIP, bring its two `.azure/azd-santa/intune-{profiles-receipt,profile-status}.js
 files into the same directory in the matching full checkout. Confirm Santa is
 healthy, unsynced and in Monitor mode on the one approved Mac.
 
-Use PowerShell 7.6+ on Linux or macOS, Azure CLI and azd signed into the approved
+Use one dedicated PowerShell 7.6+ session on Linux or macOS, Azure CLI and azd signed into the approved
 subscription, Python 3 with `cryptography`, and Microsoft.Graph.Authentication.
 Get approval for the lab, Entra app, network access and profile change. Keep
 credentials off the command line and disable transcripts. Replace the examples
@@ -81,7 +81,7 @@ and export together. It cannot perform the review for you.
 
 ## 4. Review and connect
 
-Use a dedicated PowerShell session. For an azd Intune deployment set
+Continue in the same window. Set the request context immediately after Graph sign-in, before any Graph requests. For an azd Intune deployment set
 `$mac.EnvironmentName` to the **Intune** environment name. Omit that line for
 the standalone files. Check the tenant, Mac, group and origin before confirming.
 

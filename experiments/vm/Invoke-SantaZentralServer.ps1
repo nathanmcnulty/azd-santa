@@ -33,53 +33,80 @@ if ($Action -in 'Plan','Install') {
 }
 
 $vm = Import-Module (Join-Path $PSScriptRoot 'PrivateVmInstall.psm1') -PassThru
-switch ($Action) {
-    Install {
-        if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".azure/$EnvironmentName")) {
-            throw 'Install requires a fresh nested azd environment. Inspect any previous attempt.'
-        }
-        & $vm { param($name) Invoke-PrivateEntraSeal $name } $EnvironmentName
-        if (!$PSCmdlet.ShouldProcess($origin, "Create nested environment and provision Entra lab in $SubscriptionId")) { return }
-        & $vm {
-            param($name,$subscription,$settings)
-            $group = "rg-azd-santa-vm-$name"
-            Write-Host "Checking that $group is unused in $subscription."
-            $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
-            if ($exists -isnot [bool] -or $exists) { throw "Cannot confirm $group is absent. Inspect the subscription or choose a fresh name." }
-            $stage = "Creating nested azd environment $name"
-            try {
-                Write-Host $stage
-                Invoke-PrivateAzd @('env','new',$name,'--subscription',"$subscription",'--location','westus2','--no-prompt')
-                foreach ($flag in $settings) {
-                    $stage = "Setting $flag"
-                    Write-Host $stage
-                    Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
-                }
-                $stage = "Running azd up for $name"
-                Write-Host "$stage. Provisioning and backend installation can take several minutes. Output is suppressed."
-                Invoke-PrivateAzd @('up','--environment',$name,'--no-prompt')
-                Write-Host 'azd up completed. Browser sign-in and device health remain unverified.'
-            } catch {
-                throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
-            }
-        } $EnvironmentName $SubscriptionId $flags
-        return
+if ($Action -eq 'Install') {
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".azure/$EnvironmentName")) {
+        throw 'Install requires a fresh nested azd environment. Inspect any previous attempt.'
     }
-    Certificate {
-        if (!$PSCmdlet.ShouldProcess($EnvironmentName,'Run guest readiness and temporarily open TCP443 to issue if empty')) { return }
-        $ready = & "$PSScriptRoot/Get-SantaHeldHttpsReadiness.ps1" -EnvironmentName $EnvironmentName
+    & $vm { param($name) Invoke-PrivateEntraSeal $name } $EnvironmentName
+    if (!$PSCmdlet.ShouldProcess($origin, "Create nested environment and provision Entra lab in $SubscriptionId")) { return }
+    & $vm {
+        param($name,$subscription,$settings)
+        $group = "rg-azd-santa-vm-$name"
+        Write-Host "Checking that $group is unused in $subscription."
+        $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
+        if ($exists -isnot [bool] -or $exists) { throw "Cannot confirm $group is absent. Inspect the subscription or choose a fresh name." }
+        $stage = "Creating nested azd environment $name"
+        try {
+            Write-Host $stage
+            Invoke-PrivateAzd @('env','new',$name,'--subscription',"$subscription",'--location','westus2','--no-prompt')
+            foreach ($flag in $settings) {
+                $stage = "Setting $flag"
+                Write-Host $stage
+                Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
+            }
+            $stage = "Running azd up for $name"
+            Write-Host "$stage. Provisioning and backend installation can take several minutes. Output is suppressed."
+            Invoke-PrivateAzd @('up','--environment',$name,'--no-prompt')
+            Write-Host 'azd up completed. Browser sign-in and device health remain unverified.'
+        } catch {
+            throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
+        }
+    } $EnvironmentName $SubscriptionId $flags
+    return
+}
+
+$path,$binding = & $vm {
+    param($name,$settings)
+    $values = Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+    foreach ($flag in $settings) {
+        if ($values[$flag] -isnot [string] -or $values[$flag] -cne 'true') { throw 'Select an installed Entra HTTPS lab.' }
+    }
+    $file = $values['SANTA_OPERATOR_BINDING_PATH']
+    if ($values['AZURE_ENV_NAME'] -cne $name -or $file -isnot [string] -or
+        [IO.Path]::GetDirectoryName($file) -cne (Get-PrivateEnvironmentDirectory $name) -or
+        [IO.Path]::GetFileName($file) -cnotmatch '\Aoperator-binding-[a-f0-9]{32}\.json\z') { throw 'Wrong environment or binding path.' }
+    try {
+        Assert-SantaPrivateDestination (Join-Path (Get-PrivateEnvironmentDirectory $name) ("path-check-" + [guid]::NewGuid()))
+        $bound = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $file 4096)
+        Assert-SantaSetupBinding $bound
+        Assert-PrivateProvisionedVmOutputs $values $bound
+        if ($bound.EnvironmentName -cne $name) { throw 'Environment mismatch.' }
+    } catch { throw 'Invalid or mismatched operator binding.' }
+    $file,$bound
+} $EnvironmentName $flags
+
+if ($Action -in 'Certificate','Open') {
+    $operation = 'Run guest readiness and temporarily open TCP443 to issue if empty'
+    if ($Action -eq 'Open') {
+        if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
+        $operation = "Allow HTTPS from $SourceCidr for up to five minutes"
+    }
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
+
+    & $vm {
+        param($approved,$task,$cidr)
+        $name = $approved.EnvironmentName
+        if ($task -eq 'Open') {
+            Write-Host "After the opening notice, visit $($approved.Origin)/accounts/login/"
+            Invoke-PrivateVmRestrictedHttpsWindow -EnvironmentName $name -ApprovedBinding $approved -SourceCidr $cidr -Confirm:$false
+            return
+        }
+        $ready = Get-PrivateVmHeldHttpsReadiness -EnvironmentName $name -ApprovedBinding $approved
         if ($ready.acme_empty -isnot [bool]) { throw 'Missing ACME readiness evidence.' }
         if (!$ready.acme_empty) { return $ready }
-        & "$PSScriptRoot/Invoke-SantaHeldCertificateTrial.ps1" -EnvironmentName $EnvironmentName -Mode Issue -Confirm:$false
-        return
-    }
-    Open {
-        if (!$SourceCidr) { throw 'Supply -SourceCidr (IPv4 /32).' }
-        if (!$PSCmdlet.ShouldProcess($EnvironmentName,"Allow HTTPS from $SourceCidr for up to five minutes")) { return }
-        Write-Host 'After the opening notice, visit /accounts/login/ on the lab origin.'
-        & "$PSScriptRoot/Invoke-SantaRestrictedHttpsWindow.ps1" -EnvironmentName $EnvironmentName -SourceCidr $SourceCidr -Confirm:$false
-        return
-    }
+        Invoke-PrivateVmHeldCertificateTrial -EnvironmentName $name -ApprovedBinding $approved -Mode Issue -Confirm:$false
+    } $binding $Action $SourceCidr
+    return
 }
 
 if ($Account -cnotmatch '\A[A-Za-z0-9.+_-]+@[A-Za-z0-9.-]+\z' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty) {
@@ -102,25 +129,6 @@ for ($parent = $directory; $parent; $parent = $parent.Parent) {
         (Test-Path -LiteralPath (Join-Path $parent.FullName '.git'))) { throw 'Choose a non-link directory outside Git.' }
 }
 
-$path,$binding = & $vm {
-    param($name,$settings)
-    $values = Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
-    foreach ($flag in $settings) {
-        if ($values[$flag] -cne 'true') { throw 'Select an installed Entra HTTPS lab.' }
-    }
-    $file = $values['SANTA_OPERATOR_BINDING_PATH']
-    if ($values['AZURE_ENV_NAME'] -cne $name -or $file -isnot [string] -or
-        [IO.Path]::GetDirectoryName($file) -cne (Get-PrivateEnvironmentDirectory $name) -or
-        [IO.Path]::GetFileName($file) -cnotmatch '\Aoperator-binding-[a-f0-9]{32}\.json\z') { throw 'Wrong environment or binding path.' }
-    try {
-        Assert-SantaPrivateDestination (Join-Path (Get-PrivateEnvironmentDirectory $name) ("path-check-" + [guid]::NewGuid()))
-        $bound = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $file 4096)
-        Assert-SantaSetupBinding $bound
-        Assert-PrivateProvisionedVmOutputs $values $bound
-        if ($bound.EnvironmentName -cne $name) { throw 'Environment mismatch.' }
-    } catch { throw 'Invalid or mismatched operator binding.' }
-    $file,$bound
-} $EnvironmentName $flags
 $username = "entra-$($binding.TenantId)-$OperatorObjectId"
 $pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'
 $options = @{ DeploymentBindingPath=$path; Account=$Account; OperatorUsername=$username
