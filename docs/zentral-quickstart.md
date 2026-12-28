@@ -39,6 +39,10 @@ Choose **one** setup path. Both run the nested `azd up` and offer to obtain
 a trusted certificate. Certificate validation temporarily exposes port 443
 with the application held offline. Confirm the printed address.
 
+For optional [hourly policy backup or recovery](portable-policy.md), choose
+`-BackupKeyFile` or `-RestoreFrom` on the `Up` line below. Both use a separate
+storage group that survives VM retirement.
+
 **Automatic registration** requires an authorized setup administrator. Use
 a dedicated process with the three delegated Graph permissions below only
 if your organization approves them. They are powerful directory permissions

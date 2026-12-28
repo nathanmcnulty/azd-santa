@@ -122,6 +122,26 @@ New-Item -ItemType File "$PSScriptRoot/registered" -ErrorAction Stop
         Test-Path "$vm/registered" | Should -BeTrue
         $output[-2] | Should -BeExactly 'up --environment school --no-prompt'
         $output[-1] | Should -BeExactly 'school Issue'
+        @'
+import sys, json
+action, file, user, selection, env, subscription, tenant = sys.argv[1:]
+assert selection == 'latest' and user == 'setup@example.invalid'
+assert file.endswith('/recovery.json')
+if action == 'provision':
+    assert json.load(sys.stdin)['binding']['EnvironmentName'] == env
+    print('private-store-selected')
+else:
+    assert action == 'plan'
+'@ | Set-Content "$server/policy_control.py"
+        Remove-Item "$vm/registered"
+        $key = "$TestDrive/recovery.json"
+        { & $command @up -RestoreFrom $key -BackupKeyFile $key } | Should -Throw '*one absolute*'
+        { & $command @up -RestoreFrom 'relative' } | Should -Throw '*one absolute*'
+        $output = & $command @up -RestoreFrom $key
+        $output | Should -Contain 'env set SANTA_POLICY_BACKUP true --environment school --no-prompt'
+        $output | Should -Contain 'env set SANTA_POLICY_SELECTION latest --environment school --no-prompt'
+        $output | Should -Contain 'private-store-selected'
+        $output[-1] | Should -BeExactly 'school Issue'
     }
     It 'resumes only the deallocated installation after scheduling shutdown and rechecking its identity' {
         (& $command lab01 -Action Resume -Confirm:$false).PowerState | Should -Be running

@@ -3,6 +3,7 @@ param location string
 param sshPublicKey string
 param tags object
 param adminUsername string = 'santalab'
+param policyIdentity bool = false
 param enableBackupStorageEndpoint bool = false
 param existingHostServiceEndpoints array = []
 
@@ -94,6 +95,7 @@ resource nic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
 
 resource vm 'Microsoft.Compute/virtualMachines@2024-11-01' = {
   name: 'vm-santa-lab'
+  identity: policyIdentity ? { type: 'SystemAssigned' } : null
   location: location
   tags: tags
   properties: {
