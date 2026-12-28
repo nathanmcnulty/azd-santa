@@ -192,7 +192,7 @@ if ($Action -in 'Resume','Stop') {
         }
         function Confirm-SelectedVm {
             $current = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $approved.SubscriptionId -EnvironmentName $approved.EnvironmentName `
-                -StrictIdentity -ExpectedTenantId $approved.TenantId
+                -StrictIdentity -ExpectedTenantId $approved.TenantId -ReadAzure { param($Arguments) Invoke-PrivateAzure -Arguments $Arguments -SingleDocument }
             Assert-PrivateStatusBinding $approved $current
         }
         if ($task -eq 'Stop') {

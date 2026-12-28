@@ -50,6 +50,8 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
 function Read-PrivateVmStatusFile { '{}' }
 function Get-SantaPrivateVmDeploymentTarget {
+    param([switch]$StrictIdentity, [scriptblock]$ReadAzure)
+    if ($StrictIdentity -and (!$ReadAzure -or $ReadAzure.ToString() -notmatch "-SingleDocument")) { throw "Expected the strict JSON reader" }
     if ($script:lab -eq 'swap' -and $script:scheduled) { return @{VmInstanceId='other'} }
     @{VmId='vm';VmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}
 }
