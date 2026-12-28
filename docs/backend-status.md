@@ -43,6 +43,15 @@ while the source application was starting after reboot and passed after
 startup finished. Live certificate renewal, mail delivery and long-term
 credential rollover still need verification.
 
+### Single-user setup follow-up
+
+A separate lab registration using Graph PowerShell verified that only the
+assigned operator had an `openid profile` grant. An empty security group
+could also be assigned the app role. No member signed in through the group.
+The guided removal command signed in, deleted the registration and closed
+its setup session. Directory readback confirmed removal after replication.
+The test did not deploy a VM or exercise the browser callback with that grant.
+
 ## Evidence and remaining work
 
 The evidence below includes the native pilot follow-up and the isolated Zentral image recovery trial.

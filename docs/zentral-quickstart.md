@@ -43,14 +43,17 @@ For optional [hourly policy backup or recovery](portable-policy.md), choose
 `-BackupKeyFile` or `-RestoreFrom` on the `Up` line below. Both use a separate
 storage group that survives VM retirement.
 
-**Automatic registration** requires an authorized setup administrator. Use
-a dedicated process with the three delegated Graph permissions below only
-if your organization approves them. They are powerful directory permissions
-for setup and removal. The new app gets only [single-user consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-consent-single-user)
-for `openid profile`. The Graph sign-in itself may require consent.
-Use the guided command below for preconsent. Running bare `azd up` skips
-registration. If the operator sees an unexpected consent prompt, leave
-organization-wide consent unchecked and verify the selected app and account.
+**Automatic registration** uses Graph PowerShell during guided setup.
+Run in a fresh PowerShell window as an authorized administrator.
+`-SetupSignIn` requests `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`
+and `DelegatedPermissionGrant.ReadWrite.All` for setup and removal. The command
+closes its own Graph session. If you already have a setup session with these
+permissions, zero retries and a 30-second timeout, omit `-SetupSignIn`.
+
+The new app gets [single-user consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-consent-single-user)
+for `openid profile`. The administrator may still need to authorize Graph
+PowerShell. Bare `azd up` skips registration. If Zentral asks for consent,
+leave organization-wide consent unchecked and check the app and account.
 
 ```powershell
 $identity = @{
@@ -59,11 +62,7 @@ $identity = @{
     TenantId = Read-Host 'Entra tenant ID for the Azure subscription'
     ExpectedAccount = Read-Host 'Setup administrator UPN'
 }
-$setupScopes = 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All'
-Connect-MgGraph -TenantId $identity.TenantId -ContextScope Process -Scopes $setupScopes
-Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30
-& $server @lab @identity -Action Up -RegisterOperator
-Disconnect-MgGraph
+& $server @lab @identity -Action Up -RegisterOperator -SetupSignIn
 ```
 
 This creates a new single-tenant Web app with the exact callback, requires
@@ -86,7 +85,7 @@ Add `-KeepRunning` separately to skip automatic VM shutdown. For a fresh
 server that also backs up policy, replace the Up line above with this one.
 
 ```powershell
-& $server @lab @identity -Action Up -RegisterOperator -ManagedSignIn -KeepRunning -BackupKeyFile "$HOME/private/santa-recovery.json"
+& $server @lab @identity -Action Up -RegisterOperator -SetupSignIn -ManagedSignIn -KeepRunning -BackupKeyFile "$HOME/private/santa-recovery.json"
 ```
 
 On a fresh replacement use `-RestoreFrom` with the same file in place of
@@ -202,16 +201,13 @@ which [deletes the lab group, disk and public IP](../experiments/vm/README.md#co
 & $server @lab -Action Retire
 ```
 
-For automatic registration, reconnect as the same setup administrator.
-Removal checks the saved IDs, callback, operator, grant and credential before
-revoking access, deleting the two app objects and removing the generated files.
+For automatic registration, sign out of any active Intune Graph session
+first. Use the same setup administrator. Removal checks the saved IDs,
+callback, operator, grant and credential before revoking access, deleting
+the two app objects and removing the generated files.
 
 ```powershell
-Disconnect-MgGraph
-Connect-MgGraph -TenantId $identity.TenantId -ContextScope Process -Scopes $setupScopes
-Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30
-./experiments/vm/Invoke-SantaZentralIdentity.ps1 @lab @identity -Action Remove
-Disconnect-MgGraph
+& $server @lab @identity -Action RemoveOperator -SetupSignIn
 ```
 
 For manual registration revoke the temporary credential and remove the

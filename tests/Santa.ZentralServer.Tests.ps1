@@ -111,6 +111,52 @@ $PSBoundParameters
 '@ | Set-Content "$server/Invoke-SantaPilotEnrollment.ps1"
     }
 
+    It 'signs in only after confirmation and releases the setup session after registration and removal' -Skip:$IsWindows {
+        @'
+param($Action,$ExpectedAccount,[switch]$Confirm)
+if ($ExpectedAccount -ne 'setup@example.invalid' -or !(Test-Path "$PSScriptRoot/connected")) { throw 'Wrong setup account' }
+New-Item -ItemType File "$PSScriptRoot/$Action" -ErrorAction Stop | Out-Null
+'@ | Set-Content "$vm/Invoke-SantaZentralIdentity.ps1"
+        $trace = @{path="$vm/connected";active=$false;events=[Collections.Generic.List[string]]::new();fail=$false}
+        function Get-MgContext { if ($trace.active) { @{Account='setup@example.invalid'} } }
+        function Connect-MgGraph($TenantId,$LoginHint,$Scopes,$ContextScope,[switch]$NoWelcome) {
+            $TenantId | Should -Be $setup.TenantId
+            $LoginHint | Should -BeExactly $setup.ExpectedAccount
+            $ContextScope | Should -BeExactly Process
+            $Scopes | Should -Be @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All')
+            $trace.active=$true
+            $trace.events.Add('login')
+        }
+        function Set-MgRequestContext($MaxRetry,$ClientTimeout) {
+            $MaxRetry | Should -Be 0
+            $ClientTimeout | Should -Be 30
+            $trace.events.Add('settings')
+            if ($trace.fail) { throw 'Cannot set policy' }
+            $null=New-Item -ItemType File $trace.path
+        }
+        function Disconnect-MgGraph { Remove-Item $trace.path -ErrorAction SilentlyContinue; $trace.active=$false; $trace.events.Add('logout') }
+        $setup = @{TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';ExpectedAccount='setup@example.invalid'
+            OperatorObjectId=$sub;SubscriptionId=$sub;EnvironmentName='school';Confirm=$false;SetupSignIn=$true}
+        $null = & $command @setup -Action Up -RegisterOperator -WhatIf
+        $null = & $command @setup -Action RemoveOperator -WhatIf
+        { & $command @setup -Action Plan } | Should -Throw '*SetupSignIn requires*'
+        $trace.active=$true
+        { & $command @setup -Action RemoveOperator } | Should -Throw '*fresh PowerShell*'
+        $trace.active | Should -BeTrue
+        $trace.events.Count | Should -Be 0
+        $trace.active=$false
+        $null = & $command @setup -Action Up -RegisterOperator
+        $null = & $command @setup -Action RemoveOperator
+        Test-Path "$vm/Register" | Should -BeTrue
+        Test-Path "$vm/Remove" | Should -BeTrue
+        $trace.events.ToArray() | Should -Be @('login','settings','logout','login','settings','logout')
+        $trace.events.Clear()
+        $trace.fail=$true
+        { & $command @setup -Action Up -RegisterOperator } | Should -Throw '*Cannot set policy*'
+        $trace.events.ToArray() | Should -Be @('login','settings','logout')
+        $trace.active | Should -BeFalse
+    }
+
     It 'combines registration, installation and issuance for the approved subscription only' -Skip:$IsWindows {
         @'
 param($Action,$OperatorObjectId,$TenantId,$ExpectedAccount,$EnvironmentName,$SubscriptionId,[switch]$Confirm)

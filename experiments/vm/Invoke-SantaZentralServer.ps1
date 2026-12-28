@@ -5,6 +5,8 @@ Manage one disposable Entra-only Zentral lab in West US 2.
 .DESCRIPTION
 Up combines Install and Certificate. Add -RegisterOperator with -TenantId,
 -OperatorObjectId and -ExpectedAccount for delegated single-user Entra setup.
+Add -SetupSignIn to open and close a process-only Graph session for Up
+with -RegisterOperator or for RemoveOperator. Otherwise bring a setup session.
 Up with -BackupKeyFile creates a separate policy store and recovery file.
 Use -RestoreFrom with that file on a replacement. Enroll finishes recovery.
 Stop deallocates the selected VM. Resume starts that same deallocated VM
@@ -28,8 +30,8 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
-    [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
+    [ValidateSet('Plan','Up','RemoveOperator','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
+    [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [switch]$SetupSignIn, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
     [string]$BackupKeyFile, [string]$RestoreFrom,
@@ -39,10 +41,18 @@ $ErrorActionPreference = 'Stop'
 $flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
 if ($ManagedSignIn -and !$RegisterOperator) { throw 'ManagedSignIn requires Up -RegisterOperator.' }
 if ($KeepRunning -and $Action -notin 'Up','Resume') { throw 'KeepRunning requires Up or Resume.' }
-if ($RegisterOperator -and ($Action -ne 'Up' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
-    !$TenantId -or $TenantId -eq [guid]::Empty -or !$ExpectedAccount)) {
-    throw 'Registration requires Up with TenantId, OperatorObjectId and ExpectedAccount.'
-}
+if ($RegisterOperator -and $Action -ne 'Up') { throw 'RegisterOperator requires Up.' }
+$directoryAction = $RegisterOperator -or $Action -eq 'RemoveOperator'
+if ($SetupSignIn -and !$directoryAction) { throw 'SetupSignIn requires Up -RegisterOperator or RemoveOperator.' }
+if ($directoryAction) {
+    if ($IsWindows -or !$SubscriptionId -or $SubscriptionId -eq [guid]::Empty -or
+        !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or !$TenantId -or $TenantId -eq [guid]::Empty -or
+        [string]::IsNullOrWhiteSpace($ExpectedAccount)) {
+        throw 'Use Linux or macOS with SubscriptionId, TenantId, OperatorObjectId and ExpectedAccount.'
+    }
+    $registration = @{EnvironmentName=$EnvironmentName; SubscriptionId=$SubscriptionId; TenantId=$TenantId
+        ExpectedAccount=$ExpectedAccount; OperatorObjectId=$OperatorObjectId}
+} else { $registration = $null }
 $controller = Join-Path $PSScriptRoot '../server/policy_control.py'
 $policyFile = if ($RestoreFrom) { $RestoreFrom } else { $BackupKeyFile }
 $selection = if ($Snapshot) { $Snapshot } elseif ($RestoreFrom) { 'latest' } else { 'new' }
@@ -82,87 +92,107 @@ if ($Action -in 'Install','Up') {
         $operation += ". Configure a VM identity and a separate policy store with container-level create/read access. Selection: $selection"
     }
     if (!$PSCmdlet.ShouldProcess($origin, $operation)) { return }
-    $registration = if ($RegisterOperator) {
-        @{EnvironmentName=$EnvironmentName; SubscriptionId=$SubscriptionId; TenantId=$TenantId
-          ExpectedAccount=$ExpectedAccount; OperatorObjectId=$OperatorObjectId}
-    }
-    & $vm {
-        param($name,$subscription,$settings,$identity,$registration,$file,$snapshotName,$continuous)
-        $group = "rg-azd-santa-vm-$name"
-        Write-Host "Checking that $group is unused in $subscription."
-        $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
-        if ($exists -isnot [bool] -or $exists) { throw "Cannot confirm $group is absent. Inspect the subscription or choose a fresh name." }
-        if ($registration) {
-            if ($IsWindows) { throw 'Registration requires Linux or macOS.' }
-            & python3 -I -B -c 'import cryptography' 2>$null
-            if ($LASTEXITCODE) { throw 'Install Python 3 cryptography before registration.' }
-            $selected = Invoke-PrivateAzure @('account','show','--subscription',"$subscription") -SingleDocument
-            if ($selected.tenantId -ne "$($registration.TenantId)" -or $selected.id -ne "$subscription" -or
-                $selected.state -ne 'Enabled') { throw 'Azure subscription and Entra tenant mismatch.' }
-            $null = & $identity @registration -Action Register -ManagedSignIn:('SANTA_OPERATOR_FEDERATION' -in $settings) -Confirm:$false
-            Invoke-PrivateEntraSeal $name
-        }
-        $stage = "Creating nested azd environment $name"
-        try {
-            Write-Host $stage
-            Invoke-PrivateAzd @('env','new',$name,'--subscription',"$subscription",'--location','westus2','--no-prompt')
-            foreach ($flag in $settings) {
-                $stage = "Setting $flag"
-                Write-Host $stage
-                Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
-            }
-            if ($continuous) {
-                Invoke-PrivateAzd @('env','set','SANTA_KEEP_RUNNING','true','--environment',$name,'--no-prompt')
-            }
-            if ($file) {
-                foreach ($pair in @(@('SANTA_POLICY_BACKUP','true'),@('SANTA_POLICY_FILE',$file),@('SANTA_POLICY_SELECTION',$snapshotName))) {
-                    Invoke-PrivateAzd @('env','set',$pair[0],$pair[1],'--environment',$name,'--no-prompt')
-                }
-            }
-            $stage = "Running azd up for $name"
-            Write-Host "$stage. Provisioning and backend installation can take several minutes. Output is suppressed."
-            Invoke-PrivateAzd @('up','--environment',$name,'--no-prompt')
-            Write-Host 'azd up completed. Browser sign-in and device health remain unverified.'
-        } catch {
-            throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
-        }
-    } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration $policyFile $selection $KeepRunning
-    if ($Action -eq 'Install') { return }
+} elseif ($Action -eq 'RemoveOperator') {
+    if (!$PSCmdlet.ShouldProcess("$EnvironmentName in $TenantId for $OperatorObjectId", 'Remove the recorded Zentral app, operator assignment and consent')) { return }
 }
 
-$path,$binding = & $vm {
-    param($name,$settings)
-    $values = Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
-    foreach ($flag in $settings) {
-        if ($values[$flag] -isnot [string] -or $values[$flag] -cne 'true') { throw 'Select an installed Entra HTTPS lab.' }
+# Never replace or disconnect a session that belongs to the caller.
+$ownSession = $false
+try {
+    if ($SetupSignIn) {
+        if (Get-MgContext -ErrorAction Stop) { throw 'Use a fresh PowerShell session for SetupSignIn or omit it to use your existing setup session.' }
+        $scopes = 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All'
+        $ownSession = $true
+        Connect-MgGraph -TenantId $TenantId -LoginHint $ExpectedAccount -Scopes $scopes -ContextScope Process -NoWelcome -ErrorAction Stop | Out-Null
+        Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30 -Confirm:$false -ErrorAction Stop | Out-Null
     }
-    $file = $values['SANTA_OPERATOR_BINDING_PATH']
-    if ($values['AZURE_ENV_NAME'] -cne $name -or $file -isnot [string] -or
-        [IO.Path]::GetDirectoryName($file) -cne (Get-PrivateEnvironmentDirectory $name) -or
-        [IO.Path]::GetFileName($file) -cnotmatch '\Aoperator-binding-[a-f0-9]{32}\.json\z') { throw 'Wrong environment or binding path.' }
-    try {
-        Assert-SantaPrivateDestination (Join-Path (Get-PrivateEnvironmentDirectory $name) ("path-check-" + [guid]::NewGuid()))
-        $bound = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $file 4096)
-        Assert-SantaSetupBinding $bound
-        Assert-PrivateProvisionedVmOutputs $values $bound
-        if ($bound.EnvironmentName -cne $name) { throw 'Environment mismatch.' }
-    } catch { throw 'Invalid or mismatched operator binding.' }
-    $file,$bound
-} $EnvironmentName $flags
+    if ($Action -eq 'RemoveOperator') {
+        & "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" @registration -Action Remove -Confirm:$false
+        return
+    }
+    if ($Action -in 'Install','Up') {
+        & $vm {
+            param($name,$subscription,$settings,$identity,$registration,$file,$snapshotName,$continuous)
+            $group = "rg-azd-santa-vm-$name"
+            Write-Host "Checking that $group is unused in $subscription."
+            $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
+            if ($exists -isnot [bool] -or $exists) { throw "Cannot confirm $group is absent. Inspect the subscription or choose a fresh name." }
+            if ($registration) {
+                if ($IsWindows) { throw 'Registration requires Linux or macOS.' }
+                & python3 -I -B -c 'import cryptography' 2>$null
+                if ($LASTEXITCODE) { throw 'Install Python 3 cryptography before registration.' }
+                $selected = Invoke-PrivateAzure @('account','show','--subscription',"$subscription") -SingleDocument
+                if ($selected.tenantId -ne "$($registration.TenantId)" -or $selected.id -ne "$subscription" -or
+                    $selected.state -ne 'Enabled') { throw 'Azure subscription and Entra tenant mismatch.' }
+                $null = & $identity @registration -Action Register -ManagedSignIn:('SANTA_OPERATOR_FEDERATION' -in $settings) -Confirm:$false
+                Invoke-PrivateEntraSeal $name
+            }
+            $stage = "Creating nested azd environment $name"
+            try {
+                Write-Host $stage
+                Invoke-PrivateAzd @('env','new',$name,'--subscription',"$subscription",'--location','westus2','--no-prompt')
+                foreach ($flag in $settings) {
+                    $stage = "Setting $flag"
+                    Write-Host $stage
+                    Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
+                }
+                if ($continuous) {
+                    Invoke-PrivateAzd @('env','set','SANTA_KEEP_RUNNING','true','--environment',$name,'--no-prompt')
+                }
+                if ($file) {
+                    foreach ($pair in @(@('SANTA_POLICY_BACKUP','true'),@('SANTA_POLICY_FILE',$file),@('SANTA_POLICY_SELECTION',$snapshotName))) {
+                        Invoke-PrivateAzd @('env','set',$pair[0],$pair[1],'--environment',$name,'--no-prompt')
+                    }
+                }
+                $stage = "Running azd up for $name"
+                Write-Host "$stage. Provisioning and backend installation can take several minutes. Output is suppressed."
+                Invoke-PrivateAzd @('up','--environment',$name,'--no-prompt')
+                Write-Host 'azd up completed. Browser sign-in and device health remain unverified.'
+            } catch {
+                throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
+            }
+        } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration $policyFile $selection $KeepRunning
+        if ($Action -eq 'Install') { return }
+    }
 
-if ($Action -eq 'Up') {
-    if ($binding.Origin -cne $origin -or $binding.SubscriptionId -ne "$SubscriptionId" -or
-        ($RegisterOperator -and $binding.TenantId -ne "$TenantId")) { throw 'Installed target differs from the approved lab.' }
-    if ($ManagedSignIn) {
-        & "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" @registration -Action Federate -VmInstanceId $binding.VmInstanceId -Confirm:$false
+    $path,$binding = & $vm {
+        param($name,$settings)
+        $values = Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+        foreach ($flag in $settings) {
+            if ($values[$flag] -isnot [string] -or $values[$flag] -cne 'true') { throw 'Select an installed Entra HTTPS lab.' }
+        }
+        $file = $values['SANTA_OPERATOR_BINDING_PATH']
+        if ($values['AZURE_ENV_NAME'] -cne $name -or $file -isnot [string] -or
+            [IO.Path]::GetDirectoryName($file) -cne (Get-PrivateEnvironmentDirectory $name) -or
+            [IO.Path]::GetFileName($file) -cnotmatch '\Aoperator-binding-[a-f0-9]{32}\.json\z') { throw 'Wrong environment or binding path.' }
+        try {
+            Assert-SantaPrivateDestination (Join-Path (Get-PrivateEnvironmentDirectory $name) ("path-check-" + [guid]::NewGuid()))
+            $bound = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $file 4096)
+            Assert-SantaSetupBinding $bound
+            Assert-PrivateProvisionedVmOutputs $values $bound
+            if ($bound.EnvironmentName -cne $name) { throw 'Environment mismatch.' }
+        } catch { throw 'Invalid or mismatched operator binding.' }
+        $file,$bound
+    } $EnvironmentName $flags
+
+    if ($Action -eq 'Up') {
+        if ($binding.Origin -cne $origin -or $binding.SubscriptionId -ne "$SubscriptionId" -or
+            ($RegisterOperator -and $binding.TenantId -ne "$TenantId")) { throw 'Installed target differs from the approved lab.' }
+        if ($ManagedSignIn) {
+            & "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" @registration -Action Federate -VmInstanceId $binding.VmInstanceId -Confirm:$false
+        }
+        if ($policyFile) {
+            @{binding=$binding} | ConvertTo-Json -Depth 8 -Compress |
+                & python3 -I -B $controller provision $policyFile $ExpectedAccount $selection $EnvironmentName $SubscriptionId $TenantId
+            if ($LASTEXITCODE) { throw 'Inspect policy storage before enrollment. Do not repeat Up.' }
+            Write-Host 'Keep the recovery file separately from this workstation and storage account. Enroll will finish policy setup.'
+        }
+        $Action = 'Certificate'
     }
-    if ($policyFile) {
-        @{binding=$binding} | ConvertTo-Json -Depth 8 -Compress |
-            & python3 -I -B $controller provision $policyFile $ExpectedAccount $selection $EnvironmentName $SubscriptionId $TenantId
-        if ($LASTEXITCODE) { throw 'Inspect policy storage before enrollment. Do not repeat Up.' }
-        Write-Host 'Keep the recovery file separately from this workstation and storage account. Enroll will finish policy setup.'
+} finally {
+    if ($ownSession -and (Get-MgContext -ErrorAction Stop)) {
+        Disconnect-MgGraph -ErrorAction Stop | Out-Null
     }
-    $Action = 'Certificate'
 }
 if ($Action -eq 'Retire') {
     $retire = @{EnvironmentName=$EnvironmentName; TenantId=$binding.TenantId
