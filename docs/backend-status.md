@@ -11,6 +11,10 @@ No public sync endpoint or customer browser setup is ready for use. The nested
 [VM template](../experiments/vm/README.md) is the private qualification path.
 Administrators should not assemble containers, receipt JSON or remote scripts.
 
+For a rebuild that preserves only settings and rules, see the experimental
+[portable policy backup](portable-policy.md). The recovery trials below cover
+the older full-state approach.
+
 ## Evidence and remaining work
 
 The evidence below includes the native pilot follow-up and the isolated Zentral image recovery trial.

@@ -155,6 +155,7 @@ jobs:
           python -B -m scripts.ci.run_required_unittest test_operator_entra.py
           python -B -m scripts.ci.run_required_unittest test_runtime_service.py --name 'test_runtime_service.EntraStartup.*'
           python -B -m scripts.ci.run_required_unittest test_operator_mfa_interruption.py
+          python -B -m scripts.ci.run_required_unittest test_portable_policy.py
 
       - name: Authenticate a portable Santa backup on Linux
         if: runner.os == 'Linux'
