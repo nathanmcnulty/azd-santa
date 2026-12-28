@@ -46,11 +46,14 @@ credential rollover still need verification.
 ### Single-user setup follow-up
 
 A separate lab registration using Graph PowerShell verified that only the
-assigned operator had an `openid profile` grant. Guided setup with `-AdminGroup`
-created an empty security group, assigned the same role to the operator
-and group, and configured assigned-group claims. No group member signed in.
-The guided removal command signed in, deleted the registration and closed
-its setup session. Directory readback confirmed removal of the app, service principal and group.
+assigned operator had an `openid profile` grant. Guided setup created an empty Administrators
+group. Adding Read Only later assigned the second role on the same application.
+Directory readback confirmed both assignments, empty membership, and removal
+of the application, service principal and groups after cleanup.
+A local PostgreSQL check with Zentral’s policy engine allowed the reader to
+view Santa configurations, targets, rules and rule sets. It denied enrollment
+details, rule creation and deletion, and configuration changes.
+No group member signed in through a live browser.
 The test did not deploy a VM or exercise the browser callback with that grant.
 
 ## Evidence and remaining work

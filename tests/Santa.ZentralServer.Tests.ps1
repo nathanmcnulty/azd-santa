@@ -123,7 +123,7 @@ New-Item -ItemType File "$PSScriptRoot/$Action" -ErrorAction Stop | Out-Null
             $TenantId | Should -Be $setup.TenantId
             $LoginHint | Should -BeExactly $setup.ExpectedAccount
             $ContextScope | Should -BeExactly Process
-            $Scopes | Should -Be @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All')
+            $Scopes | Should -Be @('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All','Group.ReadWrite.All')
             $trace.active=$true
             $trace.events.Add('login')
         }
@@ -139,6 +139,7 @@ New-Item -ItemType File "$PSScriptRoot/$Action" -ErrorAction Stop | Out-Null
             OperatorObjectId=$sub;SubscriptionId=$sub;EnvironmentName='school';Confirm=$false;SetupSignIn=$true}
         $null = & $command @setup -Action Up -RegisterOperator -WhatIf
         $null = & $command @setup -Action RemoveOperator -WhatIf
+        $null = & $command @setup -Action AddReadOnlyGroup -WhatIf
         { & $command @setup -Action Plan } | Should -Throw '*SetupSignIn requires*'
         $trace.active=$true
         { & $command @setup -Action RemoveOperator } | Should -Throw '*fresh PowerShell*'

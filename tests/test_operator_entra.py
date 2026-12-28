@@ -153,6 +153,69 @@ class Entra(SimpleTestCase):
             self.assertFalse(policy.entra_enrollment_evidence(user, ORIGIN))
             store.assert_not_called()
 
+    def test_read_only_login_allows_santa_views_and_no_writes_or_enrollment(self):
+        member = '44444444-4444-4444-8444-444444444444'
+        admin = '55555555-5555-4555-8555-555555555555'
+        reader = '66666666-6666-4666-8666-666666666666'
+        config = dict(CONFIG, admin_group=admin)
+        claims = dict(oid=member, roles=['Santa.ReadOnly'], groups=[reader])
+        for change in (dict(groups=[]), dict(groups=[admin]), dict(groups='bad'),
+                       dict(roles=['Santa.Operator']), dict(roles=[])):
+            self.assertIsNone(policy._entra_role(config, dict(claims, **change)))
+        self.assertIsNone(policy._entra_role(CONFIG, claims))
+        both = dict(claims, groups=[admin, reader], roles=['Santa.ReadOnly', 'Santa.Operator'])
+        self.assertEqual(policy._entra_role(config, both), 'Santa.Operator')
+        User, _ = self.database()
+        username = f'entra-{TENANT}-{member}'
+        user = User.objects.create_user(username, username + '@example.invalid')
+        user.is_remote, user.is_service_account = True, False
+        with (override_settings(AZD_SANTA_ENTRA=config, ALLOWED_HOSTS=[ORIGIN.split('/')[2]]),
+              patch('requests.request') as http, patch.object(policy, '_cache_add', return_value=True),
+              patch.object(policy, 'check_security_store'), patch.object(policy, '_store_operation') as store,
+              patch.object(policy, 'get_user_model') as model, patch.object(policy, '_reader_access') as grant,
+              patch.object(policy, 'reverse', return_value='/santa/'), patch.object(policy, 'resolve') as resolve):
+            flow = self.start()
+            http.side_effect = [MockContext(r) for r in self.response(flow, **claims)]
+            model.return_value.objects.get_or_create.return_value = (user, True)
+            request = self.request(policy.OIDC_CALLBACK, {'state': flow['state'], 'code': 'synthetic'})
+            self.assertEqual(policy._entra_callback(request, config).url, '/santa/')
+            grant.assert_called_once_with(user, config)
+            self.assertFalse(model.return_value.objects.get_or_create.call_args.kwargs['defaults']['is_superuser'])
+            self.assertFalse(policy.entra_enrollment_evidence(user, ORIGIN))
+            store.assert_not_called()
+            middleware = policy.RequireOperatorMFA(lambda req: HttpResponse('ok'))
+            for view, method, status in (
+                ('santa:configuration_rules', 'GET', 200), ('santa:binary_events', 'GET', 200),
+                ('santa:configuration_rules', 'POST', 403), ('santa:create_configuration', 'GET', 403),
+                ('accounts:create_user_api_token', 'POST', 403), ('santa:create_enrollment', 'GET', 403),
+                ('santa:configuration', 'DELETE', 403), ('sync', 'GET', 403), ('logout', 'POST', 200)
+            ):
+                resolve.return_value.view_name = view
+                self.assertEqual(middleware(self.request('/santa/', user=user, method=method)).status_code, status)
+            user.is_superuser = True
+            self.assertFalse(policy._entra_session(self.request('/', user=user), config))
+
+    def test_reader_policy_is_limited_to_santa_views(self):
+        models = Mock()
+        models.ProvisionedRole.objects.filter.return_value.first.return_value = None
+        models.Policy.objects.filter.return_value.first.return_value = None
+        user = Mock()
+        user.groups.exclude.return_value.exists.return_value = False
+        with patch.dict(sys.modules, {'accounts.models': models}), patch('django.contrib.auth.models.Group.objects.create') as create:
+            create.return_value.pk = 91
+            policy._reader_access(user, CONFIG)
+            source = models.Policy.call_args.kwargs['source']
+            self.assertEqual(source, 'permit (principal in Role::"91", action in [Santa::Action::"NOOP", '
+                             'Santa::Action::"viewConfiguration", Santa::Action::"viewRule", '
+                             'Santa::Action::"viewRuleSet", Santa::Action::"viewTarget"], resource);')
+            models.Policy.return_value.full_clean.assert_called_once()
+            user.groups.add.assert_called_once_with(create.return_value)
+            user.groups.add.reset_mock()
+            models.ProvisionedRole.objects.filter.return_value.first.return_value = SimpleNamespace(group=create.return_value)
+            with self.assertRaisesRegex(RuntimeError, 'reader policy'):
+                policy._reader_access(user, CONFIG)
+            user.groups.add.assert_not_called()
+
     def test_configuration_is_explicit_and_rejects_partial_or_cookie_only_setup(self):
         with patch.dict(os.environ, {}, clear=True):
             namespace = {}

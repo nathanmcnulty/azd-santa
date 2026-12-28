@@ -482,21 +482,77 @@ def _entra_identity(config):
     return 'entra-' + config['tenant'] + '-' + config['operator']
 
 
+READER_ROLE = 'Santa.ReadOnly'
+READER_TARGETS = ('binary', 'certificate', 'teamid', 'cdhash', 'signingid')
+READER_VIEWS = {'santa:' + view for view in (
+    'index', 'configuration_list', 'configuration', 'configuration_rules',
+    'configuration_scoped_client_modes', 'configuration_scoped_path_regexes',
+    'targets', 'bundle', 'metabundle', *READER_TARGETS,
+)} | {'santa:' + prefix + target + '_events' for target in READER_TARGETS for prefix in ('', 'fetch_')}
+
+
+def _entra_role(config, claims):
+    roles, groups, oid = claims.get('roles'), claims.get('groups'), claims.get('oid')
+    if not isinstance(roles, list):
+        return None
+    if oid == config['operator']:
+        return OIDC_ROLE if OIDC_ROLE in roles else None
+    admin = config.get('admin_group')
+    if (not admin or not isinstance(groups, list) or not groups or not isinstance(oid, str)
+            or not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', oid)
+            or not int(oid.replace('-', ''), 16)):
+        return None
+    if admin in groups and OIDC_ROLE in roles:
+        return OIDC_ROLE
+    # Only the two-role app issues this value. Entra assigns it to a group
+    # that can be created after the VM was installed.
+    if (roles == [READER_ROLE] and len(groups) == 1 and groups[0] != admin
+            and isinstance(groups[0], str) and re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', groups[0])
+            and int(groups[0].replace('-', ''), 16)):
+        return READER_ROLE
+    return None
+
+
 def _entra_claims(config, claims, nonce):
-    oid = claims.get('oid')
-    groups = claims.get('groups')
-    member = (config.get('admin_group') and isinstance(groups, list)
-              and config['admin_group'] in groups and isinstance(oid, str)
-              and re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', oid)
-              and int(oid.replace('-', ''), 16) != 0)
-    return (claims.get('tid') == config['tenant'] and (oid == config['operator'] or bool(member))
+    return (claims.get('tid') == config['tenant'] and _entra_role(config, claims) is not None
             and claims.get('ver') == '2.0' and isinstance(claims.get('sub'), str) and bool(claims['sub'])
-            and isinstance(claims.get('nonce'), str) and constant_time_compare(claims['nonce'], nonce)
-            and isinstance(claims.get('roles'), list) and OIDC_ROLE in claims['roles'])
+            and isinstance(claims.get('nonce'), str) and constant_time_compare(claims['nonce'], nonce))
 
 
-def _entra_user(user, config):
-    return (user.is_authenticated and user.is_active and user.is_superuser and user.is_remote
+def _reader_access(user, config):
+    # Zentral uses Cedar, not Django's legacy permission tables. Never
+    # adopt an existing administrator-created group or rewrite a policy.
+    from accounts.models import Policy, ProvisionedRole
+    from django.contrib.auth.models import Group
+
+    uid = 'azd-santa-reader-' + config['client']
+    name = 'Santa Read Only (' + config['client'] + ')'
+    role = ProvisionedRole.objects.filter(provisioning_uid=uid).first()
+    if role is None:
+        group = Group.objects.create(name=name)
+        ProvisionedRole.objects.create(group=group, provisioning_uid=uid)
+    else:
+        group = role.group
+    actions = ('NOOP', 'viewConfiguration', 'viewRule', 'viewRuleSet', 'viewTarget')
+    values = ', '.join(f'Santa::Action::"{action}"' for action in actions)
+    source = f'permit (principal in Role::"{group.pk}", action in [{values}], resource);'
+    policy = Policy.objects.filter(provisioning_uid=uid).first()
+    if policy is None and role is None:
+        policy = Policy(name=name, provisioning_uid=uid, source=source)
+        policy.full_clean()
+        policy.save()
+    else:
+        from accounts.models import format_policies
+        if (not policy or not role or group.name != name or policy.name != name or not policy.is_active
+                or policy.source != format_policies(source)):
+            raise RuntimeError('Check the provisioned Santa reader policy')
+    if user.groups.exclude(pk=group.pk).exists():
+        raise RuntimeError('Unexpected additional reader roles')
+    user.groups.add(group)
+
+
+def _entra_user(user, config, reader=False):
+    return (user.is_authenticated and user.is_active and user.is_superuser == (not reader) and user.is_remote
             and not user.is_service_account and not user.has_usable_password()
             and user.username == _entra_identity(config)
             and user.email == _entra_identity(config) + '@example.invalid')
@@ -539,6 +595,7 @@ def _entra_callback(request, config):
     # original operator can leave proof for the enrollment command.
     operator = claims['oid'] == config['operator']
     identity = dict(config, operator=claims['oid'])
+    reader = _entra_role(config, claims) == READER_ROLE
     username = _entra_identity(identity)
     anonymous = request.user
     try:
@@ -546,13 +603,24 @@ def _entra_callback(request, config):
         # last_login and DB session provisional until Redis confirms evidence.
         with transaction.atomic():
             user, _ = get_user_model().objects.get_or_create(username=username, defaults={
-                'email': username + '@example.invalid', 'is_remote': True, 'is_superuser': True,
+                'email': username + '@example.invalid', 'is_remote': True, 'is_superuser': not reader,
             })
             expiry = min(int(claims['exp']), int(time.time()) + OIDC_SESSION_SECONDS)
             remaining = expiry - int(time.time())
-            if remaining <= 0 or not _entra_user(user, identity):
+            if not operator and _entra_user(user, identity, not reader):
+                # Role changes invalidate previous sessions. Lock and recheck
+                # the managed account before changing its privilege level.
+                user = get_user_model().objects.select_for_update().get(pk=user.pk)
+                if not _entra_user(user, identity, not reader):
+                    raise RuntimeError('Remote account changed')
+                user.is_superuser = not reader
+                user.set_unusable_password()
+                user.save(update_fields=['is_superuser', 'password'])
+            if remaining <= 0 or not _entra_user(user, identity, reader):
                 transaction.set_rollback(True)
                 return denied
+            if reader:
+                _reader_access(user, config)
             previous_login = user.last_login
             stamp = _stamp(user)
             request.session.flush()
@@ -562,10 +630,10 @@ def _entra_callback(request, config):
             signal_login = user.last_login
             user.refresh_from_db()
             if (signal_login is None or signal_login == previous_login or user.last_login != signal_login
-                    or not _entra_user(user, identity) or _stamp(user) != stamp):
+                    or not _entra_user(user, identity, reader) or _stamp(user) != stamp):
                 raise RuntimeError('Entra login update was not confirmed')
             request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
-                                              origin=config['origin'], oid=claims['oid'],
+                                              origin=config['origin'], oid=claims['oid'], reader=reader,
                                               admin_group=None if operator else config['admin_group'])
             request.session.set_expiry(remaining)
             request.session.save()
@@ -576,7 +644,7 @@ def _entra_callback(request, config):
         request.user = anonymous
         request.session.flush()
         return HttpResponse('Sign-in is temporarily unavailable. Try again later.', status=503)
-    return HttpResponseRedirect('/')
+    return HttpResponseRedirect(reverse('santa:index') if reader else '/')
 
 
 def _entra_evidence_key(user, config):
@@ -607,10 +675,13 @@ def _entra_session(request, config):
     if not config or not isinstance(proof, dict):
         return False
     oid = proof.get('oid', config['operator'])
+    reader = proof.get('reader', False)
+    if reader and oid == config['operator']:
+        return False
     if oid != config['operator'] and (not config.get('admin_group') or proof.get('admin_group') != config['admin_group']):
         return False
     return (_entra_origin(request, config) and isinstance(oid, str)
-            and _entra_user(request.user, dict(config, operator=oid))
+            and _entra_user(request.user, dict(config, operator=oid), reader)
             and request.session.get('_auth_user_backend') == LOCAL_BACKEND
             and proof.get('client') == config['client'] and proof.get('origin') == config['origin']
             and time.time() < proof.get('expires', 0)
@@ -669,6 +740,13 @@ class RequireOperatorMFA:
                     return HttpResponse('Too many sign-in attempts. Try again later.', status=429)
             return self.get_response(request)
         if _entra_session(request, config):
+            if request.session[OIDC_PROOF].get('reader') and name != 'logout':
+                if request.method not in ('GET', 'HEAD'):
+                    return HttpResponse('Read-only access.', status=403)
+                if request.path_info == '/' or name == 'login':
+                    return HttpResponseRedirect(reverse('santa:index'))
+                if name not in READER_VIEWS:
+                    return HttpResponse('Read-only access is limited to Santa.', status=403)
             if name in DELETE | VERIFY | {SETUP, 'accounts:register_webauthn_device', 'password_change'}:
                 return HttpResponse('Manage your sign-in methods in Entra.', status=403)
             return self._operator_response(request, match if name else None, name)
