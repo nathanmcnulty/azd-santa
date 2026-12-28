@@ -122,7 +122,7 @@ function Read-SantaHttpsEndpointFacts {
     param([Parameter(Mandatory)][guid]$TenantId,
         [Parameter(Mandatory)][guid]$SubscriptionId,
         [Parameter(Mandatory)][guid]$VmInstanceId,
-        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName)
+        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName, [string]$DeviceSource)
     $sub = $SubscriptionId.ToString(); $tenant = $TenantId.ToString()
     $group = "/subscriptions/$sub/resourceGroups/rg-azd-santa-vm-$EnvironmentName"
     $base = "$group/providers/"
@@ -179,9 +179,27 @@ function Read-SantaHttpsEndpointFacts {
         $pip.properties.dnsSettings.domainNameLabel -ceq $label -and
         -not $pip.properties.dnsSettings.ContainsKey('domainNameLabelScope'))
     $rules=@($nsg.properties.securityRules)
+    $priority = 100
+    if ($DeviceSource -and $rules.Count -eq 2) {
+        Assert-SantaEndpoint ($DeviceSource.EndsWith('/32') -and (Test-SantaEndpointIpv4 $DeviceSource.Split('/')[0]))
+        $rules = @($rules | Sort-Object { [int]$_.properties.priority })
+        $allow = $rules[0].properties
+        Assert-SantaEndpoint ($rules[0].name -ceq "allow-santa-device-$VmInstanceId" -and
+            $allow.priority -eq 100 -and $allow.access -ceq 'Allow' -and $allow.direction -ceq 'Inbound' -and
+            $allow.protocol -ceq 'Tcp' -and $allow.sourcePortRange -ceq '*' -and $allow.destinationPortRange -ceq '443' -and
+            $allow.sourceAddressPrefix -ceq $DeviceSource -and $ips[0].properties.privateIPAddress -and
+            $allow.destinationAddressPrefix -ceq $ips[0].properties.privateIPAddress)
+        foreach ($entry in $rules) {
+            foreach ($key in 'sourceAddressPrefixes','destinationAddressPrefixes','sourcePortRanges','destinationPortRanges','sourceApplicationSecurityGroups','destinationApplicationSecurityGroups') {
+                Assert-SantaEndpoint (!$entry.properties[$key])
+            }
+        }
+        $priority = 110
+        $rules = @($rules[1])
+    }
     Assert-SantaEndpoint ($rules.Count -eq 1 -and $rules[0].name -ceq 'deny-all-inbound')
     $rule=$rules[0].properties
-    Assert-SantaEndpoint ($rule.priority -eq 100 -and $rule.direction -ceq 'Inbound' -and
+    Assert-SantaEndpoint ($rule.priority -eq $priority -and $rule.direction -ceq 'Inbound' -and
         $rule.access -ceq 'Deny' -and $rule.protocol -ceq '*')
     foreach ($key in @('sourcePortRange','destinationPortRange','sourceAddressPrefix','destinationAddressPrefix')) {
         Assert-SantaEndpoint ($rule[$key] -ceq '*')
@@ -215,8 +233,8 @@ function Get-SantaHttpsEndpointFacts {
         [Parameter(Mandatory)][guid]$SubscriptionId,
         [Parameter(Mandatory)][guid]$VmInstanceId,
         [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
-        [switch]$WaitForProvisioning)
-    $selection = @{TenantId=$TenantId; SubscriptionId=$SubscriptionId; VmInstanceId=$VmInstanceId; EnvironmentName=$EnvironmentName}
+        [switch]$WaitForProvisioning, [string]$DeviceSource)
+    $selection = @{TenantId=$TenantId; SubscriptionId=$SubscriptionId; VmInstanceId=$VmInstanceId; EnvironmentName=$EnvironmentName; DeviceSource=$DeviceSource}
     $delays = @(0)
     if ($WaitForProvisioning) { $delays += 5,10 }
     foreach ($delay in $delays) {

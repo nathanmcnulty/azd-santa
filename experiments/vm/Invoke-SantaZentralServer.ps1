@@ -339,7 +339,9 @@ if ($Action -in 'StartSync','CheckSync','StopSync','MaintainSync') {
     }
     & $vm {
         param($approved,$task,$source,$uuid)
-        $selected = Get-PrivateHeldHttpsSelection $approved.EnvironmentName -Restricted -ApprovedBinding $approved
+        $network = @{}
+        if ($task -in 'stop','check','maintain') { $network.DeviceSource = $source }
+        $selected = Get-PrivateHeldHttpsSelection $approved.EnvironmentName -Restricted -ApprovedBinding $approved @network
         $parent = Get-PrivateEnvironmentDirectory $approved.EnvironmentName
         if ($task -ne 'stop' -and [IO.Path]::Exists((Join-Path $parent 'https-window.pending'))) {
             throw 'Reconcile the previous HTTPS window first.'

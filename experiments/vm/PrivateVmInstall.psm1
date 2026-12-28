@@ -299,14 +299,14 @@ function Assert-PrivateOperatorHttps {
 
 $script:edgePython = if (!$IsWindows -and (Get-Command python3 -CommandType Application -ErrorAction SilentlyContinue)) { 'python3' } else { 'python' }
 
-function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restricted, $ApprovedBinding) {
+function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restricted, $ApprovedBinding, [string]$DeviceSource) {
     $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $EnvironmentName, '--output', 'json') -Json
     if ($values['AZURE_ENV_NAME'] -cne $EnvironmentName -or $values['SANTA_PRIVATE_BACKEND_INSTALL'] -cne 'true' -or
         $values['SANTA_PRIVATE_HTTPS_ORIGIN'] -cne 'true') { throw 'Select the azd environment with the fresh HTTPS service staged.' }
     $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $values['AZURE_SUBSCRIPTION_ID'] -EnvironmentName $EnvironmentName
     Assert-PrivateProvisionedVmOutputs $values $target
     $facts = Get-SantaHttpsEndpointFacts -TenantId $target.TenantId -SubscriptionId $target.SubscriptionId `
-        -VmInstanceId $target.VmInstanceId -EnvironmentName $EnvironmentName
+        -VmInstanceId $target.VmInstanceId -EnvironmentName $EnvironmentName -DeviceSource $DeviceSource
     if ($null -ne $ApprovedBinding) {
         Assert-PrivateStatusBinding $ApprovedBinding $target
         if ($values['SANTA_PRIVATE_ENTRA'] -cne 'true' -or $ApprovedBinding.Origin -cne "https://$($facts.Fqdn)") {
