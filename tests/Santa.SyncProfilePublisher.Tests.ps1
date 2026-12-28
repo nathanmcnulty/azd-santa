@@ -210,6 +210,15 @@ Describe 'Single owned sync profile publisher (offline)' {
         {Invoke-SantaIntuneSyncProfile @script:params}|Should -Throw '*RestoreCheckpoint.NoPatchSubmitted*'
         $script:patches|Should -Be 1
     }
+    It 'requires a restorable original and rejects a second guarded Apply before writing' {
+        $applied=Invoke-SantaIntuneSyncProfile @script:params -RequireUnsynced
+        (Get-FileHash ($script:params.CheckpointPath+'.original.mobileconfig')).Hash | Should -Be $script:params.ExpectedCurrentProfileSha256
+        $script:params.ExpectedCurrentProfileSha256=$applied.profileSha256
+        $script:params.CheckpointPath+='.second'
+        {Invoke-SantaIntuneSyncProfile @script:params -RequireUnsynced} | Should -Throw '*SantaSync.RequireUnsynced.NoPatchSubmitted*'
+        Test-Path ($script:params.CheckpointPath+'*') | Should -BeFalse
+        $script:patches | Should -Be 1
+    }
     It 'never backs up a synced profile during rotation' {
         $applied=Invoke-SantaIntuneSyncProfile @script:params
         $script:params.ExpectedCurrentProfileSha256=$applied.profileSha256

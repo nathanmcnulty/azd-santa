@@ -1,0 +1,139 @@
+#Requires -Version 7.6
+<#
+.SYNOPSIS
+Manage one disposable Entra-only Zentral lab in West US 2.
+.DESCRIPTION
+Plan (offline) and Install require -SubscriptionId. Register the Web callback
+and prepare ~/.config/azd-santa/<environment>.entra before a fresh Install.
+Certificate checks readiness and issues only into empty ACME storage.
+Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
+Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
+and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
+Enroll also requires -Serial and -HardwareUuid. Keep export.mobileconfig and
+its sidecars private. Use Status with the same directory after an unknown result.
+.EXAMPLE
+./Invoke-SantaZentralServer.ps1 -EnvironmentName lab01 -SubscriptionId $subscription
+#>
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
+param(
+    [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
+    [ValidateSet('Plan','Install','Certificate','Open','Enroll','Status')][string]$Action = 'Plan',
+    [guid]$SubscriptionId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
+    [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory
+)
+$ErrorActionPreference = 'Stop'
+$flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
+if ($Action -in 'Plan','Install') {
+    if (!$SubscriptionId -or $SubscriptionId -eq [guid]::Empty) { throw 'Supply -SubscriptionId.' }
+    $prefix = $SubscriptionId.ToString('N').Substring(0,16)
+    $origin = "https://santa-$prefix-$EnvironmentName-vm.westus2.cloudapp.azure.com"
+    [pscustomobject]@{ EnvironmentName=$EnvironmentName; SubscriptionId=$SubscriptionId; Location='westus2'
+        Origin=$origin; CallbackUri="$origin/accounts/entra/callback/" }
+    if ($Action -eq 'Plan') { return }
+}
+
+$vm = Import-Module (Join-Path $PSScriptRoot 'PrivateVmInstall.psm1') -PassThru
+switch ($Action) {
+    Install {
+        if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".azure/$EnvironmentName")) {
+            throw 'Install requires a fresh nested azd environment. Inspect any previous attempt.'
+        }
+        & $vm { param($name) Invoke-PrivateEntraSeal $name } $EnvironmentName
+        if (!$PSCmdlet.ShouldProcess($origin, "Create nested environment and provision Entra lab in $SubscriptionId")) { return }
+        & $vm {
+            param($name,$subscription,$settings)
+            $group = "rg-azd-santa-vm-$name"
+            Write-Host "Checking that $group is unused in $subscription."
+            $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
+            if ($exists -isnot [bool] -or $exists) { throw "Cannot confirm $group is absent. Inspect the subscription or choose a fresh name." }
+            $stage = "Creating nested azd environment $name"
+            try {
+                Write-Host $stage
+                Invoke-PrivateAzd @('env','new',$name,'--subscription',"$subscription",'--location','westus2','--no-prompt')
+                foreach ($flag in $settings) {
+                    $stage = "Setting $flag"
+                    Write-Host $stage
+                    Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
+                }
+                $stage = "Running azd up for $name"
+                Write-Host "$stage. Provisioning and backend installation can take several minutes. Output is suppressed."
+                Invoke-PrivateAzd @('up','--environment',$name,'--no-prompt')
+                Write-Host 'azd up completed. Browser sign-in and device health remain unverified.'
+            } catch {
+                throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
+            }
+        } $EnvironmentName $SubscriptionId $flags
+        return
+    }
+    Certificate {
+        if (!$PSCmdlet.ShouldProcess($EnvironmentName,'Run guest readiness and temporarily open TCP443 to issue if empty')) { return }
+        $ready = & "$PSScriptRoot/Get-SantaHeldHttpsReadiness.ps1" -EnvironmentName $EnvironmentName
+        if ($ready.acme_empty -isnot [bool]) { throw 'Missing ACME readiness evidence.' }
+        if (!$ready.acme_empty) { return $ready }
+        & "$PSScriptRoot/Invoke-SantaHeldCertificateTrial.ps1" -EnvironmentName $EnvironmentName -Mode Issue -Confirm:$false
+        return
+    }
+    Open {
+        if (!$SourceCidr) { throw 'Supply -SourceCidr (IPv4 /32).' }
+        if (!$PSCmdlet.ShouldProcess($EnvironmentName,"Allow HTTPS from $SourceCidr for up to five minutes")) { return }
+        Write-Host 'After the opening notice, visit /accounts/login/ on the lab origin.'
+        & "$PSScriptRoot/Invoke-SantaRestrictedHttpsWindow.ps1" -EnvironmentName $EnvironmentName -SourceCidr $SourceCidr -Confirm:$false
+        return
+    }
+}
+
+if ($Account -cnotmatch '\A[A-Za-z0-9.+_-]+@[A-Za-z0-9.-]+\z' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty) {
+    throw 'Supply -Account (cached Azure CLI UPN) and -OperatorObjectId.'
+}
+if ($Action -eq 'Enroll') {
+    if ([string]::IsNullOrWhiteSpace($Serial) -or !$HardwareUuid -or $HardwareUuid -eq [guid]::Empty) { throw 'Supply -Serial and -HardwareUuid.' }
+} elseif ($PSBoundParameters.ContainsKey('Serial') -or $PSBoundParameters.ContainsKey('HardwareUuid')) {
+    throw 'Status uses only the saved device intent.'
+}
+if ($IsWindows -or ![IO.Path]::IsPathFullyQualified($PrivateDirectory) -or
+    [IO.Path]::TrimEndingDirectorySeparator($PrivateDirectory) -cne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($PrivateDirectory))) {
+    throw 'Supply a canonical absolute POSIX -PrivateDirectory.'
+}
+$directory = Get-Item -LiteralPath $PrivateDirectory -Force
+if ($directory -isnot [IO.DirectoryInfo] -or [int]$directory.UnixFileMode -ne 448 -or
+    $directory.UnixStat.UserId -ne [int](& id -u)) { throw 'Use an existing owner-only directory (0700).' }
+for ($parent = $directory; $parent; $parent = $parent.Parent) {
+    if (($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $parent.Name -eq '.git' -or
+        (Test-Path -LiteralPath (Join-Path $parent.FullName '.git'))) { throw 'Choose a non-link directory outside Git.' }
+}
+
+$path,$binding = & $vm {
+    param($name,$settings)
+    $values = Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+    foreach ($flag in $settings) {
+        if ($values[$flag] -cne 'true') { throw 'Select an installed Entra HTTPS lab.' }
+    }
+    $file = $values['SANTA_OPERATOR_BINDING_PATH']
+    if ($values['AZURE_ENV_NAME'] -cne $name -or $file -isnot [string] -or
+        [IO.Path]::GetDirectoryName($file) -cne (Get-PrivateEnvironmentDirectory $name) -or
+        [IO.Path]::GetFileName($file) -cnotmatch '\Aoperator-binding-[a-f0-9]{32}\.json\z') { throw 'Wrong environment or binding path.' }
+    try {
+        Assert-SantaPrivateDestination (Join-Path (Get-PrivateEnvironmentDirectory $name) ("path-check-" + [guid]::NewGuid()))
+        $bound = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $file 4096)
+        Assert-SantaSetupBinding $bound
+        Assert-PrivateProvisionedVmOutputs $values $bound
+        if ($bound.EnvironmentName -cne $name) { throw 'Environment mismatch.' }
+    } catch { throw 'Invalid or mismatched operator binding.' }
+    $file,$bound
+} $EnvironmentName $flags
+$username = "entra-$($binding.TenantId)-$OperatorObjectId"
+$pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'
+$options = @{ DeploymentBindingPath=$path; Account=$Account; OperatorUsername=$username
+    OperatorEmail="$username@example.invalid"; PrivateOutputPath=(Join-Path $directory.FullName 'export.mobileconfig') }
+if ($Action -eq 'Status') {
+    if ($PSCmdlet.ShouldProcess($binding.Origin,'Run guest enrollment status for saved intent')) { & $pilot @options -Action Status }
+    return
+}
+$options.Serial = $Serial
+$options.HardwareUuid = $HardwareUuid
+$plan = & $pilot @options -Action Plan
+if ($plan.scope -cne 'santa-pilot-enrollment-plan-v1') { throw 'Enrollment plan failed.' }
+if ($WhatIfPreference) { $plan }
+if ($PSCmdlet.ShouldProcess($binding.Origin,"Create one Monitor enrollment for $Serial and export private profile")) {
+    & $pilot @options -Action Create -ReadbackOnUnknown
+}

@@ -22,6 +22,13 @@ approved Intune access. It runs without azd, Azure CLI, an Azure subscription or
 resource group, Defender, Workshop, sync compute, GitHub, or CI at deployment
 time.
 
+## Optional one-Mac Zentral pilot
+
+[Connect the pilot Mac to Zentral](docs/zentral-quickstart.md) for a temporary
+Entra sign-in and sync check. Preview the callback offline, reuse your Intune
+deployment and restore the original Monitor configuration when finished.
+This lab uses a billable Azure VM and requires the full checkout.
+
 ## Proposed product shape
 
 ### Required: deployment-only baseline
