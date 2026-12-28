@@ -24,7 +24,9 @@ def read_settings(path):
     if 'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID' in settings:
         keys.remove('AZD_SANTA_ENTRA_CLIENT_SECRET')
         keys.add('AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID')
-    if (len(raw) > 4096 or len(pairs) != 4 or set(settings) != keys or any(
+    if 'AZD_SANTA_ENTRA_ADMIN_GROUP_ID' in settings:
+        keys.add('AZD_SANTA_ENTRA_ADMIN_GROUP_ID')
+    if (len(raw) > 4096 or len(pairs) != len(keys) or set(settings) != keys or any(
             not re.fullmatch(r'[A-Za-z0-9_.~-]{1,512}' if name.endswith('_SECRET')
                              else r'/subscriptions/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/resourceGroups/rg-azd-santa-vm-[a-z0-9][a-z0-9-]{1,31}/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-santa-operator' if name == 'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID'
                              else r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', value)

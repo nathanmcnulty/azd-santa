@@ -49,7 +49,7 @@ def prepare(source, image, lock, destination, variant='upstream-evaluation', *, 
         raise ValueError('Fresh HTTPS origin requires the maintained core profile')
     federated = (ENTRA_ENV - {'AZD_SANTA_ENTRA_CLIENT_SECRET'}) | {'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID'}
     if entra is not None and (
-            https_origin is None or not isinstance(entra, dict) or set(entra) not in (ENTRA_ENV, federated)
+            https_origin is None or not isinstance(entra, dict) or set(entra) - {'AZD_SANTA_ENTRA_ADMIN_GROUP_ID'} not in (ENTRA_ENV, federated)
             or any(not isinstance(value, str) or not re.fullmatch(
                 r'[A-Za-z0-9_.~-]{1,512}' if key.endswith('_SECRET') else
                 r'/subscriptions/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/resourceGroups/rg-azd-santa-vm-[a-z0-9][a-z0-9-]{1,31}/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-santa-operator' if key == 'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID' else r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',
@@ -176,7 +176,7 @@ def prepare(source, image, lock, destination, variant='upstream-evaluation', *, 
         write_new(destination / filename, ''.join(f'{key}={value}\n' for key, value in values.items()))
     if entra is not None:
         web_env = dict(entra)
-        secret = web_env.pop('AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID' if set(entra) == federated
+        secret = web_env.pop('AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID' if 'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID' in entra
                              else 'AZD_SANTA_ENTRA_CLIENT_SECRET')
         web_env['AZD_SANTA_ENTRA_CLIENT_SECRET_SHA256'] = hashlib.sha256(secret.encode('ascii')).hexdigest()
         write_new(destination / 'conf/entra-secret', secret)

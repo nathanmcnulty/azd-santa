@@ -2,8 +2,8 @@
 
 Use this optional lab to see one Mac check in, then return it to standalone
 Monitor mode. If you only want Santa installed, [stop at the Intune pilot](deployment.md#intune-only-monitor-pilot).
-The lab uses a billable VM in West US 2 and temporary HTTPS access. It needs
-an operator present. It cannot provide continuous sync.
+The lab uses a billable VM in West US 2 and defaults to temporary HTTPS access.
+Use `-KeepRunning` below for continuous device sync.
 
 Start in the full checkout used for your [Intune deployment](deployment.md).
 Keep its original profile and status files in place. If you used the standalone
@@ -17,7 +17,7 @@ Get approval for the lab, Entra app, network access and profile change. Keep
 credentials off the command line and disable transcripts. Replace the examples
 below with your own values.
 
-## 1. Choose one operator and preview the lab
+## 1. Choose the enrollment operator and preview the lab
 
 Use a fresh lab name. Enter the **user object ID** of the person signing in to
 Zentral. Granting consent as a different administrator does not give that
@@ -69,6 +69,16 @@ This creates a new single-tenant Web app with the exact callback, requires
 assignment, assigns `Santa.Operator`, verifies consent and saves a one-day
 credential privately under `~/.config/azd-santa/`. Keep the files for removal.
 The directory must be owner-only (0700). If setup stops, see recovery below.
+
+**To share administration**, add `-AdminGroup` to both `Up -RegisterOperator`
+and `RemoveOperator`. Setup requests `Group.ReadWrite.All` and creates an empty
+security group named `Santa Zentral <environment> Administrators`.
+[Group assignment requires Entra ID P1 or P2](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/assign-user-or-group-access-portal).
+Add trusted users directly to that group in Entra. **They get full Zentral
+administrator access.** Only the named operator gets automatic consent and
+can authorize the pilot enrollment command. Others may see a consent prompt.
+Remove members before deleting the lab group. [Session limits](operator-mfa.md#entra-operator-onboarding)
+apply after a membership change.
 
 **For a longer pilot**, add `-ManagedSignIn` to the automatic registration
 command. Azure manages the server credential. The assigned person still

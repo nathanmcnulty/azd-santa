@@ -8,7 +8,7 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         (Get-Content "$vm/Invoke-SantaZentralIdentity.ps1" -Raw).Replace('$HOME','$TestDrive') | Set-Content $command
         function Get-MgContext {
             @{Account=$argsForSetup.ExpectedAccount; TenantId=$directoryTenant; AuthType='Delegated'; Environment='Global'
-              Scopes=@('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All')}
+              Scopes=@('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All') + $extraScopes}
         }
         function Get-MgRequestContext { @{MaxRetry=$retries;ClientTimeout=[TimeSpan]::FromSeconds(30)} }
         function Invoke-MgGraphRequest($Method,$Uri,$Body) {
@@ -20,6 +20,10 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
                         oauth2PermissionScopes=@('openid','profile','User.Read' | ForEach-Object {
                             @{value=$_;isEnabled=$true;id=[guid]::NewGuid().ToString()}
                         })}
+                }
+                if ($Uri -like '/v1.0/groups/*/members*') { return [pscustomobject]@{value=$groupMembers} }
+                if ($Uri -like '/v1.0/groups/*/appRoleAssignments') {
+                    return [pscustomobject]@{value=@($objects.Values | Where-Object { $_['principalType'] -eq 'Group' })}
                 }
                 if ($Uri.EndsWith('/appRoleAssignedTo')) {
                     return [pscustomobject]@{value=@($objects.Values | Where-Object { $_.ContainsKey('principalType') })}
@@ -37,12 +41,16 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
             if ($Uri -eq '/v1.0/applications') { $data.appId = [guid]::NewGuid().ToString() }
             if ($Uri.EndsWith('/appRoleAssignments')) { $data.principalType='User' }
             if ($Uri.EndsWith('/oauth2PermissionGrants') -and $badConsent) { $data.consentType='AllPrincipals' }
+            if ($Uri -eq '/v1.0/groups') { $data.groupTypes=@() }
+            if ($Uri -like '/v1.0/groups/*/appRoleAssignments') { $data.principalType='Group' }
             $data.id = [guid]::NewGuid().ToString()
             $objects["$Uri/$($data.id)"] = $data
             $data
         }
     }
     BeforeEach {
+        $extraScopes = @()
+        $groupMembers = @()
         $objects = @{}
         $log = [Collections.Generic.List[string]]::new()
         $directoryTenant = [guid]::NewGuid().ToString()
@@ -75,6 +83,23 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         $log[-3] | Should -Match '^DELETE /v1.0/oauth2PermissionGrants/'
         $log[-2] | Should -Match '^DELETE /v1.0/servicePrincipals/'
         $log[-1] | Should -Match '^DELETE /v1.0/applications/'
+    }
+    It 'creates an opt-in empty admin group and refuses removal with members' {
+        { & $command @argsForSetup -Action Register -AdminGroup } | Should -Throw '*Group.ReadWrite.All*'
+        $log.Count | Should -Be 0
+        $extraScopes=@('Group.ReadWrite.All')
+        $null=& $command @argsForSetup -Action Register -AdminGroup
+        $saved=Get-Content "$file.json.complete" -Raw | ConvertFrom-Json
+        $group=$objects["/v1.0/groups/$($saved.adminGroup)"]
+        $group.securityEnabled | Should -BeTrue
+        $group.mailEnabled | Should -BeFalse
+        (Get-Content $file) | Should -Contain "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$($saved.adminGroup)"
+        $groupMembers=@(@{id=$resourceId})
+        { & $command @argsForSetup -Action Remove -AdminGroup } | Should -Throw '*Remove members*'
+        @($log | Where-Object {$_ -like 'DELETE *'}).Count | Should -Be 0
+        $groupMembers=@()
+        & $command @argsForSetup -Action Remove -AdminGroup
+        $log | Should -Contain "DELETE /v1.0/groups/$($saved.adminGroup)"
     }
     It 'binds only the installed managed identity without creating an app password' {
         $null = & $command @argsForSetup -Action Register -ManagedSignIn

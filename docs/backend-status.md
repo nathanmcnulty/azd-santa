@@ -46,10 +46,11 @@ credential rollover still need verification.
 ### Single-user setup follow-up
 
 A separate lab registration using Graph PowerShell verified that only the
-assigned operator had an `openid profile` grant. An empty security group
-could also be assigned the app role. No member signed in through the group.
+assigned operator had an `openid profile` grant. Guided setup with `-AdminGroup`
+created an empty security group, assigned the same role to the operator
+and group, and configured assigned-group claims. No group member signed in.
 The guided removal command signed in, deleted the registration and closed
-its setup session. Directory readback confirmed removal after replication.
+its setup session. Directory readback confirmed removal of the app, service principal and group.
 The test did not deploy a VM or exercise the browser callback with that grant.
 
 ## Evidence and remaining work
