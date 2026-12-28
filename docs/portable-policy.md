@@ -19,7 +19,7 @@ steps. The combined automatic registration workflow has only offline coverage.
 For a new server, choose a file in an existing owner-only directory outside Git.
 
 ```powershell
-& $server @lab @identity -Action Up -RegisterOperator -BackupKeyFile "$HOME/private/santa-recovery.json"
+& $server @lab @identity -Action Up -RegisterOperator -SetupSignIn -BackupKeyFile "$HOME/private/santa-recovery.json"
 ```
 
 Keep that file in your organization's secure recovery storage. It holds the
@@ -51,7 +51,7 @@ and use a new lab name. Recover the file with owner-only permissions (0600).
 Use the same setup account for Azure CLI and delegated registration.
 
 ```powershell
-& $server @lab @identity -Action Up -RegisterOperator -RestoreFrom "$HOME/private/santa-recovery.json"
+& $server @lab @identity -Action Up -RegisterOperator -SetupSignIn -RestoreFrom "$HOME/private/santa-recovery.json"
 ```
 
 Continue with sign-in and `Enroll`. The replacement selects the newest archive
