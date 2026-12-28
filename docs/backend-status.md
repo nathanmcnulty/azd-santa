@@ -53,7 +53,12 @@ of the application, service principal and groups after cleanup.
 A local PostgreSQL check with Zentral’s policy engine allowed the reader to
 view Santa configurations, targets, rules and rule sets. It denied enrollment
 details, rule creation and deletion, and configuration changes.
-No group member signed in through a live browser.
+A separate local check used synthetic sign-ins and rendered Zentral’s HTML
+in Chromium. The original reader policy showed empty scoped client mode
+and path rule tabs. The updated policy showed both entries without edit links.
+Readers received HTTP 403 on the create page. The administrator retained
+edit links and could open that page. No group member signed in through
+a live Entra browser session.
 The test did not deploy a VM or exercise the browser callback with that grant.
 
 ## Evidence and remaining work

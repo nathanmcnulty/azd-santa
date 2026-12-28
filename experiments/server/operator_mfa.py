@@ -520,8 +520,8 @@ def _entra_claims(config, claims, nonce):
 
 
 def _reader_access(user, config):
-    # Zentral uses Cedar, not Django's legacy permission tables. Never
-    # adopt an existing administrator-created group or rewrite a policy.
+    # The callback transaction also protects the one supported upgrade
+    # from the original, unchanged managed reader policy.
     from accounts.models import Policy, ProvisionedRole
     from django.contrib.auth.models import Group
 
@@ -533,10 +533,15 @@ def _reader_access(user, config):
         ProvisionedRole.objects.create(group=group, provisioning_uid=uid)
     else:
         group = role.group
-    actions = ('NOOP', 'viewConfiguration', 'viewRule', 'viewRuleSet', 'viewTarget')
-    values = ', '.join(f'Santa::Action::"{action}"' for action in actions)
-    source = f'permit (principal in Role::"{group.pk}", action in [{values}], resource);'
-    policy = Policy.objects.filter(provisioning_uid=uid).first()
+
+    def permit(actions):
+        values = ', '.join(f'Santa::Action::"{action}"' for action in actions)
+        return f'permit (principal in Role::"{group.pk}", action in [{values}], resource);'
+
+    original = ('NOOP', 'viewConfiguration', 'viewRule', 'viewRuleSet', 'viewTarget')
+    # Zentral checks each scoped row separately from the configuration page.
+    source = permit(original + ('viewScopedClientMode', 'viewScopedPathRegex'))
+    policy = Policy.objects.filter(provisioning_uid=uid).select_for_update().first()
     if policy is None and role is None:
         policy = Policy(name=name, provisioning_uid=uid, source=source)
         policy.full_clean()
@@ -544,7 +549,13 @@ def _reader_access(user, config):
     else:
         from accounts.models import format_policies
         if (not policy or not role or group.name != name or policy.name != name or not policy.is_active
-                or policy.source != format_policies(source)):
+                or policy.type != Policy.Type.CEDAR):
+            raise RuntimeError('Check the provisioned Santa reader policy')
+        if policy.source == format_policies(permit(original)):
+            policy.source = source
+            policy.full_clean()
+            policy.save(update_fields=['source', 'updated_at'])
+        elif policy.source != format_policies(source):
             raise RuntimeError('Check the provisioned Santa reader policy')
     if user.groups.exclude(pk=group.pk).exists():
         raise RuntimeError('Unexpected additional reader roles')

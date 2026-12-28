@@ -141,7 +141,11 @@ ID, so adding the group later leaves the deployed settings unchanged.
 Keep the app assignments managed by the setup command.
 
 On first reader sign-in, Zentral creates a managed role with a Cedar policy for
-Santa navigation, configurations, rules, rule sets and targets. Readers have
+Santa navigation, configurations, scoped client modes, scoped path rules,
+rules, rule sets and targets. When this code runs against an existing reader
+policy, the next reader sign-in adds the two scoped view permissions only
+if the original managed policy is still active and unchanged. A different
+policy stops sign-in for inspection. Readers have
 non-superuser accounts. The browser permits only selected Santa views via
 GET or HEAD and allows sign-out. Target events are available. Enrollment
 details, configuration-wide events, API access and edits are excluded.
