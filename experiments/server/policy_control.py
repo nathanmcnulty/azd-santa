@@ -37,7 +37,14 @@ def verify(b, account):
     host.need(vm['id'].lower() == b['VmId'].lower() and vm['vmId'] == b['VmInstanceId']
               and vm['tags']['azd-env-name'] == b['EnvironmentName']
               and vm['tags']['azd-solution'] == 'azd-santa' and vm['location'] == 'westus2'
-              and vm['identity']['type'] == 'SystemAssigned' and host.GUID.fullmatch(vm['identity']['principalId']))
+              and host.GUID.fullmatch(vm['identity']['principalId']))
+    identity = vm['identity']
+    operators = identity.get('userAssignedIdentities') or {}
+    expected = (f"/subscriptions/{sub}/resourceGroups/{b['ResourceGroup']}/providers/"
+                "Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator")
+    host.need((identity['type'] == 'SystemAssigned' and not operators) or
+              (identity['type'].replace(' ', '') == 'SystemAssigned,UserAssigned'
+               and [key.lower() for key in operators] == [expected.lower()]))
 
 
 def program(payload):

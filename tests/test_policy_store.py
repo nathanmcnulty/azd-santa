@@ -24,6 +24,24 @@ class Storage(unittest.TestCase):
         self.name = '20261228T000000Z-' + 'a'*32 + '.santa'
         self.data = dict(scope=policy.scope(self.intent['request']), rules=[], settings=self.settings)
 
+    def test_backup_identity_can_coexist_only_with_the_lab_operator_identity(self):
+        b = dict(SubscriptionId='sub', TenantId='tenant', ResourceGroup='rg-azd-santa-vm-lab',
+                 VmName='vm-santa-lab', VmId='/vm', VmInstanceId='instance', EnvironmentName='lab')
+        selected = dict(id='sub', tenantId='tenant', environmentName='AzureCloud', state='Enabled',
+                        user=dict(name='admin', type='user'))
+        identity = dict(type='SystemAssigned', principalId='11111111-1111-4111-8111-111111111111')
+        vm = dict(id='/vm', vmId='instance', location='westus2', identity=identity,
+                  tags={'azd-env-name': 'lab', 'azd-solution': 'azd-santa'})
+        with patch.object(control, 'az', side_effect=[selected, vm] * 3):
+            control.verify(b, 'admin')
+            identity.update(type='SystemAssigned, UserAssigned', userAssignedIdentities={
+                '/subscriptions/sub/resourceGroups/rg-azd-santa-vm-lab/providers/'
+                'Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator': {}})
+            control.verify(b, 'admin')
+            identity['userAssignedIdentities']['/foreign'] = {}
+            with self.assertRaises(ValueError):
+                control.verify(b, 'admin')
+
     def test_only_upload_changed_and_check_copies(self):
         objects = {}
 

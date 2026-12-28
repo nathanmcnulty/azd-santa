@@ -134,7 +134,7 @@
         },
         {
           "path": "experiments/server/policy_control.py",
-          "sha256": "3a8d8bb30ae711106aed74fa1c2e03a06c9ace85e5cddc9c8b00426689bbe673"
+          "sha256": "8d17b41a08dc4094bbc38ab09326610fa1eaa0a36bf8011f76959d7e146fc089"
         },
         {
           "path": "experiments/server/policy_setup.py",
