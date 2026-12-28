@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import urllib.error
 import urllib.request
 import urllib.parse
 from xml.etree import ElementTree
@@ -73,12 +74,18 @@ def backup(intent, key, account, directory):
     contents = policy.unpack(archive, key, expected)
     # Compare decrypted policy, since each backup has a fresh random nonce.
     last = directory / 'last.json'
+    repaired = False
     if os.path.lexists(last):
         saved = host.loads(command.read(last, 1024))
         if saved['account'] == account and saved['scope'] == expected:
-            previous = transfer(account, saved['name'])
-            host.need(hashlib.sha256(previous).hexdigest() == saved['sha256'])
-            if policy.unpack(previous, key, expected) == contents:
+            try:
+                previous = transfer(account, saved['name'])
+            except urllib.error.HTTPError as error:
+                if error.code != 404 or error.headers.get('x-ms-error-code') != 'BlobNotFound':
+                    raise
+                previous = b''
+            repaired = hashlib.sha256(previous).hexdigest() != saved['sha256']
+            if not repaired and policy.unpack(previous, key, expected) == contents:
                 return dict(action='unchanged', name=saved['name'], bytes=len(previous))
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     name = stamp + '-' + os.urandom(16).hex() + '.santa'
@@ -89,7 +96,7 @@ def backup(intent, key, account, directory):
     command.publish(temporary, policy.encode(record))
     os.replace(temporary, last)
     command.pilot.sync_directory(directory)
-    return dict(action='backed-up', name=name, bytes=len(archive))
+    return dict(action='backed-up', name=name, bytes=len(archive), replaced_invalid_copy=repaired)
 
 
 def recover(intent, key, account, name, restore):

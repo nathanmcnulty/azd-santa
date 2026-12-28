@@ -19,7 +19,7 @@
       "evidence": [
         {
           "path": "experiments/server/policy_store.py",
-          "sha256": "89176c263ba5c74b30f34a63aadd4a392454bd6657666bb68a57fbce1a733e39"
+          "sha256": "792b475201dc0db18f5da1066617dcd1d2ab383e56e81d236dc0e872f7febc68"
         },
         {
           "path": "experiments/server/policy_command.py",

@@ -27,7 +27,7 @@ class Storage(unittest.TestCase):
     def test_only_upload_changed_and_check_copies(self):
         objects = {}
 
-        def transfer(account, name, data=None):
+        def transfer(account, name, data=None, **kwargs):
             if data:
                 self.assertNotIn(name, objects)
                 objects[name] = data
@@ -48,10 +48,23 @@ class Storage(unittest.TestCase):
             self.assertNotEqual(first['name'], second['name'])
             self.assertEqual(len(objects), 2)
             saved = (folder / 'last.json').read_bytes()
-            objects[second['name']] = b'corrupt'
-            with self.assertRaises(ValueError):
-                store.backup(*args)
+            with patch.object(store, 'transfer', side_effect=store.urllib.error.HTTPError(
+                    'test', 403, 'denied', {}, None)):
+                with self.assertRaises(store.urllib.error.HTTPError):
+                    store.backup(*args)
             self.assertEqual((folder / 'last.json').read_bytes(), saved)
+            objects[second['name']] = b'corrupt'
+            repaired = store.backup(*args)
+            self.assertTrue(repaired['replaced_invalid_copy'])
+            self.assertEqual(objects[second['name']], b'corrupt')
+            self.assertEqual(store.backup(*args)['name'], repaired['name'])
+            del objects[repaired['name']]
+            def missing(account, name, data=None):
+                if data is None and name not in objects:
+                    raise store.urllib.error.HTTPError('test', 404, 'missing', {'x-ms-error-code': 'BlobNotFound'}, None)
+                return transfer(account, name, data)
+            with patch.object(store, 'transfer', missing):
+                self.assertTrue(store.backup(*args)['replaced_invalid_copy'])
 
     def test_readback_failure_cannot_publish_success(self):
         with tempfile.TemporaryDirectory() as d, patch.object(store.command, 'execute', return_value={
@@ -118,3 +131,45 @@ class Storage(unittest.TestCase):
             run.return_value = {'restored_rules': 0}
             store.recover(self.intent, self.key, 'testaccount', self.name, True)
             self.assertEqual(run.call_count, 1)
+
+    def test_new_guest_and_replacement_share_only_recovery_material(self):
+        import contextlib
+        import json
+        archives = {}
+
+        def transfer(account, name, data=None, **kwargs):
+            if name is None:
+                return ('<EnumerationResults><Blobs>' + ''.join(
+                    '<Blob><Name>'+n+'</Name></Blob>' for n in archives) +
+                        '</Blobs></EnumerationResults>').encode()
+            if data is not None:
+                archives[name] = data
+            return archives[name]
+
+        def worker(intent, key, archive):
+            if archive is None:
+                return {'archive': base64.b64encode(policy.pack(self.data, key)).decode()}
+            self.assertEqual(policy.unpack(archive, key, self.data['scope']), self.data)
+            return {'restored_rules': 0}
+
+        with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
+            root = Path(d)
+            stack.enter_context(patch.object(setup, 'KEY_ROOT', root))
+            stack.enter_context(patch.object(setup, 'OWNER', os.getuid()))
+            stack.enter_context(patch.object(setup.os, 'geteuid', return_value=0))
+            stack.enter_context(patch.object(store.command.pilot, 'private_directory', side_effect=Path))
+            stack.enter_context(patch.object(store.command, 'attest'))
+            stack.enter_context(patch.object(store.command, 'execute', side_effect=worker))
+            stack.enter_context(patch.object(store, 'transfer', side_effect=transfer))
+            stack.enter_context(patch.object(control, 'send', side_effect=lambda data, user: setup.run(data)))
+            stack.enter_context(patch.object(setup.subprocess, 'run'))
+            for folder, name in [('source', None), ('replacement', 'latest')]:
+                with patch.object(setup, 'ROOT', root/folder), patch.object(setup, 'UNIT', root/('timer-'+folder)):
+                    intent = dict(self.intent, context_sha256=policy.hashlib.sha256(folder.encode()).hexdigest())
+                    result = control.handoff(intent, 'testaccount', name, self.key, 'user')
+                    self.assertEqual(result['timer'], 'hourly')
+                    self.assertEqual(result['action'], 'restored' if name else 'backed-up')
+                    self.assertEqual((root/folder/'recovery.key').read_bytes(), self.key)
+                    self.assertEqual(json.loads((root/folder/'export.mobileconfig.intent.json').read_bytes()), intent)
+                    self.assertEqual((root/('timer-'+folder+'.timer')).read_text(), setup.TIMER)
+                    self.assertEqual(len(archives), 1)
