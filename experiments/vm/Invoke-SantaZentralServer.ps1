@@ -3,7 +3,10 @@
 .SYNOPSIS
 Manage one disposable Entra-only Zentral lab in West US 2.
 .DESCRIPTION
-Plan (offline) and Install require -SubscriptionId. Register the Web callback
+Up combines Install and Certificate. Add -RegisterOperator with -TenantId,
+-OperatorObjectId and -ExpectedAccount for delegated single-user Entra setup.
+Stop deallocates the selected VM. Retire deletes the verified disposable group.
+Plan (offline), Up and Install require -SubscriptionId. Register the Web callback
 and prepare ~/.config/azd-santa/<environment>.entra before a fresh Install.
 Certificate checks readiness and issues only into empty ACME storage.
 Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
@@ -17,13 +20,18 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Install','Certificate','Open','Enroll','Status')][string]$Action = 'Plan',
+    [ValidateSet('Plan','Up','Install','Stop','Retire','Certificate','Open','Enroll','Status')][string]$Action = 'Plan',
+    [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory
 )
 $ErrorActionPreference = 'Stop'
 $flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
-if ($Action -in 'Plan','Install') {
+if ($RegisterOperator -and ($Action -ne 'Up' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
+    !$TenantId -or $TenantId -eq [guid]::Empty -or !$ExpectedAccount)) {
+    throw 'Registration requires Up with TenantId, OperatorObjectId and ExpectedAccount.'
+}
+if ($Action -in 'Plan','Install','Up') {
     if (!$SubscriptionId -or $SubscriptionId -eq [guid]::Empty) { throw 'Supply -SubscriptionId.' }
     $prefix = $SubscriptionId.ToString('N').Substring(0,16)
     $origin = "https://santa-$prefix-$EnvironmentName-vm.westus2.cloudapp.azure.com"
@@ -33,18 +41,36 @@ if ($Action -in 'Plan','Install') {
 }
 
 $vm = Import-Module (Join-Path $PSScriptRoot 'PrivateVmInstall.psm1') -PassThru
-if ($Action -eq 'Install') {
+if ($Action -in 'Install','Up') {
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".azure/$EnvironmentName")) {
         throw 'Install requires a fresh nested azd environment. Inspect any previous attempt.'
     }
-    & $vm { param($name) Invoke-PrivateEntraSeal $name } $EnvironmentName
-    if (!$PSCmdlet.ShouldProcess($origin, "Create nested environment and provision Entra lab in $SubscriptionId")) { return }
+    if (!$RegisterOperator) { & $vm { param($name) Invoke-PrivateEntraSeal $name } $EnvironmentName }
+    $operation = "Create nested environment and provision Entra lab in $SubscriptionId"
+    if ($RegisterOperator) {
+        $operation += ". Register an app in $TenantId as $ExpectedAccount, assign Santa.Operator and consent to openid profile for $OperatorObjectId only"
+    }
+    if (!$PSCmdlet.ShouldProcess($origin, $operation)) { return }
+    $registration = if ($RegisterOperator) {
+        @{EnvironmentName=$EnvironmentName; SubscriptionId=$SubscriptionId; TenantId=$TenantId
+          ExpectedAccount=$ExpectedAccount; OperatorObjectId=$OperatorObjectId}
+    }
     & $vm {
-        param($name,$subscription,$settings)
+        param($name,$subscription,$settings,$identity,$registration)
         $group = "rg-azd-santa-vm-$name"
         Write-Host "Checking that $group is unused in $subscription."
         $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
         if ($exists -isnot [bool] -or $exists) { throw "Cannot confirm $group is absent. Inspect the subscription or choose a fresh name." }
+        if ($registration) {
+            if ($IsWindows) { throw 'Registration requires Linux or macOS.' }
+            & python3 -I -B -c 'import cryptography' 2>$null
+            if ($LASTEXITCODE) { throw 'Install Python 3 cryptography before registration.' }
+            $selected = Invoke-PrivateAzure @('account','show','--subscription',"$subscription") -SingleDocument
+            if ($selected.tenantId -ne "$($registration.TenantId)" -or $selected.id -ne "$subscription" -or
+                $selected.state -ne 'Enabled') { throw 'Azure subscription and Entra tenant mismatch.' }
+            $null = & $identity @registration -Action Register -Confirm:$false
+            Invoke-PrivateEntraSeal $name
+        }
         $stage = "Creating nested azd environment $name"
         try {
             Write-Host $stage
@@ -61,8 +87,8 @@ if ($Action -eq 'Install') {
         } catch {
             throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
         }
-    } $EnvironmentName $SubscriptionId $flags
-    return
+    } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration
+    if ($Action -eq 'Install') { return }
 }
 
 $path,$binding = & $vm {
@@ -85,6 +111,29 @@ $path,$binding = & $vm {
     $file,$bound
 } $EnvironmentName $flags
 
+if ($Action -eq 'Up') {
+    if ($binding.Origin -cne $origin -or $binding.SubscriptionId -ne "$SubscriptionId" -or
+        ($RegisterOperator -and $binding.TenantId -ne "$TenantId")) { throw 'Installed target differs from the approved lab.' }
+    $Action = 'Certificate'
+}
+if ($Action -eq 'Retire') {
+    $retire = @{EnvironmentName=$EnvironmentName; TenantId=$binding.TenantId
+        SubscriptionId=$binding.SubscriptionId; VmInstanceId=$binding.VmInstanceId}
+    & "$PSScriptRoot/Remove-SantaVmLab.ps1" @retire
+    return
+}
+if ($Action -eq 'Stop') {
+    if (!$PSCmdlet.ShouldProcess("$($binding.VmId) ($($binding.VmInstanceId))",'Deallocate the lab VM')) { return }
+    & $vm {
+        param($approved)
+        $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $approved.SubscriptionId -EnvironmentName $approved.EnvironmentName `
+            -StrictIdentity -ExpectedTenantId $approved.TenantId
+        Assert-PrivateStatusBinding $approved $target
+        $null = Invoke-PrivateAzure @('vm','deallocate','--ids',$target.VmId)
+        Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
+    } $binding
+    return
+}
 if ($Action -in 'Certificate','Open') {
     $operation = 'Run guest readiness and temporarily open TCP443 to issue if empty'
     if ($Action -eq 'Open') {

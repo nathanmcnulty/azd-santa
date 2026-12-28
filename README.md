@@ -25,7 +25,8 @@ time.
 ## Optional one-Mac Zentral pilot
 
 [Connect the pilot Mac to Zentral](docs/zentral-quickstart.md) for a temporary
-Entra sign-in and sync check. Preview the callback offline, reuse your Intune
+Entra sign-in and sync check. Setup can register the app and preapprove sign-in
+for one operator. Connect using your existing Intune
 deployment and restore the original Monitor configuration when finished.
 This lab uses a billable Azure VM and requires the full checkout.
 
