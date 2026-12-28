@@ -41,6 +41,15 @@ Describe 'Retire a disposable Santa VM lab' {
                 }
                 'storage account' {
                     $rows = @()
+                    if ($fixture.policy) {
+                        if ($args[2] -eq 'network-rule') {
+                            if ($args[3] -ne 'remove' -or $args[-6] -ne "$($fixture.ids[3])/subnets/host") { throw 'Wrong policy change' }
+                            $fixture.policy=$false
+                            return
+                        }
+                        $rows += @{id="/subscriptions/$($fixture.subscription)/resourceGroups/rg-azd-santa-policy-old/providers/Microsoft.Storage/storageAccounts/stsp1234567890123"
+                            tags=@{'azd-santa-policy'='old'};networkRuleSet=@{defaultAction='Deny';virtualNetworkRules=@(@{id="$($fixture.ids[3])/subnets/host"})}}
+                    }
                     if ($fixture.storageLinked) { $rows += @{networkRuleSet=@{virtualNetworkRules=@(@{virtualNetworkResourceId="$($fixture.ids[3])/subnets/host"})}} }
                     ConvertTo-Json -InputObject $rows -Depth 6 -Compress
                 }
@@ -76,6 +85,16 @@ Describe 'Retire a disposable Santa VM lab' {
         $script:fixture.storageLinked = $true
         { & $script:retire @selection -Confirm:$false } | Should -Throw '*references the lab subnet*'
         $script:fixture.operations | Should -Not -Contain 'group delete'
+    }
+    It 'disconnects only the selected policy store after confirmation and checks again' {
+        $fixture.policy=$true
+        $selection.PolicyAccount='stsp1234567890123'
+        $selection.PolicySource='old'
+        & $script:retire @selection -WhatIf
+        $fixture.policy | Should -BeTrue
+        (& $script:retire @selection -Confirm:$false).State | Should -Be deleted
+        $fixture.policy | Should -BeFalse
+        $fixture.observations | Should -Be 4
     }
     It 'refuses a changed VM instance' {
         $selection.VmInstanceId = '44444444-4444-4444-8444-444444444444'

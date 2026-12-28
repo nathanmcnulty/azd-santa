@@ -227,6 +227,25 @@ class Staging(unittest.TestCase):
             'AZD_SANTA_ENTRA_CLIENT_SECRET=synthetic-entra-secret\n')
         return path
 
+    @unittest.skipUnless(sys.platform == 'linux', 'POSIX staging')
+    def test_managed_identity_replaces_the_password_in_the_bound_slot(self):
+        from seal_install_entra import read_settings
+        source = self.entra_input()
+        selector = ('/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/'
+                    'rg-azd-santa-vm-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator')
+        source.write_text(source.read_text().replace('CLIENT_SECRET=synthetic-entra-secret',
+                                                     'MANAGED_IDENTITY_ID=' + selector))
+        source.chmod(0o600)
+        self.assertIn('AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID', read_settings(source.resolve()))
+        info = SimpleNamespace(st_uid=0, st_gid=1999, st_mode=0o100440)
+        origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
+        with patch.object(entra_runtime.os, 'fstat', return_value=info):
+            self.run_stage(https_origin=origin, entra_env=source)
+        self.assertEqual((self.destination / 'conf/entra-secret').read_text(), selector)
+        source.write_text(source.read_text().replace('id-santa-operator', 'unrelated'))
+        with self.assertRaises(ValueError):
+            read_settings(source.resolve())
+
     @unittest.skipUnless(sys.platform == 'linux', 'Entra staging requires POSIX mode and group semantics')
     def test_missing_entra_import_stops_before_dependency_creation(self):
         self.failure = 'entra-import'

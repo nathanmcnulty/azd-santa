@@ -150,6 +150,30 @@ class Entra(SimpleTestCase):
                 policy._entra_settings(ORIGIN, namespace)
             self.assertEqual(namespace['AZD_SANTA_ENTRA'], CONFIG)
 
+    @patch('requests.Session')
+    @patch('requests.request')
+    def test_federated_exchange_selects_one_identity_and_never_falls_back(self, http, session):
+        selector = ('/subscriptions/' + TENANT + '/resourceGroups/rg-azd-santa-vm-school01'
+                    '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator')
+        flow = self.start()
+        config = dict(CONFIG, secret=selector)
+        imds = session.return_value.__enter__.return_value
+        answer = imds.get.return_value.__enter__.return_value
+        answer.status_code = 200
+        for value in ('synthetic-one', 'synthetic-two'):
+            answer.json.return_value = {'access_token': value}
+            http.side_effect = [MockContext(response) for response in self.response(flow)]
+            policy._entra_exchange(config, 'synthetic-code', flow)
+            form = parse_qs(http.call_args_list[-2].kwargs['data'])
+            self.assertEqual(form['client_assertion'], [value])
+            self.assertNotIn('client_secret', form)
+            self.assertEqual(imds.get.call_args.kwargs['params']['mi_res_id'], selector)
+            self.assertFalse(imds.trust_env)
+            self.assertFalse(imds.get.call_args.kwargs['allow_redirects'])
+        answer.status_code = 403
+        with self.assertRaises(ValueError):
+            policy._entra_client_auth(selector)
+
     @patch('requests.request')
     def test_code_exchange_and_signed_claim_checks(self, http):
         flow = self.start()

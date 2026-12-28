@@ -5,6 +5,8 @@ Manage one disposable Entra-only Zentral lab in West US 2.
 .DESCRIPTION
 Up combines Install and Certificate. Add -RegisterOperator with -TenantId,
 -OperatorObjectId and -ExpectedAccount for delegated single-user Entra setup.
+Up with -BackupKeyFile creates a separate policy store and recovery file.
+Use -RestoreFrom with that file on a replacement. Enroll finishes recovery.
 Stop deallocates the selected VM. Resume starts that same deallocated VM
 with auto-shutdown. Retire deletes the verified disposable group.
 Plan (offline), Up and Install require -SubscriptionId. Register the Web callback
@@ -15,6 +17,9 @@ requires -ExpectedVmInstanceId and offers renewal only in the final third.
 Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
 Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
 and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
+Backup checks the current policy against storage using the Status inputs.
+StartSync, CheckSync and StopSync use the Status inputs and -SourceCidr.
+StartSync enables device HTTPS until explicitly stopped. It excludes admin pages.
 Enroll also requires -Serial and -HardwareUuid. Keep export.mobileconfig and
 its sidecars private. Use Status with the same directory after an unknown result.
 .EXAMPLE
@@ -23,16 +28,31 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status')][string]$Action = 'Plan',
-    [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
+    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
+    [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
-    [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory
+    [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
+    [string]$BackupKeyFile, [string]$RestoreFrom,
+    [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\.santa\z',Options='None')][string]$Snapshot
 )
 $ErrorActionPreference = 'Stop'
 $flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
+if ($ManagedSignIn -and !$RegisterOperator) { throw 'ManagedSignIn requires Up -RegisterOperator.' }
+if ($KeepRunning -and $Action -notin 'Up','Resume') { throw 'KeepRunning requires Up or Resume.' }
 if ($RegisterOperator -and ($Action -ne 'Up' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
     !$TenantId -or $TenantId -eq [guid]::Empty -or !$ExpectedAccount)) {
     throw 'Registration requires Up with TenantId, OperatorObjectId and ExpectedAccount.'
+}
+$controller = Join-Path $PSScriptRoot '../server/policy_control.py'
+$policyFile = if ($RestoreFrom) { $RestoreFrom } else { $BackupKeyFile }
+$selection = if ($Snapshot) { $Snapshot } elseif ($RestoreFrom) { 'latest' } else { 'new' }
+if (($Snapshot -and !$RestoreFrom) -or ($RestoreFrom -and $BackupKeyFile) -or
+    ($policyFile -and (!$RegisterOperator -or $IsWindows -or ![IO.Path]::IsPathFullyQualified($policyFile)))) {
+    throw 'Use Up -RegisterOperator with one absolute -BackupKeyFile or -RestoreFrom path. Snapshot requires RestoreFrom.'
+}
+if ($policyFile) {
+    & python3 -I -B $controller plan $policyFile $ExpectedAccount $selection $EnvironmentName $SubscriptionId $TenantId
+    if ($LASTEXITCODE) { throw 'Check the recovery file, its owner-only directory and the selected subscription.' }
 }
 if ($Action -in 'Plan','Install','Up') {
     if (!$SubscriptionId -or $SubscriptionId -eq [guid]::Empty) { throw 'Supply -SubscriptionId.' }
@@ -53,13 +73,21 @@ if ($Action -in 'Install','Up') {
     if ($RegisterOperator) {
         $operation += ". Register an app in $TenantId as $ExpectedAccount, assign Santa.Operator and consent to openid profile for $OperatorObjectId only"
     }
+    if ($ManagedSignIn) {
+        $operation += '. Create and federate a dedicated VM identity for Entra sign-in'
+        $flags += 'SANTA_OPERATOR_FEDERATION'
+    }
+    if ($KeepRunning) { $operation += '. Keep the billable VM running without an automatic shutdown' }
+    if ($policyFile) {
+        $operation += ". Configure a VM identity and a separate policy store with container-level create/read access. Selection: $selection"
+    }
     if (!$PSCmdlet.ShouldProcess($origin, $operation)) { return }
     $registration = if ($RegisterOperator) {
         @{EnvironmentName=$EnvironmentName; SubscriptionId=$SubscriptionId; TenantId=$TenantId
           ExpectedAccount=$ExpectedAccount; OperatorObjectId=$OperatorObjectId}
     }
     & $vm {
-        param($name,$subscription,$settings,$identity,$registration)
+        param($name,$subscription,$settings,$identity,$registration,$file,$snapshotName,$continuous)
         $group = "rg-azd-santa-vm-$name"
         Write-Host "Checking that $group is unused in $subscription."
         $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
@@ -71,7 +99,7 @@ if ($Action -in 'Install','Up') {
             $selected = Invoke-PrivateAzure @('account','show','--subscription',"$subscription") -SingleDocument
             if ($selected.tenantId -ne "$($registration.TenantId)" -or $selected.id -ne "$subscription" -or
                 $selected.state -ne 'Enabled') { throw 'Azure subscription and Entra tenant mismatch.' }
-            $null = & $identity @registration -Action Register -Confirm:$false
+            $null = & $identity @registration -Action Register -ManagedSignIn:('SANTA_OPERATOR_FEDERATION' -in $settings) -Confirm:$false
             Invoke-PrivateEntraSeal $name
         }
         $stage = "Creating nested azd environment $name"
@@ -83,6 +111,14 @@ if ($Action -in 'Install','Up') {
                 Write-Host $stage
                 Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
             }
+            if ($continuous) {
+                Invoke-PrivateAzd @('env','set','SANTA_KEEP_RUNNING','true','--environment',$name,'--no-prompt')
+            }
+            if ($file) {
+                foreach ($pair in @(@('SANTA_POLICY_BACKUP','true'),@('SANTA_POLICY_FILE',$file),@('SANTA_POLICY_SELECTION',$snapshotName))) {
+                    Invoke-PrivateAzd @('env','set',$pair[0],$pair[1],'--environment',$name,'--no-prompt')
+                }
+            }
             $stage = "Running azd up for $name"
             Write-Host "$stage. Provisioning and backend installation can take several minutes. Output is suppressed."
             Invoke-PrivateAzd @('up','--environment',$name,'--no-prompt')
@@ -90,7 +126,7 @@ if ($Action -in 'Install','Up') {
         } catch {
             throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
         }
-    } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration
+    } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration $policyFile $selection $KeepRunning
     if ($Action -eq 'Install') { return }
 }
 
@@ -117,11 +153,31 @@ $path,$binding = & $vm {
 if ($Action -eq 'Up') {
     if ($binding.Origin -cne $origin -or $binding.SubscriptionId -ne "$SubscriptionId" -or
         ($RegisterOperator -and $binding.TenantId -ne "$TenantId")) { throw 'Installed target differs from the approved lab.' }
+    if ($ManagedSignIn) {
+        & "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" @registration -Action Federate -VmInstanceId $binding.VmInstanceId -Confirm:$false
+    }
+    if ($policyFile) {
+        @{binding=$binding} | ConvertTo-Json -Depth 8 -Compress |
+            & python3 -I -B $controller provision $policyFile $ExpectedAccount $selection $EnvironmentName $SubscriptionId $TenantId
+        if ($LASTEXITCODE) { throw 'Inspect policy storage before enrollment. Do not repeat Up.' }
+        Write-Host 'Keep the recovery file separately from this workstation and storage account. Enroll will finish policy setup.'
+    }
     $Action = 'Certificate'
 }
 if ($Action -eq 'Retire') {
     $retire = @{EnvironmentName=$EnvironmentName; TenantId=$binding.TenantId
         SubscriptionId=$binding.SubscriptionId; VmInstanceId=$binding.VmInstanceId}
+    $saved = & $vm {
+        param($name)
+        Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+    } $EnvironmentName
+    if ($saved['SANTA_POLICY_BACKUP'] -ceq 'true') {
+        $location = & python3 -I -B $controller location $saved['SANTA_POLICY_FILE'] unused latest $EnvironmentName $binding.SubscriptionId $binding.TenantId
+        if ($LASTEXITCODE) { throw 'Verify the separate recovery file before retiring this server.' }
+        $store = $location | ConvertFrom-Json
+        $retire.PolicyAccount = $store.account
+        $retire.PolicySource = $store.source
+    }
     & "$PSScriptRoot/Remove-SantaVmLab.ps1" @retire
     return
 }
@@ -129,10 +185,14 @@ if ($Action -in 'Resume','Stop') {
     $operation = if ($Action -eq 'Resume') { 'Set auto-shutdown two hours ahead and start the billable VM' } else { 'Deallocate the lab VM' }
     if (!$PSCmdlet.ShouldProcess("$($binding.VmId) ($($binding.VmInstanceId))",$operation)) { return }
     & $vm {
-        param($approved,$task)
+        param($approved,$task,$continuous)
+        if ($continuous) {
+            $selected = Invoke-PrivateAzd @('env','get-values','--environment',$approved.EnvironmentName,'--output','json','--no-prompt') -Json -SingleDocument
+            if ($selected['SANTA_KEEP_RUNNING'] -cne 'true') { throw 'Resume without shutdown requires a continuous deployment.' }
+        }
         function Confirm-SelectedVm {
             $current = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $approved.SubscriptionId -EnvironmentName $approved.EnvironmentName `
-                -StrictIdentity -ExpectedTenantId $approved.TenantId
+                -StrictIdentity -ExpectedTenantId $approved.TenantId -ReadAzure { param($Arguments) Invoke-PrivateAzure -Arguments $Arguments -SingleDocument }
             Assert-PrivateStatusBinding $approved $current
         }
         if ($task -eq 'Stop') {
@@ -146,9 +206,11 @@ if ($Action -in 'Resume','Stop') {
         if ($before.Check -cne 'verified' -or $before.SavedEvidence -cne 'matching-local-receipt-and-binding' -or
             $before.PowerState -cne 'deallocated') { throw 'Resume requires the verified deallocated installation.' }
         Confirm-SelectedVm
-        $shutdown = [DateTimeOffset]::UtcNow.AddHours(2).ToString('HHmm')
-        $null = Invoke-PrivateAzure @('vm','auto-shutdown','--subscription',$approved.SubscriptionId,
-            '--resource-group',$approved.ResourceGroup,'--name',$approved.VmName,'--time',$shutdown)
+        if (!$continuous) {
+            $shutdown = [DateTimeOffset]::UtcNow.AddHours(2).ToString('HHmm')
+            $null = Invoke-PrivateAzure @('vm','auto-shutdown','--subscription',$approved.SubscriptionId,
+                '--resource-group',$approved.ResourceGroup,'--name',$approved.VmName,'--time',$shutdown)
+        }
         Confirm-SelectedVm
         $null = Invoke-PrivateAzure @('vm','start','--ids',$approved.VmId)
         $after = Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
@@ -156,7 +218,7 @@ if ($Action -in 'Resume','Stop') {
         if ($after.Check -cne 'verified' -or $after.SavedEvidence -cne 'matching-local-receipt-and-binding' -or
             $after.PowerState -cne 'running') { throw 'Start submitted. Inspect VM status before taking further action.' }
         $after
-    } $binding $Action
+    } $binding $Action $KeepRunning
     return
 }
 if ($Action -in 'CertificateStatus','Maintain') {
@@ -235,6 +297,66 @@ $username = "entra-$($binding.TenantId)-$OperatorObjectId"
 $pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'
 $options = @{ DeploymentBindingPath=$path; Account=$Account; OperatorUsername=$username
     OperatorEmail="$username@example.invalid"; PrivateOutputPath=(Join-Path $directory.FullName 'export.mobileconfig') }
+if ($Action -eq 'Backup') {
+    $saved = & $vm {
+        param($name)
+        Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+    } $EnvironmentName
+    if ($saved['SANTA_POLICY_BACKUP'] -cne 'true' -or !$saved['SANTA_POLICY_FILE'] -or !$saved['SANTA_POLICY_SELECTION']) {
+        throw 'This deployment has no policy backup configuration.'
+    }
+    $intent = Get-Item -LiteralPath ($options.PrivateOutputPath + '.intent.json') -Force
+    if ($intent.LinkTarget -or $intent.Length -gt 16384) { throw 'Invalid enrollment intent.' }
+    $raw = Get-Content -LiteralPath $intent.FullName -Raw
+    $enrollment = $raw | ConvertFrom-Json -AsHashtable
+    if ($enrollment.binding.VmInstanceId -cne $binding.VmInstanceId -or $enrollment.request.operator_username -cne $username -or
+        $enrollment.request.origin -cne $binding.Origin) { throw 'Enrollment differs.' }
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,'Verify the recovery key and save any policy changes to the selected store')) { return }
+    $report = $raw | & python3 -I -B $controller backup $saved['SANTA_POLICY_FILE'] $Account $saved['SANTA_POLICY_SELECTION'] $EnvironmentName $binding.SubscriptionId $binding.TenantId
+    if ($LASTEXITCODE -or !$report) { throw 'Backup unconfirmed. Keep the VM and check the recovery file and backup job.' }
+    $report | ConvertFrom-Json
+    return
+}
+if ($Action -in 'StartSync','CheckSync','StopSync','MaintainSync') {
+    if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
+    $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain'}[$Action]
+    $operation = "$task persistent device-only TCP443 for one Mac from $SourceCidr"
+    if ($task -eq 'maintain') {
+        if (!$ExpectedVmInstanceId -or $binding.VmInstanceId -ne "$ExpectedVmInstanceId") { throw 'Maintenance requires the expected VM instance ID.' }
+        $operation += '. When due, pause device sync and temporarily admit public TLS for certificate renewal only'
+    }
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
+    $intent = $options.PrivateOutputPath + '.intent.json'
+    $file = Get-Item -LiteralPath $intent -Force
+    if ($file.LinkTarget -or $file.Length -gt 16384) { throw 'Invalid enrollment intent.' }
+    $original = Get-FileHash -LiteralPath $intent
+    $saved = Get-Content -LiteralPath $intent -Raw | ConvertFrom-Json -AsHashtable
+    if ($saved.scope -cne 'one-pilot-enrollment-attempt-v1' -or $saved.binding.VmInstanceId -cne $binding.VmInstanceId -or
+        $saved.request.operator_username -cne $username -or $saved.request.origin -cne $binding.Origin) { throw 'Enrollment differs.' }
+    if ($task -eq 'start') {
+        $null = & $pilot @options -Action Status
+        if ((Get-FileHash -LiteralPath $intent).Hash -cne $original.Hash) { throw 'Enrollment changed.' }
+    }
+    & $vm {
+        param($approved,$task,$source,$uuid)
+        $network = @{}
+        if ($task -in 'stop','check','maintain') { $network.DeviceSource = $source }
+        $selected = Get-PrivateHeldHttpsSelection $approved.EnvironmentName -Restricted -ApprovedBinding $approved @network
+        $parent = Get-PrivateEnvironmentDirectory $approved.EnvironmentName
+        if ($task -ne 'stop' -and [IO.Path]::Exists((Join-Path $parent 'https-window.pending'))) {
+            throw 'Reconcile the previous HTTPS window first.'
+        }
+        $directory = Join-Path $parent ('device-' + [guid]::NewGuid().ToString('N'))
+        Assert-SantaPrivateDestination $directory
+        $null = [IO.Directory]::CreateDirectory($directory,[IO.UnixFileMode]448)
+        $request = @{ facts=$selected.Facts; source=$source; device=@{action=$task;uuid=$uuid} }
+        $output = ($request | ConvertTo-Json -Compress -Depth 6) |
+            & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory device
+        if ($LASTEXITCODE -or !$output) { throw "Device HTTPS unconfirmed. Inspect the listener, network and $directory." }
+        $output | ConvertFrom-Json
+    } $binding $task $SourceCidr $saved.request.hardware_uuid
+    return
+}
 if ($Action -eq 'Status') {
     if ($PSCmdlet.ShouldProcess($binding.Origin,'Run guest enrollment status for saved intent')) { & $pilot @options -Action Status }
     return
@@ -244,6 +366,23 @@ $options.HardwareUuid = $HardwareUuid
 $plan = & $pilot @options -Action Plan
 if ($plan.scope -cne 'santa-pilot-enrollment-plan-v1') { throw 'Enrollment plan failed.' }
 if ($WhatIfPreference) { $plan }
-if ($PSCmdlet.ShouldProcess($binding.Origin,"Create one Monitor enrollment for $Serial and export private profile")) {
-    & $pilot @options -Action Create -ReadbackOnUnknown
+$saved = & $vm {
+    param($name)
+    Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+} $EnvironmentName
+$operation = "Create one Monitor enrollment for $Serial and export private profile"
+if ($saved['SANTA_POLICY_BACKUP'] -ceq 'true') {
+    $policyFile = $saved['SANTA_POLICY_FILE']
+    $selection = $saved['SANTA_POLICY_SELECTION']
+    if (!$policyFile -or !$selection) { throw 'Missing saved policy selection.' }
+    $operation += ". Apply policy choice $selection to this unused enrollment and enable hourly backup"
+}
+if ($PSCmdlet.ShouldProcess($binding.Origin,$operation)) {
+    $created = & $pilot @options -Action Create -ReadbackOnUnknown
+    if ($policyFile) {
+        Get-Content -LiteralPath ($options.PrivateOutputPath + '.intent.json') -Raw |
+            & python3 -I -B $controller enroll $policyFile $Account $selection $EnvironmentName $binding.SubscriptionId $binding.TenantId
+        if ($LASTEXITCODE) { throw 'Enrollment created but policy setup unconfirmed. Keep the Mac disconnected. Do not repeat Enroll.' }
+    }
+    $created
 }

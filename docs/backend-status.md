@@ -13,7 +13,35 @@ Administrators should not assemble containers, receipt JSON or remote scripts.
 
 For a rebuild that preserves only settings and rules, see the experimental
 [portable policy backup](portable-policy.md). The recovery trials below cover
-the older full-state approach.
+both the one-Mac policy rebuild and the older full-state approach.
+
+## One-Mac recovery trial, December 28, 2026
+
+The Mac stayed in Monitor mode. After the first VM rebooted, Santa synced
+automatically and received one temporary binary rule. The operator removed
+the rule and confirmed zero binary rules and disabled sync on the Mac before
+retiring that VM. The device listener had its own persistent route limited
+to one source address. The browser route remained closed between sign-ins.
+
+A fresh VM restored the selected **383-byte encrypted policy archive** from
+private Blob storage. That size covers this small policy alone. The operator
+signed in again, enrolled the same Mac and updated its Intune configuration.
+Santa synced and received the rule again without a second publication.
+The replacement deployment itself took about 26 minutes.
+
+Both servers used a dedicated managed identity for sign-in. The operator
+app was registered separately and its trust moved to the replacement.
+The trial used the nested azd deployment, separate storage provisioning
+and the guided enrollment and sync actions. It did not exercise automatic
+app registration or single-user preconsent. Browser consent produced a
+tenant-wide sign-in grant even though only the pilot operator was assigned.
+Use [guided registration](zentral-quickstart.md) to request consent for
+the assigned user only.
+
+The scheduled service passed on both VMs. It also raised a local alert
+while the source application was starting after reboot and passed after
+startup finished. Live certificate renewal, mail delivery and long-term
+credential rollover still need verification.
 
 ## Evidence and remaining work
 

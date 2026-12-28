@@ -69,6 +69,11 @@ Describe 'Optional private VM azd installation' {
             @(Get-ChildItem $script:privateDirectory).Count | Should -Be 1
             Should -Invoke Invoke-PrivateAzure -Times 0
         }
+        It 'requires an explicit Entra deployment before omitting auto-shutdown' {
+            $script:values.SANTA_KEEP_RUNNING = 'true'
+            { Invoke-PrivateVmAzdHook postprovision } | Should -Throw '*Continuous operation*'
+            Should -Invoke Invoke-PrivateAzure -Times 0
+        }
         It 'sets the exact host shutdown guard without installing the opt-in backend' {
             Mock Send-PrivateInstallCommand { throw 'Unexpected installer action.' }
             $script:shutdownCalls = @()

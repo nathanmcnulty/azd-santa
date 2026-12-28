@@ -7,9 +7,78 @@ including rule set names, messages, URLs and user and serial restrictions.
 It excludes VM images, databases, event history, caches, accounts and
 enrollment credentials. Treat free-text fields and URLs as private.
 
-The guest commands below are for testing. Deployment integration and a
-replacement VM trial are pending. The existing full-state recovery experiments
-remain separate.
+## Choose backup or restore during setup
+
+Follow the [one-Mac quickstart](zentral-quickstart.md) through automatic
+registration. Use **one** of these commands in place of the usual `Up` line.
+The guided command runs `azd up` for the nested VM. These options are
+experimental. A [one-Mac recovery trial](backend-status.md#one-mac-recovery-trial-december-28-2026)
+verified the storage, policy restore and rule delivery using separate setup
+steps. The combined automatic registration workflow has only offline coverage.
+
+For a new server, choose a file in an existing owner-only directory outside Git.
+
+```powershell
+& $server @lab @identity -Action Up -RegisterOperator -BackupKeyFile "$HOME/private/santa-recovery.json"
+```
+
+Keep that file in your organization's secure recovery storage. It holds the
+key and storage location. Anyone with the file and backup data can read and
+modify the policy. Losing the file and the VM makes the backups unusable.
+
+**Before a planned replacement**, finish policy edits and run this on the
+controller while the original VM is running.
+
+```powershell
+$copy = & $server @lab @device -Action Backup
+$copy
+```
+
+This checks the separate recovery file against the VM and reads the encrypted
+copy back from storage. Both `backed-up` and `unchanged` return a verified
+archive name and byte count. Keep the name for restore. If the check fails,
+keep the VM. If the hourly job is busy, wait for it to finish and run Backup
+again. The command leaves the VM running and makes no Intune changes.
+
+After verifying the snapshot, remove any temporary test rule and confirm
+its removal on the Mac. Restore the original Intune configuration and verify
+that sync is disabled on the Mac. Remove the maintenance schedule, stop
+device sync on the server, then use Stop and Retire. A selected snapshot
+taken before rule removal will restore that rule on the replacement.
+Retire checks the recovery file and disconnects the old subnet from the
+matching policy store before deleting the VM group. Keep the policy group
+and use a new lab name. Recover the file with owner-only permissions (0600).
+Use the same setup account for Azure CLI and delegated registration.
+
+```powershell
+& $server @lab @identity -Action Up -RegisterOperator -RestoreFrom "$HOME/private/santa-recovery.json"
+```
+
+Continue with sign-in and `Enroll`. The replacement selects the newest archive
+by its UTC filename. For a planned move, add `-Snapshot $copy.name` to
+`Up` to use the exact copy you verified.
+The restore runs **before connecting Intune**. If setup stops, leave the Mac
+disconnected and inspect the server. Never repeat enrollment after an
+uncertain result.
+
+## What runs automatically
+
+The deployment creates a separate `rg-azd-santa-policy-<original lab>` group,
+a storage account restricted to the VM subnet and a private `santa-policy`
+container. This requires permission to create a custom role and assignment.
+The VM identity can create and read blobs in that container. A replacement
+moves storage access to the new subnet. Keep the store separate from VM
+cleanup. Stored versions accrue storage charges until removed by an authorized
+administrator. No automatic expiration runs.
+
+Enrollment makes the first backup or restores the selected archive. The guest
+timer checks hourly while the VM runs, verifies the previous encrypted copy
+and uploads a new one only on change. Check the `azd-santa-policy.service`
+journal for the last verified filename. A deallocated VM cannot run the job.
+The first check after replacement can create a new baseline copy. Scheduled
+reads check the configured operator without requiring a fresh browser session.
+Restoring rules requires current Entra sign-in. The optional [maintenance timer](https-edge.md#schedule-maintenance) sends
+failure alerts when the controller can reach its mail service.
 
 ## What the replacement needs
 

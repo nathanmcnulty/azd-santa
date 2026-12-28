@@ -37,11 +37,14 @@ def renewal_observed(previous, current):
     return True
 
 
-def run(facts, directory, mode='issue', source=None):
-    ingress.require(mode in ('issue', 'renew', 'restricted'), 'Unsupported certificate trial mode.')
+def run(facts, directory, mode='issue', source=None, device=None):
+    ingress.require(mode in ('issue', 'renew', 'restricted', 'device'), 'Unsupported certificate trial mode.')
     candidate.validate_facts(facts)
     window = None
-    if mode == 'restricted':
+    if mode == 'device':
+        import device_https
+        window = dict(uuid=device['uuid'], source=guest.public_source(source))
+    elif mode == 'restricted':
         window = dict(id=uuid.uuid4().hex, source=guest.public_source(source))
     else:
         ingress.require(source is None, 'Unexpected source on a certificate trial.')
@@ -88,7 +91,10 @@ def run(facts, directory, mode='issue', source=None):
             return error.code
 
     def invoke_guest(action):
-        script = guest.render_script(facts, action, mode, window=window)
+        if mode == 'device':
+            script = device_https.script(facts, action, window)
+        else:
+            script = guest.render_script(facts, action, mode, window=window)
         nonce = 'SANTA_CERTIFICATE_GUEST_DONE:' + uuid.uuid4().hex
         script += f"printf '%s\\n' '{nonce}'\n"
         path = directory / f'{action}-held.sh'
@@ -104,6 +110,11 @@ def run(facts, directory, mode='issue', source=None):
                         'Guest trial action did not produce terminal evidence.')
         proof = json.loads(markers[0].split(':', 1)[1])
         expected = dict(action=action, vm_instance_id=instance)
+        if action == 'check' and mode == 'device':
+            expected.update(validate_previous({k: proof[k] for k in ('certificate_sha256','certificate_expires_utc')}))
+            ingress.require(type(proof['renewal_due']) is bool and proof['backup'] in ('off','ready','failed'),
+                            'Unexpected device health response')
+            expected.update(renewal_due=proof['renewal_due'], backup=proof['backup'])
         if action == 'start' and mode == 'renew':
             expected['previous_certificate'] = validate_previous(proof['previous_certificate'])
         ingress.require(proof == expected, 'Guest trial evidence differs from the selection.')
@@ -114,6 +125,9 @@ def run(facts, directory, mode='issue', source=None):
     endpoint = directory / 'endpoint.json'
     digest = hashlib.sha256(endpoint.read_bytes()).hexdigest()
     ingress.require(read(facts['VmId'])['properties']['vmId'].lower() == instance, 'The selected VM instance changed.')
+
+    if mode == 'device':
+        return device_https.control(facts, read, put, invoke_guest, record, nsg, subnet, window, device['action'])
 
     def network_plan():
         plan = ingress.plan(facts, read(nsg), read(subnet), read(facts['NicId']))
@@ -173,6 +187,32 @@ def run(facts, directory, mode='issue', source=None):
         invoke_guest('stop')
 
 
+def maintain(selected, directory):
+    """Only renew a currently running, exact device service. Never start an idle one."""
+    def step(action):
+        folder = directory / action
+        folder.mkdir(mode=0o700)
+        if action == 'renew':
+            return run(selected['facts'], folder, 'renew')
+        return run(selected['facts'], folder, 'device', selected['source'],
+                   dict(uuid=selected['device']['uuid'], action=action))
+
+    before = step('check')
+    ingress.require(before['backup'] != 'failed', 'Policy backup failed')
+    if not before['renewal_due']:
+        return before
+    step('stop')
+    renewal = step('renew')
+    # Failed or ambiguous network closure raises inside the trial. Never reopen in that case.
+    ingress.require(renewal['http_status'] == 503 and
+                    renewal['previous_certificate']['certificate_sha256'] == before['certificate_sha256'],
+                    'Certificate changed unexpectedly')
+    step('start')
+    ingress.require(renewal['renewal_observed'] and renewal_observed(renewal['previous_certificate'], renewal),
+                    'Certificate not renewed. Existing service resumed.')
+    return dict(action='renewed', certificate_expires_utc=renewal['certificate_expires_utc'])
+
+
 if __name__ == '__main__':
     try:
         mode = sys.argv[2] if len(sys.argv) > 2 else 'issue'
@@ -181,7 +221,14 @@ if __name__ == '__main__':
                 raise InterruptedError('Restricted window interrupted.')
             signal.signal(signal.SIGTERM, terminate)
             ingress.require(len(sys.argv) == 4, 'Supply exactly one source.')
-        result = run(json.load(sys.stdin), Path(sys.argv[1]), mode, sys.argv[3] if mode == 'restricted' else None)
+        if mode == 'device':
+            selected = json.load(sys.stdin)
+            if selected['device']['action'] == 'maintain':
+                result = maintain(selected, Path(sys.argv[1]))
+            else:
+                result = run(selected['facts'], Path(sys.argv[1]), mode, selected['source'], selected['device'])
+        else:
+            result = run(json.load(sys.stdin), Path(sys.argv[1]), mode, sys.argv[3] if mode == 'restricted' else None)
         print(json.dumps(result, sort_keys=True))
     except Exception:
         raise SystemExit('Certificate trial failed or is uncertain. Inspect this attempt directory and the selected NSG before another action.') from None

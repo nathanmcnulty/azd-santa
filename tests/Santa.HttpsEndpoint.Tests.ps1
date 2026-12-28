@@ -46,6 +46,21 @@ Describe 'Selected cached ARM endpoint producer' {
                 $script:fixture.rows[$uri.AbsolutePath]
             }
         }
+        It 'admits only the exact active device route for explicit maintenance' {
+            $f=$script:fixture
+            $arguments=$f.arguments
+            $f.rows[$f.nic].properties.ipConfigurations[0].properties.privateIPAddress='10.0.0.4'
+            $nsg=$f.rows[$f.nsg].properties
+            $nsg.securityRules[0].properties.priority=110
+            $nsg.securityRules+=@{name="allow-santa-device-$($arguments.VmInstanceId)";properties=@{
+                priority=100;direction='Inbound';access='Allow';protocol='Tcp';sourcePortRange='*'
+                destinationPortRange='443';sourceAddressPrefix='8.8.4.4/32';destinationAddressPrefix='10.0.0.4'}}
+            { Get-SantaHttpsEndpointFacts @arguments } | Should -Throw
+            { Get-SantaHttpsEndpointFacts @arguments -DeviceSource '8.8.8.8/32' } | Should -Throw
+            (Get-SantaHttpsEndpointFacts @arguments -DeviceSource '8.8.4.4/32').Count | Should -Be 11
+            $nsg.securityRules[1].properties.destinationAddressPrefix='*'
+            { Get-SantaHttpsEndpointFacts @arguments -DeviceSource '8.8.4.4/32' } | Should -Throw
+        }
         It 'produces the exact renderer schema after two complete linked readbacks' {
             $arguments=$script:fixture.arguments; $facts=Get-SantaHttpsEndpointFacts @arguments
             $facts.Count | Should -Be 11

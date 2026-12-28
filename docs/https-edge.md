@@ -309,3 +309,72 @@ After an interruption pause any scheduled job, reconcile the attempt as
 above and confirm no controller is still running. Only then archive the
 pending file outside the environment. Never operate the same lab from two
 checkouts.
+
+## Persistent device HTTPS for the one-Mac pilot
+
+Experimental. The [one-Mac trial](backend-status.md#one-mac-recovery-trial-december-28-2026) verified sync after an Azure reboot. Use the
+[guided server](zentral-quickstart.md) to register the operator, sign in and
+enroll the Mac. Let the administrative window close. With separate approval
+for ongoing device access, use the same lab and device inputs as Status.
+
+```powershell
+$network = Read-Host 'One approved public IPv4 address with /32'
+& $server @lab @device -Action StartSync -SourceCidr $network
+& $server @lab @device -Action CheckSync -SourceCidr $network
+& $server @lab @device -Action StopSync -SourceCidr $network
+```
+
+Start verifies the enrollment using the current operator sign-in. The device
+service starts at boot, uses the issued certificate and admits only the four
+Santa sync POST paths for that hardware UUID. The NSG and Caddy check the
+source address. Zentral still authenticates each request. The administrative
+site stays closed. Check verifies the guest and network. Use enrollment Status
+and the Mac to confirm an actual sync.
+
+Stop restores the original deny rule before removing the service. Stop before
+opening a browser window or running certificate maintenance. The service does
+not change VM shutdown schedules or renew certificates. It cannot serve a
+deallocated VM. Keep the enrollment directory and original source address.
+After an uncertain operation, inspect the selected NSG and guest unit before
+any retry. A controller interruption may leave the listener and access active.
+
+## Schedule maintenance
+
+For continuous operation, add `-KeepRunning` when first running the guided
+`Up` command. This skips the two-hour shutdown schedule and leaves the VM
+billable. Ordinary labs still schedule shutdown. Use the same switch when
+resuming a continuous deployment. It never clears an existing shutdown rule.
+
+After starting device sync, schedule the check on an always-on Linux
+controller with a persistent systemd user manager, local mail or monitored system logs,
+and the same checked-out version and Azure access used for setup. Test alert
+delivery and make sure the user manager continues running after logout.
+Keep azd, az and Python available on its PATH. The controller needs the
+enrollment directory and the selected Azure account. An expired CLI login
+requires interactive attention. The scheduler stores no Azure credentials.
+
+```powershell
+$schedule = './experiments/vm/Set-SantaMaintenance.ps1'
+$health = & $server @lab @device -Action CheckSync -SourceCidr $network
+& $schedule @lab @device -SourceCidr $network -ExpectedVmInstanceId $health.vm_instance_id -Notify 'admin@example.org'
+```
+
+Every hour the job checks the exact network rule, listener, local application
+port, certificate and backup timer when present. In the final third of the
+certificate lifetime it pauses device sync, runs the existing public TLS
+challenge with the application held closed and checks closure before bringing
+the same device route back. An ambiguous renewal can leave sync stopped.
+Use an email address for local sendmail delivery. If you already monitor
+the system journal, use `-Notify journal` instead. Route errors tagged
+`azd-santa` to your alerting system and check them with
+`journalctl -t azd-santa -p err`. Journal mode sends no email.
+A stopped controller cannot alert on its own failure. This check does not establish Mac health.
+
+Remove the schedule before retiring the lab or changing the source address.
+
+```powershell
+& $schedule @lab -Action Remove
+```
+
+The live trial verified the service check and journal alert. Live Azure
+renewal and delivery to an actual mailbox remain unverified.

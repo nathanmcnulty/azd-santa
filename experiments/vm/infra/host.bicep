@@ -3,6 +3,8 @@ param location string
 param sshPublicKey string
 param tags object
 param adminUsername string = 'santalab'
+param operatorIdentity bool = false
+param policyIdentity bool = false
 param enableBackupStorageEndpoint bool = false
 param existingHostServiceEndpoints array = []
 
@@ -92,8 +94,18 @@ resource nic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
   }
 }
 
+resource operator 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (operatorIdentity) {
+  name: 'id-santa-operator'
+  location: location
+  tags: tags
+}
+
 resource vm 'Microsoft.Compute/virtualMachines@2024-11-01' = {
   name: 'vm-santa-lab'
+  identity: operatorIdentity ? {
+    type: policyIdentity ? 'SystemAssigned, UserAssigned' : 'UserAssigned'
+    userAssignedIdentities: { '${operator.id}': {} }
+  } : (policyIdentity ? { type: 'SystemAssigned' } : null)
   location: location
   tags: tags
   properties: {

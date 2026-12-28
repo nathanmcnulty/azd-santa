@@ -40,6 +40,8 @@ class ActualHeaders(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
+            do_POST = do_GET
+
             def log_message(self, *args):
                 pass
 
@@ -106,6 +108,54 @@ class ActualHeaders(unittest.TestCase):
                 self.assertEqual(len(calls), 1)
                 process.terminate()
                 process.wait(timeout=10)
+                import device_https
+                device = 'AABBCCDD-1111-4111-8111-AABBCCDDEEFF'
+                selected = dict(facts=facts(), state='/private', destination='10.247.0.4', source='1.1.1.1/32')
+                sync = device_https.configuration(selected, device)
+                sync['storage'], sync['logging'] = config['storage'], config['logging']
+                sync['apps']['tls'] = config['apps']['tls']
+                endpoint = sync['apps']['http']['servers']['https']
+                endpoint['listen'] = listener['listen']
+                route = endpoint['routes'][0]
+                route['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
+                route['handle'][-1]['upstreams'] = listener['routes'][0]['handle'][-1]['upstreams']
+                path.write_text(json.dumps(sync))
+                process = subprocess.Popen([str(binary), 'run', '--config', str(path)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 10
+                while True:
+                    try:
+                        with socket.create_connection(('127.0.0.1', port), timeout=2):
+                            break
+                    except OSError:
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            self.fail('Device-only Caddy failed to start')
+                        time.sleep(.05)
+
+                def request(method, url):
+                    raw = socket.create_connection(('127.0.0.1', port), timeout=2)
+                    with ctx.wrap_socket(raw, server_hostname=host) as connection:
+                        connection.sendall((f'{method} {url} HTTP/1.1\r\nHost: {host}\r\n'
+                            'Connection: close\r\nContent-Length: 0\r\nCookie: synthetic\r\n'
+                            'Authorization: synthetic\r\nZentral-Authorization: Bearer synthetic\r\n\r\n').encode())
+                        response = http.client.HTTPResponse(connection)
+                        response.begin()
+                        return response.status, response.read(65536)
+
+                for stage in device_https.STAGES:
+                    url = f'/public/santa/sync/{stage}/{device}'
+                    code, raw = request('POST', url)
+                    self.assertEqual(code, 200)
+                    headers = {k.lower(): v for k, v in json.loads(raw).items()}
+                    self.assertEqual(headers['zentral-authorization'], 'Bearer synthetic')
+                    self.assertNotIn('cookie', headers)
+                    self.assertNotIn('authorization', headers)
+                for method, blocked in [('GET', url), ('POST', '/accounts/login/'),
+                                        ('GET', '/'), ('POST', url.replace(device, 'other'))]:
+                    self.assertEqual(request(method, blocked)[0], 421)
+                self.assertEqual(len(calls), 5)
+                process.terminate()
+                process.wait(timeout=10)
                 # Actual handler proof uses a synthetic certificate on loopback;
                 # it neither contacts ACME nor qualifies public certificate trust.
                 held = edge.held_configuration(facts(), '/private', phase='staging')
@@ -140,7 +190,7 @@ class ActualHeaders(unittest.TestCase):
                     held_probe.probe(host, '127.0.0.1', port, ssl.create_default_context())
                 with self.assertRaises(ssl.SSLError):
                     held_probe.probe('wrong-host.invalid', '127.0.0.1', port, ctx)
-                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(calls), 5)
             finally:
                 if process.poll() is None:
                     process.terminate()

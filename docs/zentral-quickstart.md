@@ -39,11 +39,18 @@ Choose **one** setup path. Both run the nested `azd up` and offer to obtain
 a trusted certificate. Certificate validation temporarily exposes port 443
 with the application held offline. Confirm the printed address.
 
+For optional [hourly policy backup or recovery](portable-policy.md), choose
+`-BackupKeyFile` or `-RestoreFrom` on the `Up` line below. Both use a separate
+storage group that survives VM retirement.
+
 **Automatic registration** requires an authorized setup administrator. Use
 a dedicated process with the three delegated Graph permissions below only
 if your organization approves them. They are powerful directory permissions
 for setup and removal. The new app gets only [single-user consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-consent-single-user)
 for `openid profile`. The Graph sign-in itself may require consent.
+Use the guided command below for preconsent. Running bare `azd up` skips
+registration. If the operator sees an unexpected consent prompt, leave
+organization-wide consent unchecked and verify the selected app and account.
 
 ```powershell
 $identity = @{
@@ -63,6 +70,29 @@ This creates a new single-tenant Web app with the exact callback, requires
 assignment, assigns `Santa.Operator`, verifies consent and saves a one-day
 credential privately under `~/.config/azd-santa/`. Keep the files for removal.
 The directory must be owner-only (0700). If setup stops, see recovery below.
+
+**For a longer pilot**, add `-ManagedSignIn` to the automatic registration
+command. Azure manages the server credential. The assigned person still
+signs in through Entra. This option creates one user-assigned managed
+identity on the fresh VM and ties it to the new application. It gives that
+identity no Azure roles. Use this only on a dedicated VM where every process
+with access to Azure instance metadata can be trusted with the app identity.
+The installer must be able to create and attach that identity. Sign-in
+requires access from the web container to Azure instance metadata.
+The [one-Mac trial](backend-status.md#one-mac-recovery-trial-december-28-2026)
+verified the browser callback with two successive VM identities.
+
+Add `-KeepRunning` separately to skip automatic VM shutdown. For a fresh
+server that also backs up policy, replace the Up line above with this one.
+
+```powershell
+& $server @lab @identity -Action Up -RegisterOperator -ManagedSignIn -KeepRunning -BackupKeyFile "$HOME/private/santa-recovery.json"
+```
+
+On a fresh replacement use `-RestoreFrom` with the same file in place of
+`-BackupKeyFile`. Follow [policy recovery](portable-policy.md) before
+connecting the Mac. See [device HTTPS and maintenance](https-edge.md#schedule-maintenance)
+to keep device access separate from browser access.
 
 **Manual alternative** for teams without those setup permissions. Register
 the printed `CallbackUri`, require assignment, give the user `Santa.Operator`

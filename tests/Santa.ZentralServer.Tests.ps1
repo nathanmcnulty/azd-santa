@@ -42,12 +42,16 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
     $script:running = $script:lab -eq 'active'
     $entra = if ($script:lab -eq 'localonly') { 'false' } else { 'true' }
     $envName = if ($script:lab -eq 'wrong') { 'other' } else { $script:lab }
-    @{AZURE_ENV_NAME=$envName; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
+    $backup = if ($script:lab -eq 'backups') { 'true' } else { 'false' }
+    @{SANTA_POLICY_BACKUP=$backup; SANTA_POLICY_FILE='/private/recovery.json'; SANTA_POLICY_SELECTION='new'
+      AZURE_ENV_NAME=$envName; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
       SANTA_PRIVATE_ENTRA=$entra; SANTA_OPERATOR_BINDING_PATH="$PSScriptRoot/operator-binding-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}
 }
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
 function Read-PrivateVmStatusFile { '{}' }
 function Get-SantaPrivateVmDeploymentTarget {
+    param([switch]$StrictIdentity, [scriptblock]$ReadAzure)
+    if ($StrictIdentity -and (!$ReadAzure -or $ReadAzure.ToString() -notmatch "-SingleDocument")) { throw "Expected the strict JSON reader" }
     if ($script:lab -eq 'swap' -and $script:scheduled) { return @{VmInstanceId='other'} }
     @{VmId='vm';VmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}
 }
@@ -122,6 +126,27 @@ New-Item -ItemType File "$PSScriptRoot/registered" -ErrorAction Stop
         Test-Path "$vm/registered" | Should -BeTrue
         $output[-2] | Should -BeExactly 'up --environment school --no-prompt'
         $output[-1] | Should -BeExactly 'school Issue'
+        @'
+import sys, json
+action, file, user, selection, env, subscription, tenant = sys.argv[1:]
+assert selection == 'latest' and user == 'setup@example.invalid'
+assert file.endswith('/recovery.json')
+if action == 'provision':
+    assert json.load(sys.stdin)['binding']['EnvironmentName'] == env
+    print('private-store-selected')
+else:
+    assert action == 'plan'
+'@ | Set-Content "$server/policy_control.py"
+        Remove-Item "$vm/registered"
+        $key = "$TestDrive/recovery.json"
+        { & $command @up -RestoreFrom $key -BackupKeyFile $key } | Should -Throw '*one absolute*'
+        { & $command @up -RestoreFrom 'relative' } | Should -Throw '*one absolute*'
+        $output = & $command @up -RestoreFrom $key -KeepRunning
+        $output | Should -Contain 'env set SANTA_KEEP_RUNNING true --environment school --no-prompt'
+        $output | Should -Contain 'env set SANTA_POLICY_BACKUP true --environment school --no-prompt'
+        $output | Should -Contain 'env set SANTA_POLICY_SELECTION latest --environment school --no-prompt'
+        $output | Should -Contain 'private-store-selected'
+        $output[-1] | Should -BeExactly 'school Issue'
     }
     It 'resumes only the deallocated installation after scheduling shutdown and rechecking its identity' {
         (& $command lab01 -Action Resume -Confirm:$false).PowerState | Should -Be running
@@ -182,6 +207,25 @@ New-Item -ItemType File "$PSScriptRoot/registered" -ErrorAction Stop
         (& $command empty -Action Certificate -Confirm:$false) | Should -Be 'empty Issue'
         (& $command full -Action Certificate -Confirm:$false).acme_empty | Should -BeFalse
         (& $command lab01 -Action Open -SourceCidr 192.0.2.1/32 -Confirm:$false) | Should -Be 'lab01 192.0.2.1/32'
+    }
+    It 'checks the selected backup before shutdown without enrolling or stopping the Mac' -Skip:$IsWindows {
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*/.git' }
+        $dir = New-Item -ItemType Directory "$TestDrive/backup"
+        [IO.File]::SetUnixFileMode($dir.FullName,448)
+        $operator = @{EnvironmentName='backups'; Account='cli@example.org'; OperatorObjectId=$sub; PrivateDirectory=$dir.FullName; Confirm=$false}
+        $intent = @{binding=@{VmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}
+            request=@{operator_username="entra-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa-$sub";origin='https://lab.example'}}
+        $intent | ConvertTo-Json | Set-Content "$dir/export.mobileconfig.intent.json"
+        { & $command @operator -Action Backup -EnvironmentName lab01 } | Should -Throw '*no policy backup*'
+        & $command @operator -Action Backup -WhatIf | Should -BeNullOrEmpty
+        @'
+import sys,json
+assert sys.argv[1:6] == ['backup','/private/recovery.json','cli@example.org','new','backups']
+assert json.load(sys.stdin)['request']['origin'] == 'https://lab.example'
+print(json.dumps({'action':'unchanged','bytes':123}))
+'@ | Set-Content "$server/policy_control.py"
+        (& $command @operator -Action Backup).action | Should -Be 'unchanged'
+        { & $command @operator -Action Backup -OperatorObjectId ([guid]::NewGuid()) } | Should -Throw '*Enrollment differs*'
     }
     It 'plans under WhatIf, creates once with bound identity and uses saved intent for status' -Skip:$IsWindows {
         # Some runners place TestDrive under a Git checkout. Simulate an external directory.

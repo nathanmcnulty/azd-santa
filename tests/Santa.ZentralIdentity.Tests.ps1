@@ -24,6 +24,7 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
                 if ($Uri.EndsWith('/appRoleAssignedTo')) {
                     return [pscustomobject]@{value=@($objects.Values | Where-Object { $_.ContainsKey('principalType') })}
                 }
+                if ($Uri.EndsWith('/federatedIdentityCredentials')) { return [pscustomobject]@{value=@()} }
                 if (!$objects.ContainsKey($Uri)) { throw 'Unexpected read' }
                 return $objects[$Uri]
             }
@@ -74,6 +75,37 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         $log[-3] | Should -Match '^DELETE /v1.0/oauth2PermissionGrants/'
         $log[-2] | Should -Match '^DELETE /v1.0/servicePrincipals/'
         $log[-1] | Should -Match '^DELETE /v1.0/applications/'
+    }
+    It 'binds only the installed managed identity without creating an app password' {
+        $null = & $command @argsForSetup -Action Register -ManagedSignIn
+        $settings = Get-Content $file -Raw
+        $settings | Should -Not -Match 'CLIENT_SECRET'
+        $settings | Should -Match 'MANAGED_IDENTITY_ID=/subscriptions/'
+        $app = $objects.Values | Where-Object { $_.ContainsKey('web') }
+        $app.passwordCredentials = @()
+        $app.keyCredentials = @()
+        $instance = [guid]::NewGuid()
+        $subjectId = [guid]::NewGuid().ToString()
+        $selector = ($settings.Trim().Split('=')[-1])
+        function az {
+            $global:LASTEXITCODE = 0
+            $tags = @{'azd-env-name'='school01';'azd-solution'='azd-santa'}
+            if ($args[0] -eq 'vm') {
+                @{id=$args[3];vmId="$instance";tags=$tags;identity=@{userAssignedIdentities=@{
+                    $selector=@{principalId=$subjectId}
+                }}} | ConvertTo-Json -Depth 8
+            } elseif ($args[0] -eq 'identity') {
+                @{id=$selector;tags=$tags;tenantId=$directoryTenant;principalId=$subjectId} | ConvertTo-Json
+            } else { throw 'Unexpected operation' }
+        }
+        { & $command @argsForSetup -Action Federate -VmInstanceId ([guid]::NewGuid()) } | Should -Throw '*VM identity*'
+        & $command @argsForSetup -Action Federate -VmInstanceId $instance
+        $trusts = @($objects.Values | Where-Object { $_.ContainsKey('subject') })
+        $trusts.Count | Should -Be 1
+        $trusts[0].subject | Should -BeExactly $subjectId
+        $trusts[0].issuer | Should -BeExactly "https://login.microsoftonline.com/$directoryTenant/v2.0"
+        & $command @argsForSetup -Action Remove
+        ($log -join ' ') | Should -Not -Match 'Password'
     }
     It 'makes no requests under WhatIf or for mismatched or retrying sessions' {
         & $command @argsForSetup -Action Register -WhatIf

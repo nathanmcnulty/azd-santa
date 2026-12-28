@@ -5,6 +5,8 @@
     "environmentName": { "value": "${AZURE_ENV_NAME}" },
     "location": { "value": "${AZURE_LOCATION}" },
     "sshPublicKey": { "value": "${SANTA_VM_SSH_PUBLIC_KEY}" },
+    "operatorFederation": { "value": "${SANTA_OPERATOR_FEDERATION}" },
+    "policyBackup": { "value": "${SANTA_POLICY_BACKUP}" },
     "backupStorageEndpoint": { "value": "${SANTA_VM_STORAGE_ENDPOINT_ENABLED}" },
     "existingHostServiceEndpointsJson": { "value": "${SANTA_VM_HOST_SERVICE_ENDPOINTS_JSON}" }
   }
