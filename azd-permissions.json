@@ -44,10 +44,10 @@
       "feature": "optional-zentral-device-https",
       "defaultEnabled": false,
       "scope": "Selected Entra pilot VM and one existing NSG. One approved public source IPv4 /32, private destination and enrolled Mac.",
-      "rationale": "StartSync installs a persistent device-only HTTPS listener and conditionally admits that source. CheckSync observes the listener and exact NSG rule. StopSync restores deny-all before disabling the service. The optional Linux user timer checks this service and requests held certificate renewal when due. It sends a failure alert using local sendmail. No browser endpoint or Intune change.",
+      "rationale": "StartSync installs a persistent device-only HTTPS listener and conditionally admits that source. CheckSync observes the listener and exact NSG rule. StopSync restores deny-all before disabling the service. The optional Linux user timer checks this service and requests held certificate renewal when due. It sends a failure alert using local sendmail or the local system log. No browser endpoint or Intune change.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/Set-SantaMaintenance.ps1", "sha256": "507f9a3cb854b92b59b340a528d47a2dc2d111e6075725a1ed99546b410ce1ef" },
+        { "path": "experiments/vm/Set-SantaMaintenance.ps1", "sha256": "8a38c5e2c842c7bcb51bc92cea584b9596962e3bfdc5ca0f01ba6c7b189c1c1f" },
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
           "sha256": "91652238471aaf4dbb8b695cbac14aaedf8f1d4ea45689cb6dc4565a366089d5"

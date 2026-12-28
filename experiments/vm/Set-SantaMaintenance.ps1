@@ -17,6 +17,9 @@ $service = Join-Path $units "$unit.service"
 $timer = Join-Path $units "$unit.timer"
 $email = '\A[A-Za-z0-9._+][A-Za-z0-9._+-]*@[A-Za-z0-9.-]+\z'
 
+function Test-AlertDestination($Value) {
+    return $Value -is [string] -and ($Value -ceq 'journal' -or $Value -cmatch $email)
+}
 function Invoke-UserSystemd([string[]]$Arguments) {
     & systemctl --user @Arguments
     if ($LASTEXITCODE) { throw "Check the user service $unit." }
@@ -34,8 +37,8 @@ function Test-SafeFile([string]$Path) {
 if ($Action -eq 'Run') {
     Test-SafeFile $config
     $saved = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json -AsHashtable
-    if ($saved.EnvironmentName -cne $EnvironmentName -or $saved.Notify -cnotmatch $email) { throw 'Invalid maintenance settings.' }
-    if (!$PSCmdlet.ShouldProcess($EnvironmentName,'Check sync, renew due TLS and email the designated recipient on failure')) { return }
+    if ($saved.EnvironmentName -cne $EnvironmentName -or !(Test-AlertDestination $saved.Notify)) { throw 'Invalid maintenance settings.' }
+    if (!$PSCmdlet.ShouldProcess($EnvironmentName,'Check sync, renew due TLS and alert on failure')) { return }
     try {
         $options = @{EnvironmentName=$EnvironmentName; Account=$saved.Account; SourceCidr=$saved.SourceCidr
             OperatorObjectId=$saved.OperatorObjectId; PrivateDirectory=$saved.PrivateDirectory
@@ -44,6 +47,11 @@ if ($Action -eq 'Run') {
         if ($result.action -cnotin 'check','renewed') { throw 'No maintenance result.' }
         "Santa maintenance succeeded for $EnvironmentName ($($result.action))."
     } catch {
+        if ($saved.Notify -ceq 'journal') {
+            & /usr/bin/logger -p user.err -t azd-santa -- "Santa maintenance failed for $EnvironmentName. Check the VM, Azure sign-in, device HTTPS and backups."
+            if ($LASTEXITCODE) { throw 'Maintenance and local alert delivery failed.' }
+            throw "Maintenance failed for $EnvironmentName. Alert submitted to the system log."
+        }
         "To: $($saved.Notify)`nSubject: Santa maintenance failed for $EnvironmentName`n`nCheck the VM, Azure sign-in, device HTTPS and backups before retrying." |
             & /usr/sbin/sendmail -i -t
         if ($LASTEXITCODE) { throw 'Maintenance and alert delivery failed.' }
@@ -61,15 +69,17 @@ if ($Action -eq 'Remove') {
     Invoke-UserSystemd @('daemon-reload')
     return
 }
-if ($Account -cnotmatch $email -or $Notify -cnotmatch $email -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
+if ($Account -cnotmatch $email -or !(Test-AlertDestination $Notify) -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
     !$ExpectedVmInstanceId -or $ExpectedVmInstanceId -eq [guid]::Empty -or ![IO.Path]::IsPathFullyQualified($PrivateDirectory) -or
-    $SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Provide the Status inputs, source /32, expected VM instance and notification address.' }
+    $SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Provide the Status inputs, source /32, expected VM instance and a notification address or journal.' }
 $pwsh = Join-Path $PSHOME 'pwsh'
 foreach ($path in $pwsh,$PSCommandPath) {
     if ($path -cnotmatch '\A/[A-Za-z0-9_./-]+\z') { throw 'Use simple absolute paths for the scheduled command.' }
 }
 if (!$PSCmdlet.ShouldProcess($unit,"Check device sync hourly, temporarily admit public certificate validation when due and send failure alerts to $Notify")) { return }
-if (!(Test-Path /usr/sbin/sendmail -PathType Leaf)) { throw 'Configure local sendmail before scheduling failure alerts.' }
+if ($Notify -ceq 'journal') {
+    if (!(Test-Path /usr/bin/logger -PathType Leaf) -or !(Test-Path /dev/log)) { throw 'Configure local system logging before scheduling alerts.' }
+} elseif (!(Test-Path /usr/sbin/sendmail -PathType Leaf)) { throw 'Configure local sendmail before scheduling failure alerts.' }
 $settings = @{EnvironmentName=$EnvironmentName;Notify=$Notify;PrivateDirectory=$PrivateDirectory;Account=$Account
     OperatorObjectId=$OperatorObjectId;SourceCidr=$SourceCidr;ExpectedVmInstanceId=$ExpectedVmInstanceId}
 foreach ($folder in $directory,$units) {

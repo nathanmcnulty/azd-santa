@@ -346,8 +346,8 @@ billable. Ordinary labs still schedule shutdown. Use the same switch when
 resuming a continuous deployment. It never clears an existing shutdown rule.
 
 After starting device sync, schedule the check on an always-on Linux
-controller with a persistent systemd user manager, local sendmail delivery,
-and the same checked-out version and Azure access used for setup. Test mail
+controller with a persistent systemd user manager, local mail or monitored system logs,
+and the same checked-out version and Azure access used for setup. Test alert
 delivery and make sure the user manager continues running after logout.
 Keep azd, az and Python available on its PATH. The controller needs the
 enrollment directory and the selected Azure account. An expired CLI login
@@ -364,8 +364,11 @@ port, certificate and backup timer when present. In the final third of the
 certificate lifetime it pauses device sync, runs the existing public TLS
 challenge with the application held closed and checks closure before bringing
 the same device route back. An ambiguous renewal can leave sync stopped.
-Failures submit an alert through local mail. A failed controller or mail
-server cannot send that alert. This check does not establish Mac health.
+Use an email address for local sendmail delivery. If you already monitor
+the system journal, use `-Notify journal` instead. Route errors tagged
+`azd-santa` to your alerting system and check them with
+`journalctl -t azd-santa -p err`. Journal mode sends no email.
+A stopped controller cannot alert on its own failure. This check does not establish Mac health.
 
 Remove the schedule before retiring the lab or changing the source address.
 
