@@ -12,6 +12,8 @@ param sshPublicKey string = ''
 param backupStorageEndpoint string = ''
 @allowed(['', 'false', 'true'])
 param policyBackup string = ''
+@allowed(['', 'false', 'true'])
+param operatorFederation string = ''
 param existingHostServiceEndpointsJson string = ''
 
 var tags = {
@@ -33,6 +35,7 @@ module host './host.bicep' = {
     location: location
     sshPublicKey: sshPublicKey
     tags: tags
+    operatorIdentity: operatorFederation == 'true'
     policyIdentity: policyBackup == 'true'
     enableBackupStorageEndpoint: backupStorageEndpoint == 'true' || policyBackup == 'true'
     existingHostServiceEndpoints: empty(existingHostServiceEndpointsJson) ? [] : json(existingHostServiceEndpointsJson)

@@ -6,12 +6,13 @@ delegated Graph session. never grants tenant-wide consent or adopts another app.
 #>
 [CmdletBinding(SupportsShouldProcess,ConfirmImpact='High')]
 param(
-    [Parameter(Mandatory)][ValidateSet('Register','Remove')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Register','Remove','Federate')][string]$Action,
     [Parameter(Mandatory)][string]$EnvironmentName,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [Parameter(Mandatory)][guid]$TenantId,
     [Parameter(Mandatory)][guid]$OperatorObjectId,
-    [Parameter(Mandatory)][ValidateNotNullOrWhiteSpace()][string]$ExpectedAccount
+    [Parameter(Mandatory)][ValidateNotNullOrWhiteSpace()][string]$ExpectedAccount,
+    [switch]$ManagedSignIn, [guid]$VmInstanceId
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -19,6 +20,12 @@ if ($IsWindows -or $TenantId -eq [guid]::Empty -or $OperatorObjectId -eq [guid]:
     throw 'Use a POSIX workstation and specify the tenant and assigned user object IDs.'
 }
 $plan = & "$PSScriptRoot/Invoke-SantaZentralServer.ps1" -EnvironmentName $EnvironmentName -SubscriptionId $SubscriptionId
+if (($ManagedSignIn -and $Action -ne 'Register') -or ($Action -eq 'Federate' -and (!$VmInstanceId -or $VmInstanceId -eq [guid]::Empty))) {
+    throw 'Use ManagedSignIn for registration and the immutable VM instance for federation.'
+}
+$group = "rg-azd-santa-vm-$EnvironmentName"
+$root = "/subscriptions/$SubscriptionId/resourceGroups/$group/providers"
+$identityId = "$root/Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator"
 $name = "Santa Zentral $EnvironmentName"
 $directory = Join-Path $HOME '.config/azd-santa'
 $settings = Join-Path $directory "$EnvironmentName.entra"
@@ -123,12 +130,18 @@ if ($Action -eq 'Register') {
     $confirmed = Send-DirectoryRequest GET "oauth2PermissionGrants/$($state.grant)"
     Assert-Grant $confirmed $state.principal $resourceId
     if ($confirmed.id -cne $state.grant) { throw 'Operator consent readback mismatch.' }
-    $password = Send-DirectoryRequest POST "applications/$($state.application)/addPassword" @{
-        passwordCredential=@{displayName=$marker; endDateTime=[datetime]::UtcNow.AddDays(1).ToString('o')}
+    if ($ManagedSignIn) {
+        $state.managedIdentity = $identityId
+        $credential = "AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID=$identityId"
+    } else {
+        $password = Send-DirectoryRequest POST "applications/$($state.application)/addPassword" @{
+            passwordCredential=@{displayName=$marker; endDateTime=[datetime]::UtcNow.AddDays(1).ToString('o')}
+        }
+        $state.key = Require-Id $password.keyId
+        if ($password.secretText -cnotmatch '\A[A-Za-z0-9_.~-]{1,512}\z') { throw 'Credential format unsupported. Retire the registration.' }
+        $credential = "AZD_SANTA_ENTRA_CLIENT_SECRET=$($password.secretText)"
     }
-    $state.key = Require-Id $password.keyId
-    if ($password.secretText -cnotmatch '\A[A-Za-z0-9_.~-]{1,512}\z') { throw 'Credential format unsupported. Retire the registration.' }
-    $content = "AZD_SANTA_ENTRA_TENANT_ID=$TenantId`nAZD_SANTA_ENTRA_CLIENT_ID=$($state.client)`nAZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=$OperatorObjectId`nAZD_SANTA_ENTRA_CLIENT_SECRET=$($password.secretText)`n"
+    $content = "AZD_SANTA_ENTRA_TENANT_ID=$TenantId`nAZD_SANTA_ENTRA_CLIENT_ID=$($state.client)`nAZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=$OperatorObjectId`n$credential`n"
     $state.settingsHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content)))
     Write-PrivateFile "$record.complete" ($state | ConvertTo-Json)
     Write-PrivateFile $settings $content
@@ -148,7 +161,10 @@ foreach ($field in 'tenant','subscription','operator','callback','role') {
 }
 if ($state.tenant -ne "$TenantId" -or $state.subscription -ne "$SubscriptionId" -or $state.operator -ne "$OperatorObjectId" -or
     $state.callback -cne $plan.CallbackUri -or $state.settingsHash -cne (Get-FileHash -LiteralPath $settings).Hash) { throw 'Registration target changed.' }
-foreach ($field in 'role','application','client','principal','key') { $null = Require-Id $state.$field }
+$managed = $null -ne $state.PSObject.Properties['managedIdentity']
+if ($managed -and $state.managedIdentity -cne $identityId) { throw 'Unexpected managed identity.' }
+if (!$managed) { $null = Require-Id $state.key }
+foreach ($field in 'role','application','client','principal') { $null = Require-Id $state.$field }
 if ($state.grant -cnotmatch '\A[A-Za-z0-9_-]{1,256}={0,2}\z') { throw 'Invalid grant ID.' }
 $marker = "azd-santa-$($state.role)"
 $app = Send-DirectoryRequest GET "applications/$($state.application)"
@@ -159,7 +175,8 @@ if ($grant.id -cne $state.grant -or $app.id -ne $state.application -or $app.appI
     $app.displayName -cne $name -or $app.signInAudience -cne 'AzureADMyOrg' -or $marker -cnotin $app.tags -or
     $app.web.redirectUris.Count -ne 1 -or $app.web.redirectUris[0] -cne $state.callback -or
     $app.appRoles.Count -ne 1 -or $app.appRoles[0].id -ne $state.role -or $app.appRoles[0].value -cne 'Santa.Operator' -or
-    $app.passwordCredentials.Count -ne 1 -or $app.passwordCredentials[0].keyId -ne $state.key -or
+    ($managed -and ($app.passwordCredentials.Count -or $app.keyCredentials.Count)) -or
+    (!$managed -and ($app.passwordCredentials.Count -ne 1 -or $app.passwordCredentials[0].keyId -ne $state.key)) -or
     $sp.id -ne $state.principal -or $sp.appId -ne $state.client -or $marker -cnotin $sp.tags -or !$sp.appRoleAssignmentRequired) {
     throw 'Registration has drifted. No removal submitted.'
 }
@@ -167,7 +184,37 @@ $assignments = Send-DirectoryRequest GET "servicePrincipals/$($state.principal)/
 if ($assignments.PSObject.Properties['@odata.nextLink'] -or $assignments.value.Count -ne 1 -or
     $assignments.value[0].principalId -ne "$OperatorObjectId" -or $assignments.value[0].appRoleId -ne $state.role -or
     $assignments.value[0].resourceId -ne $state.principal) { throw 'Operator assignment changed. No removal submitted.' }
-$null = Send-DirectoryRequest POST "applications/$($state.application)/removePassword" @{keyId=$state.key}
+$trust = "applications/$($state.application)/federatedIdentityCredentials"
+if ($Action -eq 'Federate') {
+    if (!$managed) { throw 'Expected a managed registration.' }
+    $vmId = "$root/Microsoft.Compute/virtualMachines/vm-santa-lab"
+    $vm = & az vm show --ids $vmId --only-show-errors --output json | ConvertFrom-Json -AsHashtable
+    if ($LASTEXITCODE -or $vm.id -ine $vmId -or $vm.vmId -ine "$VmInstanceId" -or
+        $vm.tags.'azd-env-name' -cne $EnvironmentName -or $vm.tags.'azd-solution' -cne 'azd-santa' -or
+        $vm.identity.userAssignedIdentities.Count -ne 1 -or !$vm.identity.userAssignedIdentities.Contains($identityId)) {
+        throw 'VM identity does not match the selected installation.'
+    }
+    $identity = & az identity show --ids $identityId --only-show-errors --output json | ConvertFrom-Json -AsHashtable
+    if ($LASTEXITCODE -or $identity.id -ine $identityId -or $identity.tenantId -ine "$TenantId" -or
+        $identity.tags.'azd-env-name' -cne $EnvironmentName -or $identity.tags.'azd-solution' -cne 'azd-santa' -or
+        $identity.principalId -ine $vm.identity.userAssignedIdentities[$identityId].principalId) { throw 'Identity attachment changed.' }
+    $subject = Require-Id $identity.principalId
+    $issuer = "https://login.microsoftonline.com/$TenantId/v2.0"
+    $existing = Send-DirectoryRequest GET $trust
+    if ($existing.value.Count -or $existing.PSObject.Properties['@odata.nextLink']) { throw 'Inspect existing federation. No write submitted.' }
+    $new = Send-DirectoryRequest POST $trust @{
+        name=$marker; issuer=$issuer; subject=$subject; audiences=@('api://AzureADTokenExchange')
+    }
+    $id = Require-Id $new.id
+    $check = Send-DirectoryRequest GET "$trust/$id"
+    if ($check.id -cne $id -or $check.name -cne $marker -or $check.subject -cne $subject -or
+        $check.issuer -cne $issuer -or $check.audiences.Count -ne 1 -or $check.audiences[0] -cne 'api://AzureADTokenExchange') {
+        throw 'Federation unconfirmed. Inspect Entra before continuing.'
+    }
+    Write-Host 'Verified the operator application trust for the selected VM identity.'
+    return
+}
+if (!$managed) { $null = Send-DirectoryRequest POST "applications/$($state.application)/removePassword" @{keyId=$state.key} }
 $null = Send-DirectoryRequest DELETE "oauth2PermissionGrants/$($state.grant)"
 $null = Send-DirectoryRequest DELETE "servicePrincipals/$($state.principal)"
 $null = Send-DirectoryRequest DELETE "applications/$($state.application)"

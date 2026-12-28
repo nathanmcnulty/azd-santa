@@ -68,6 +68,28 @@ assignment, assigns `Santa.Operator`, verifies consent and saves a one-day
 credential privately under `~/.config/azd-santa/`. Keep the files for removal.
 The directory must be owner-only (0700). If setup stops, see recovery below.
 
+**For a longer pilot**, add `-ManagedSignIn` to the automatic registration
+command. Azure manages the server credential. The assigned person still
+signs in through Entra. This option creates one user-assigned managed
+identity on the fresh VM and ties it to the new application. It gives that
+identity no Azure roles. Use this only on a dedicated VM where every process
+with access to Azure instance metadata can be trusted with the app identity.
+The installer must be able to create and attach that identity. Sign-in
+requires access from the web container to Azure instance metadata.
+Federation and the real browser callback still need a live trial.
+
+Add `-KeepRunning` separately to skip automatic VM shutdown. For a fresh
+server that also backs up policy, replace the Up line above with this one.
+
+```powershell
+& $server @lab @identity -Action Up -RegisterOperator -ManagedSignIn -KeepRunning -BackupKeyFile "$HOME/private/santa-recovery.json"
+```
+
+On a fresh replacement use `-RestoreFrom` with the same file in place of
+`-BackupKeyFile`. Follow [policy recovery](portable-policy.md) before
+connecting the Mac. See [device HTTPS and maintenance](https-edge.md#schedule-maintenance)
+to keep device access separate from browser access.
+
 **Manual alternative** for teams without those setup permissions. Register
 the printed `CallbackUri`, require assignment, give the user `Santa.Operator`
 and save the [four settings](operator-mfa.md#entra-operator-onboarding)

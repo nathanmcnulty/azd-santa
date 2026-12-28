@@ -21,8 +21,12 @@ def read_settings(path):
     pairs = [line.split('=', 1) for line in raw.decode('ascii').splitlines()]
     settings = dict(pairs)
     keys = {'AZD_SANTA_ENTRA_' + name for name in ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET')}
+    if 'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID' in settings:
+        keys.remove('AZD_SANTA_ENTRA_CLIENT_SECRET')
+        keys.add('AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID')
     if (len(raw) > 4096 or len(pairs) != 4 or set(settings) != keys or any(
             not re.fullmatch(r'[A-Za-z0-9_.~-]{1,512}' if name.endswith('_SECRET')
+                             else r'/subscriptions/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/resourceGroups/rg-azd-santa-vm-[a-z0-9][a-z0-9-]{1,31}/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-santa-operator' if name == 'AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID'
                              else r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', value)
             for name, value in settings.items())):
         raise ValueError('Invalid private input')

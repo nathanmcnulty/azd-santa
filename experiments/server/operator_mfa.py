@@ -381,7 +381,7 @@ def _entra_settings(origin, namespace):
             raw = stream.read(513)
     except OSError as error:
         raise ImproperlyConfigured('Bound Entra client credential is unavailable') from error
-    if not re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw) or sha256(raw).hexdigest() != digest:
+    if not re.fullmatch(rb'(?:[A-Za-z0-9_.~-]{1,512}|/subscriptions/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/resourceGroups/rg-azd-santa-vm-[a-z0-9][a-z0-9-]{1,31}/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-santa-operator)', raw) or sha256(raw).hexdigest() != digest:
         raise ImproperlyConfigured('Bound Entra client credential differs')
     secret = raw.decode('ascii')
     authority = 'https://login.microsoftonline.com/' + tenant
@@ -410,6 +410,27 @@ def _entra_start(request, config):
     ))
 
 
+def _entra_client_auth(credential):
+    if not credential.startswith('/subscriptions/'):
+        return {'client_secret': credential}
+    # The selector comes from the verified deployment file. Never use browser
+    # input, follow redirects, or forward IMDS requests through a proxy.
+    import requests
+    with requests.Session() as session:
+        session.trust_env = False
+        with session.get('http://169.254.169.254/metadata/identity/oauth2/token',
+                         headers={'Metadata': 'true'}, timeout=5, allow_redirects=False,
+                         params={'api-version': '2018-02-01', 'mi_res_id': credential,
+                                 'resource': 'api://AzureADTokenExchange'}) as response:
+            if response.status_code != 200:
+                raise ValueError('Managed identity unavailable')
+            assertion = response.json().get('access_token')
+    if not isinstance(assertion, str) or not assertion or len(assertion) > 16384:
+        raise ValueError('Managed identity unavailable')
+    return {'client_assertion_type': 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+            'client_assertion': assertion}
+
+
 def _entra_exchange(config, code, flow):
     from urllib.parse import urlsplit
 
@@ -435,7 +456,7 @@ def _entra_exchange(config, code, flow):
     client = WebApplicationClient(config['client'])
     body = client.prepare_request_body(
         code=code, redirect_uri=config['origin'] + OIDC_CALLBACK,
-        client_secret=config['secret'], code_verifier=flow['verifier'],
+        code_verifier=flow['verifier'], **_entra_client_auth(config['secret']),
     )
     token = request_json('POST', endpoint, data=body,
                          headers={'Content-Type': 'application/x-www-form-urlencoded'})['id_token']

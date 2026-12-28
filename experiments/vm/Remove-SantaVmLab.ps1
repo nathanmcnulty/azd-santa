@@ -64,8 +64,15 @@ function Get-LabInventory([switch]$Detached) {
     $locks = @(Invoke-LabAzure @('lock', 'list', '--resource-group', $group))
     if ($locks.Count) { throw 'The selected lab has management locks.' }
     $inventory = @(Invoke-LabAzure @('resource', 'list', '--resource-group', $group))
+    $operatorId = "$root/Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator"
+    $managed = @($inventory | Where-Object { $_['id'] -ieq $operatorId })
+    $allowed = $optional
+    if ($managed.Count -eq 1 -and $managed[0]['tags']['azd-env-name'] -ceq $EnvironmentName -and
+        $managed[0]['tags']['azd-solution'] -ceq 'azd-santa' -and $vm['identity']['userAssignedIdentities'].Contains($operatorId)) {
+        $allowed += $operatorId
+    }
     $ids = @($inventory | ForEach-Object { $_['id'] })
-    if (@($ids | Where-Object { $_ -notin ($required + $optional) }).Count -or
+    if (@($ids | Where-Object { $_ -notin ($required + $allowed) }).Count -or
         @($required | Where-Object { $_ -notin $ids }).Count -or @($ids | Sort-Object -Unique).Count -ne $ids.Count) {
         throw 'The lab resource inventory is incomplete or includes unexpected resources.'
     }

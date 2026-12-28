@@ -57,7 +57,7 @@ def verify_credential(compose, services, checked_path):
                 or stat.S_IMODE(info.st_mode) != 0o440):
             raise ValueError('Entra credential metadata differs')
         secret = stream.read(513)
-    if (not re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', secret)
+    if (not re.fullmatch(rb'(?:[A-Za-z0-9_.~-]{1,512}|/subscriptions/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/resourceGroups/rg-azd-santa-vm-[a-z0-9][a-z0-9-]{1,31}/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-santa-operator)', secret)
             or hashlib.sha256(secret).hexdigest() != values[DIGEST_KEY]):
         raise ValueError('Entra credential checksum differs')
 

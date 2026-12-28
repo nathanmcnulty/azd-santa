@@ -28,7 +28,7 @@ its sidecars private. Use Status with the same directory after an unknown result
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
     [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
-    [switch]$KeepRunning, [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
+    [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
     [string]$BackupKeyFile, [string]$RestoreFrom,
@@ -36,6 +36,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
+if ($ManagedSignIn -and !$RegisterOperator) { throw 'ManagedSignIn requires Up -RegisterOperator.' }
 if ($KeepRunning -and $Action -notin 'Up','Resume') { throw 'KeepRunning requires Up or Resume.' }
 if ($RegisterOperator -and ($Action -ne 'Up' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
     !$TenantId -or $TenantId -eq [guid]::Empty -or !$ExpectedAccount)) {
@@ -71,6 +72,10 @@ if ($Action -in 'Install','Up') {
     if ($RegisterOperator) {
         $operation += ". Register an app in $TenantId as $ExpectedAccount, assign Santa.Operator and consent to openid profile for $OperatorObjectId only"
     }
+    if ($ManagedSignIn) {
+        $operation += '. Create and federate a dedicated VM identity for Entra sign-in'
+        $flags += 'SANTA_OPERATOR_FEDERATION'
+    }
     if ($KeepRunning) { $operation += '. Keep the billable VM running without an automatic shutdown' }
     if ($policyFile) {
         $operation += ". Configure a VM identity and a separate policy store with container-level create/read access. Selection: $selection"
@@ -93,7 +98,7 @@ if ($Action -in 'Install','Up') {
             $selected = Invoke-PrivateAzure @('account','show','--subscription',"$subscription") -SingleDocument
             if ($selected.tenantId -ne "$($registration.TenantId)" -or $selected.id -ne "$subscription" -or
                 $selected.state -ne 'Enabled') { throw 'Azure subscription and Entra tenant mismatch.' }
-            $null = & $identity @registration -Action Register -Confirm:$false
+            $null = & $identity @registration -Action Register -ManagedSignIn:('SANTA_OPERATOR_FEDERATION' -in $settings) -Confirm:$false
             Invoke-PrivateEntraSeal $name
         }
         $stage = "Creating nested azd environment $name"
@@ -147,6 +152,9 @@ $path,$binding = & $vm {
 if ($Action -eq 'Up') {
     if ($binding.Origin -cne $origin -or $binding.SubscriptionId -ne "$SubscriptionId" -or
         ($RegisterOperator -and $binding.TenantId -ne "$TenantId")) { throw 'Installed target differs from the approved lab.' }
+    if ($ManagedSignIn) {
+        & "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" @registration -Action Federate -VmInstanceId $binding.VmInstanceId -Confirm:$false
+    }
     if ($policyFile) {
         @{binding=$binding} | ConvertTo-Json -Depth 8 -Compress |
             & python3 -I -B $controller provision $policyFile $ExpectedAccount $selection $EnvironmentName $SubscriptionId $TenantId

@@ -203,7 +203,7 @@ def attest_runtime(request):
     if entra_enabled:
         credential = private_path(conf / 'entra-secret', mode=0o440)
         raw = credential.read_bytes()
-        need(credential.stat().st_gid == ENTRA_CREDENTIAL_GROUP and re.fullmatch(rb'[A-Za-z0-9_.~-]{1,512}', raw)
+        need(credential.stat().st_gid == ENTRA_CREDENTIAL_GROUP and re.fullmatch(rb'(?:[A-Za-z0-9_.~-]{1,512}|/subscriptions/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/resourceGroups/rg-azd-santa-vm-[a-z0-9][a-z0-9-]{1,31}/providers/Microsoft\.ManagedIdentity/userAssignedIdentities/id-santa-operator)', raw)
              and sha(raw) == environments['entra.env']['AZD_SANTA_ENTRA_CLIENT_SECRET_SHA256'])
     allowed = {'image', 'pull_policy', 'restart', 'mem_limit', 'logging', 'security_opt', 'command',
                'env_file', 'environment', 'volumes', 'depends_on', 'ports', 'hostname', 'group_add'}
