@@ -15,6 +15,8 @@ requires -ExpectedVmInstanceId and offers renewal only in the final third.
 Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
 Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
 and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
+StartSync, CheckSync and StopSync use the Status inputs and -SourceCidr.
+StartSync enables device HTTPS until explicitly stopped. It excludes admin pages.
 Enroll also requires -Serial and -HardwareUuid. Keep export.mobileconfig and
 its sidecars private. Use Status with the same directory after an unknown result.
 .EXAMPLE
@@ -23,7 +25,7 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status')][string]$Action = 'Plan',
+    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','StartSync','CheckSync','StopSync')][string]$Action = 'Plan',
     [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory
@@ -235,6 +237,40 @@ $username = "entra-$($binding.TenantId)-$OperatorObjectId"
 $pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'
 $options = @{ DeploymentBindingPath=$path; Account=$Account; OperatorUsername=$username
     OperatorEmail="$username@example.invalid"; PrivateOutputPath=(Join-Path $directory.FullName 'export.mobileconfig') }
+if ($Action -in 'StartSync','CheckSync','StopSync') {
+    if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
+    $task = @{StartSync='start';CheckSync='check';StopSync='stop'}[$Action]
+    $operation = "$task persistent device-only TCP443 for one Mac from $SourceCidr"
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
+    $intent = $options.PrivateOutputPath + '.intent.json'
+    $file = Get-Item -LiteralPath $intent -Force
+    if ($file.LinkTarget -or $file.Length -gt 16384) { throw 'Invalid enrollment intent.' }
+    $original = Get-FileHash -LiteralPath $intent
+    $saved = Get-Content -LiteralPath $intent -Raw | ConvertFrom-Json -AsHashtable
+    if ($saved.scope -cne 'one-pilot-enrollment-attempt-v1' -or $saved.binding.VmInstanceId -cne $binding.VmInstanceId -or
+        $saved.request.operator_username -cne $username -or $saved.request.origin -cne $binding.Origin) { throw 'Enrollment differs.' }
+    if ($task -eq 'start') {
+        $null = & $pilot @options -Action Status
+        if ((Get-FileHash -LiteralPath $intent).Hash -cne $original.Hash) { throw 'Enrollment changed.' }
+    }
+    & $vm {
+        param($approved,$task,$source,$uuid)
+        $selected = Get-PrivateHeldHttpsSelection $approved.EnvironmentName -Restricted -ApprovedBinding $approved
+        $parent = Get-PrivateEnvironmentDirectory $approved.EnvironmentName
+        if ($task -ne 'stop' -and [IO.Path]::Exists((Join-Path $parent 'https-window.pending'))) {
+            throw 'Reconcile the previous HTTPS window first.'
+        }
+        $directory = Join-Path $parent ('device-' + [guid]::NewGuid().ToString('N'))
+        Assert-SantaPrivateDestination $directory
+        $null = [IO.Directory]::CreateDirectory($directory,[IO.UnixFileMode]448)
+        $request = @{ facts=$selected.Facts; source=$source; device=@{action=$task;uuid=$uuid} }
+        $output = ($request | ConvertTo-Json -Compress -Depth 6) |
+            & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory device
+        if ($LASTEXITCODE -or !$output) { throw "Device HTTPS unconfirmed. Inspect the listener, network and $directory." }
+        $output | ConvertFrom-Json
+    } $binding $task $SourceCidr $saved.request.hardware_uuid
+    return
+}
 if ($Action -eq 'Status') {
     if ($PSCmdlet.ShouldProcess($binding.Origin,'Run guest enrollment status for saved intent')) { & $pilot @options -Action Status }
     return

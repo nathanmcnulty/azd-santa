@@ -309,3 +309,31 @@ After an interruption pause any scheduled job, reconcile the attempt as
 above and confirm no controller is still running. Only then archive the
 pending file outside the environment. Never operate the same lab from two
 checkouts.
+
+## Persistent device HTTPS for the one-Mac pilot
+
+Experimental, pending Azure and reboot verification. Use the
+[guided server](zentral-quickstart.md) to register the operator, sign in and
+enroll the Mac. Let the administrative window close. With separate approval
+for ongoing device access, use the same lab and device inputs as Status.
+
+```powershell
+$network = Read-Host 'One approved public IPv4 address with /32'
+& $server @lab @device -Action StartSync -SourceCidr $network
+& $server @lab @device -Action CheckSync -SourceCidr $network
+& $server @lab @device -Action StopSync -SourceCidr $network
+```
+
+Start verifies the enrollment using the current operator sign-in. The device
+service starts at boot, uses the issued certificate and admits only the four
+Santa sync POST paths for that hardware UUID. The NSG and Caddy check the
+source address. Zentral still authenticates each request. The administrative
+site stays closed. Check verifies the guest and network. Use enrollment Status
+and the Mac to confirm an actual sync.
+
+Stop restores the original deny rule before removing the service. Stop before
+opening a browser window or running certificate maintenance. The service does
+not change VM shutdown schedules or renew certificates. It cannot serve a
+deallocated VM. Keep the enrollment directory and original source address.
+After an uncertain operation, inspect the selected NSG and guest unit before
+any retry. A controller interruption may leave the listener and access active.

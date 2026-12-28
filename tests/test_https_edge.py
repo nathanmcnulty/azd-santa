@@ -119,6 +119,64 @@ class CertificateWindow(unittest.TestCase):
     def test_controller_compares_renewal_against_the_stored_certificate(self):
         self.exercise_controller('renew')
 
+    def test_device_route_preserves_one_source_and_excludes_admin_pages(self):
+        import device_https
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.247.0.4')
+        device = 'AABBCCDD-1111-4111-8111-AABBCCDDEEFF'
+        data = device_https.configuration(request, device)
+        server = data['apps']['http']['servers']['https']
+        match, = server['routes'][0]['match']
+        self.assertEqual(match['method'], ['POST'])
+        self.assertEqual(match['remote_ip'], {'ranges': ['1.1.1.1/32']})
+        self.assertEqual(match['path'], ['/public/santa/sync/' + stage + '/' + device.lower()
+                                        for stage in ('preflight','ruledownload','eventupload','postflight')])
+        self.assertNotIn('RuntimeMaxSec', device_https.unit(request))
+        self.assertIn('Restart=on-failure', device_https.unit(request))
+        for changes in ({'source': '0.0.0.0/0'}, {'destination':'0.0.0.0'}, {'destination':'10.247.0.1'}):
+            with self.assertRaises(ValueError):
+                device_https.configuration(dict(request, **changes), device)
+        with self.assertRaises(ValueError):
+            device_https.configuration(request, '*')
+
+    def test_durable_device_ingress_and_exact_removal(self):
+        import device_https
+        nsg = self.intent['resource_id']
+        subnet = self.intent['subnet_id']
+        window = dict(source='1.1.1.1/32', uuid='AABBCCDD-1111-4111-8111-AABBCCDDEEFF')
+        actions = []
+        args = (self.selected, self.arm_views.__getitem__, self.put, actions.append,
+                self.record, nsg, subnet, window)
+        device_https.control(*args, 'start')
+        self.assertEqual(actions, ['start', 'check'])
+        self.assertEqual(len(self.calls), 1)
+        rule = self.calls[0][0]['properties']['securityRules'][0]
+        self.assertEqual(rule['properties']['sourceAddressPrefix'], window['source'])
+        self.assertEqual(rule['properties']['destinationAddressPrefix'], '10.10.0.4')
+        self.assertLess(len(device_https.script(self.selected, 'check', window)), 64000)
+        device_https.control(*args, 'check')
+        self.assertEqual(len(self.calls), 1)
+        window['source'] = '8.8.8.8/32'
+        with self.assertRaises(ValueError):
+            device_https.control(*args, 'stop')
+        self.assertEqual(len(self.calls), 1)
+        window['source'] = '1.1.1.1/32'
+        device_https.control(*args, 'stop')
+        self.assertEqual(actions[-1], 'stop')
+        self.assertEqual(self.calls[-1][0], self.intent['original'])
+
+    def test_device_guest_failure_restores_access(self):
+        import device_https
+        actions = []
+        def invoke(action):
+            actions.append(action)
+            if action == 'check':
+                raise RuntimeError('failed')
+        with self.assertRaises(RuntimeError):
+            device_https.control(self.selected, self.arm_views.__getitem__, self.put, invoke, self.record,
+                                 self.intent['resource_id'], self.intent['subnet_id'], {'source':'1.1.1.1/32'}, 'start')
+        self.assertEqual(actions, ['start', 'check', 'stop'])
+        self.assertEqual(self.calls[-1][0], self.intent['original'])
+
     def test_restricted_window(self):
         self.exercise_controller('restricted')
         rule = self.calls[0][0]['properties']['securityRules'][0]
