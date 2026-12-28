@@ -97,6 +97,25 @@ class CertificateWindow(unittest.TestCase):
     def test_controller_starts_probes_restores_and_stops_the_held_unit(self):
         self.exercise_controller('issue')
 
+    def test_status_reads_only_the_checked_leaf_and_computes_final_third(self):
+        request = dict(readiness.render_request(self.selected), action='certificate-status')
+        leaf = dict(certificate_sha256='c' * 64, certificate_expires_utc='2030-04-01T00:00:00+00:00')
+        with patch.object(readiness, 'observe', return_value={'acme_empty': True}) as observe, \
+             patch.object(readiness, 'checked_certificate', return_value=leaf) as checked, \
+             patch.object(readiness, 'command', return_value='notBefore=Jan  1 00:00:00 2030 GMT') as command:
+            self.assertEqual(readiness.trial_guest(request), {'acme_empty': True})
+            checked.assert_not_called()
+            observe.return_value = {'acme_empty': False}
+            result = readiness.trial_guest(request)
+            checked.assert_called_once_with(request)
+            self.assertEqual(result['renew_after_utc'], '2030-03-02T00:00:00.000000+00:00')
+            self.assertEqual(result['certificate_sha256'], leaf['certificate_sha256'])
+            command.assert_called_once_with('/usr/bin/openssl', 'x509', '-in', str(readiness.certificate_path(request)),
+                                            '-noout', '-startdate')
+            command.return_value = 'notBefore=Apr  1 00:00:00 2030 GMT'
+            with self.assertRaisesRegex(ValueError, 'lifetime'):
+                readiness.trial_guest(request)
+
     def test_controller_compares_renewal_against_the_stored_certificate(self):
         self.exercise_controller('renew')
 

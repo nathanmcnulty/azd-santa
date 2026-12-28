@@ -176,6 +176,43 @@ with a later expiry. An unchanged trusted leaf is recorded with
 in either case. This is an explicit lab window. Azure scheduling, renewal
 validation, and upgrades of previously staged service files remain open.
 
+### Certificate maintenance
+
+For a running Entra lab with an issued certificate, use the same checkout
+and nested environment as the [quickstart](zentral-quickstart.md). This
+checks the stored leaf, hostname, trust chain and expiry through Azure Run
+Command. It requires the listener to be stopped and opens no inbound port.
+
+```powershell
+$cert = & $server @lab -Action CertificateStatus
+$cert
+```
+
+After verifying the instance, run this command once or use an existing
+scheduler on that workstation. For scheduled runs, save the reviewed VM
+instance ID as a literal. Never look it up dynamically in the job. Use
+absolute paths, a signed-in Azure CLI and azd, and add `-Confirm:$false`
+only with approval for automatic certificate windows on that instance.
+Check once daily while the lab is in use and surface failures to the operator.
+
+```powershell
+& $server @lab -Action Maintain -ExpectedVmInstanceId $cert.VmInstanceId
+```
+
+Before `RenewAfterUtc`, Maintain returns the same status without opening
+ingress. In the final third of the certificate lifetime it runs one
+certificate-only renewal window. This temporarily allows public TCP443 to
+the held HTTP503 service. Caddy controls eligibility. After closure the
+command compares the stored certificate with the trusted network response.
+`RenewalObserved` is true only for a new fingerprint and later expiry.
+If unchanged, monitor the expiry and investigate before it expires. For
+missing or expired state inspect the stored certificate and original attempt
+before any manual intervention. Do not clear ACME storage to force issuance.
+
+No scheduler is installed. Maintenance cannot start a stopped VM, extend
+Entra credentials, keep the application online or establish Mac health.
+Automated Azure renewal remains unverified.
+
 ### Loopback renewal test
 
 The optional renewal fixture uses the pinned Caddy binary and Pebble v2.10.3
@@ -263,3 +300,12 @@ the NSG. If the exact temporary policy remains, restore the saved original
 conditionally against the current ETag. Stop for review on unrelated changes.
 Confirm the original deny-all policy and run `Get-SantaHeldHttpsReadiness.ps1`
 for the same environment before another trial.
+
+All PowerShell certificate and restricted application windows share
+`experiments/vm/.azure/<environment>/https-window.pending`. This file
+identifies the attempt directory and prevents overlapping or repeated
+windows from that checkout. Resume also stops if the file remains.
+After an interruption pause any scheduled job, reconcile the attempt as
+above and confirm no controller is still running. Only then archive the
+pending file outside the environment. Never operate the same lab from two
+checkouts.

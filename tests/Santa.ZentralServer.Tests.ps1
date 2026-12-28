@@ -17,6 +17,17 @@ function Invoke-PrivateEntraSeal($name) {
 function Invoke-PrivateAzure($Arguments,[switch]$SingleDocument) {
     if ($Arguments[0] -eq 'account') { return @{tenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';id=$Arguments[-1];state='Enabled'} }
     if ($Arguments[1] -eq 'deallocate') { return }
+    if ($Arguments[1] -eq 'auto-shutdown') {
+        if ($script:lab -eq 'failed') { throw 'Shutdown failed' }
+        if ($Arguments[-1] -notmatch '^\d{4}$') { throw 'Bad shutdown time' }
+        $script:scheduled=$true
+        return
+    }
+    if ($Arguments[1] -eq 'start') {
+        if (!$script:scheduled -or $Arguments[-1] -ne 'vm') { throw 'Wrong start' }
+        $script:running=$true
+        return
+    }
     if ($Arguments -join ' ' -notlike 'group exists --subscription 12345678-1234-5678-abcd-012345678901 --name rg-azd-santa-vm-*') { throw 'wrong group lookup' }
     $Arguments[-1] -eq 'rg-azd-santa-vm-used'
 }
@@ -26,6 +37,9 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
         return $Arguments -join ' '
     }
     $script:lab = $Arguments[3]
+    $script:attempted = $false
+    $script:scheduled = $false
+    $script:running = $script:lab -eq 'active'
     $entra = if ($script:lab -eq 'localonly') { 'false' } else { 'true' }
     $envName = if ($script:lab -eq 'wrong') { 'other' } else { $script:lab }
     @{AZURE_ENV_NAME=$envName; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
@@ -33,26 +47,51 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
 }
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
 function Read-PrivateVmStatusFile { '{}' }
-function Get-SantaPrivateVmDeploymentTarget { @{VmId='vm';VmInstanceId='abc'} }
+function Get-SantaPrivateVmDeploymentTarget {
+    if ($script:lab -eq 'swap' -and $script:scheduled) { return @{VmInstanceId='other'} }
+    @{VmId='vm';VmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}
+}
 function Assert-PrivateStatusBinding($Binding,$Target) {
     if ($Binding.VmInstanceId -ne $Target.VmInstanceId) { throw 'VM mismatch' }
 }
-function Get-PrivateVmStatus { 'deallocated' }
+function Get-PrivateVmStatus {
+    @{Check='verified';SavedEvidence='matching-local-receipt-and-binding'
+      PowerState=if ($script:running) { 'running' } else { 'deallocated' }}
+}
 function ConvertFrom-PrivateVmStatusJson {
     $origin = if ($script:lab -eq 'school') { 'https://santa-1234567812345678-school-vm.westus2.cloudapp.azure.com' } else { 'https://lab.example' }
-    @{SubscriptionId='12345678-1234-5678-abcd-012345678901';VmId='vm';EnvironmentName=$script:lab; VmInstanceId='abc'; TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Origin=$origin} }
+    @{SubscriptionId='12345678-1234-5678-abcd-012345678901';VmId='vm';EnvironmentName=$script:lab; VmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Origin=$origin} }
 function Assert-SantaPrivateDestination {}
 function Assert-SantaSetupBinding {}
 function Assert-PrivateProvisionedVmOutputs {}
 function Assert-TestApproval($binding) {
-    if ($binding.Origin -cnotin 'https://lab.example','https://santa-1234567812345678-school-vm.westus2.cloudapp.azure.com' -or $binding.VmInstanceId -cne 'abc') { throw 'Missing approval' }
+    if ($binding.Origin -cnotin 'https://lab.example','https://santa-1234567812345678-school-vm.westus2.cloudapp.azure.com' -or $binding.VmInstanceId -cne 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') { throw 'Missing approval' }
 }
-function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding) {
+function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding,[switch]$CertificateStatus) {
     Assert-TestApproval $ApprovedBinding
+    if ($CertificateStatus) {
+        $changed = $script:attempted -and $EnvironmentName -ne 'unchanged'
+        return [pscustomobject]@{
+            RenewalDue=(!$changed -and $EnvironmentName -ne 'early')
+            Fingerprint=if ($changed) { 'b'*64 } else { 'a'*64 }
+            ExpiresUtc=if ($changed) { [datetime]'2030-04-01Z' } else { [datetime]'2030-01-01Z' }
+        }
+    }
     @{acme_empty=($EnvironmentName -ne 'full')}
 }
 function Invoke-PrivateVmHeldCertificateTrial($EnvironmentName,$Mode,$ApprovedBinding) {
     Assert-TestApproval $ApprovedBinding
+    if ($Mode -eq 'Renew') {
+        if ($EnvironmentName -eq 'early' -or $script:attempted) { throw 'Unexpected renewal attempt' }
+        $script:attempted = $true
+        $changed = $EnvironmentName -ne 'unchanged'
+        return @{AttemptDirectory='attempt';Certificate=@{
+            previous_certificate=@{certificate_sha256='a'*64}
+            http_status=503; renewal_observed=$changed
+            certificate_sha256=if ($changed -and $EnvironmentName -ne 'drift') { 'b'*64 } else { 'a'*64 }
+            certificate_expires_utc=if ($changed) { [datetime]'2030-04-01Z' } else { [datetime]'2030-01-01Z' }
+        }}
+    }
     "$EnvironmentName $Mode"
 }
 function Invoke-PrivateVmRestrictedHttpsWindow($EnvironmentName,$SourceCidr,$ApprovedBinding) {
@@ -84,11 +123,31 @@ New-Item -ItemType File "$PSScriptRoot/registered" -ErrorAction Stop
         $output[-2] | Should -BeExactly 'up --environment school --no-prompt'
         $output[-1] | Should -BeExactly 'school Issue'
     }
+    It 'resumes only the deallocated installation after scheduling shutdown and rechecking its identity' {
+        (& $command lab01 -Action Resume -Confirm:$false).PowerState | Should -Be running
+        & $command failed -Action Resume -WhatIf | Should -BeNullOrEmpty
+        { & $command active -Action Resume -Confirm:$false } | Should -Throw '*deallocated*'
+        { & $command failed -Action Resume -Confirm:$false } | Should -Throw '*Shutdown failed*'
+        { & $command swap -Action Resume -Confirm:$false } | Should -Throw '*VM mismatch*'
+        $null=New-Item "$vm/https-window.pending" -ItemType File
+        try { { & $command lab01 -Action Resume -Confirm:$false } | Should -Throw '*Reconcile*' }
+        finally { Remove-Item "$vm/https-window.pending" }
+    }
     It 'deallocates and retires using the saved instance' {
         'param($TenantId,$SubscriptionId,$EnvironmentName,$VmInstanceId) "$EnvironmentName $VmInstanceId"' | Set-Content "$vm/Remove-SantaVmLab.ps1"
-        (& $command lab01 -Action Stop -Confirm:$false) | Should -Be deallocated
-        (& $command lab01 -Action Retire -Confirm:$false) | Should -Be 'lab01 abc'
+        (& $command lab01 -Action Stop -Confirm:$false).PowerState | Should -Be deallocated
+        (& $command lab01 -Action Retire -Confirm:$false) | Should -Be 'lab01 bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
         { & $command localonly -Action Retire } | Should -Throw '*Entra HTTPS lab*'
+    }
+    It 'only renews a due certificate for the expected VM and verifies the saved result' {
+        $opts = @{Action='Maintain';ExpectedVmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';Confirm=$false}
+        { & $command due @opts -ExpectedVmInstanceId $sub } | Should -Throw '*instance ID*'
+        & $command due @opts -WhatIf | Should -BeNullOrEmpty
+        (& $command due -Action CertificateStatus -Confirm:$false).RenewalDue | Should -BeTrue
+        (& $command early @opts).RenewalDue | Should -BeFalse
+        (& $command due @opts).RenewalObserved | Should -BeTrue
+        (& $command unchanged @opts).RenewalObserved | Should -BeFalse
+        { & $command drift @opts } | Should -Throw '*readback mismatch*'
     }
     It 'plans offline by default' {
         $result = & $command lab01 -SubscriptionId $sub

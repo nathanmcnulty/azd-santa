@@ -322,13 +322,14 @@ function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restri
 function Get-PrivateVmHeldHttpsReadiness {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
-        $ApprovedBinding)
+        $ApprovedBinding, [switch]$CertificateStatus)
     $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -ApprovedBinding $ApprovedBinding
     $target = $selection.Target
     $facts = $selection.Facts
 
     $renderer = Join-Path $server 'held_https_readiness.py'
-    $rendered = ($facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B $renderer render
+    $mode = if ($CertificateStatus) { 'render-status' } else { 'render' }
+    $rendered = ($facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B $renderer $mode
     if ($LASTEXITCODE -or -not $rendered) { throw 'Could not render the held HTTPS readiness check.' }
     $marker = 'SANTA_HELD_READY:'
     $nonce = 'SANTA_HELD_READBACK_DONE:' + [guid]::NewGuid().ToString('N')
@@ -359,7 +360,45 @@ function Get-PrivateVmHeldHttpsReadiness {
         $receipt['binary_sha256'] -cnotmatch '^[a-f0-9]{64}$' -or $receipt['acme_empty'] -isnot [bool]) {
         throw 'Guest readiness proof does not match the selected VM and staged service.'
     }
+    if ($CertificateStatus) {
+        if ($receipt.acme_empty) { throw 'No issued certificate. Use -Action Certificate for first issuance.' }
+        $renew = $receipt['renew_after_utc']
+        $expiry = $receipt['certificate_expires_utc']
+        if ($receipt['certificate_sha256'] -isnot [string] -or $receipt['certificate_sha256'] -cnotmatch '\A[a-f0-9]{64}\z' -or
+            $renew -isnot [DateTime] -or $expiry -isnot [DateTime] -or $renew.Kind -eq 'Unspecified' -or
+            $expiry.Kind -eq 'Unspecified' -or $renew -ge $expiry -or $expiry.ToUniversalTime() -le [datetime]::UtcNow) {
+            throw 'Missing, expired or invalid certificate evidence. Inspect the held service.'
+        }
+        return [pscustomobject]@{Origin="https://$($facts.Fqdn)"; VmInstanceId=$target.VmInstanceId
+            Fingerprint=$receipt.certificate_sha256; ExpiresUtc=$expiry.ToUniversalTime()
+            RenewAfterUtc=$renew.ToUniversalTime(); RenewalDue=([datetime]::UtcNow -ge $renew.ToUniversalTime())}
+    }
     [pscustomobject]$receipt
+}
+
+# A terminated controller may leave an Azure write pending. Never let a timer
+# start another window until the operator reconciles that exact attempt.
+function Start-PrivateHttpsAttempt($Directory) {
+    $pending = Join-Path (Split-Path $Directory -Parent) 'https-window.pending'
+    try { $file = [IO.File]::Open($pending, 'CreateNew', 'Write', 'None') }
+    catch { throw "Cannot reserve HTTPS window. Check $pending and reconcile any previous attempt." }
+    try {
+        $file.Write([Text.Encoding]::UTF8.GetBytes($Directory))
+        $file.Flush($true)
+    } finally { $file.Dispose() }
+    $pending
+}
+
+function Complete-PrivateHttpsAttempt($Pending,$Directory,$InstanceId) {
+    $outcome = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile (Join-Path $Directory 'ingress-outcome.json') 4096)
+    $stop = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile (Join-Path $Directory 'guest-stop.json') 4096)
+    if ((Read-PrivateVmStatusFile $Pending 4096) -cne $Directory -or
+        $outcome.verified_closed -isnot [bool] -or !$outcome.verified_closed -or
+        $outcome.original_observed -isnot [bool] -or !$outcome.original_observed -or
+        $stop.action -cne 'stop' -or $stop.vm_instance_id -ne $InstanceId) {
+        throw "Unconfirmed HTTPS closure. Reconcile $Pending before another window."
+    }
+    [IO.File]::Delete($Pending)
 }
 
 function Invoke-PrivateVmHeldCertificateTrial {
@@ -372,9 +411,11 @@ function Invoke-PrivateVmHeldCertificateTrial {
     $directory = Join-Path (Get-PrivateEnvironmentDirectory $EnvironmentName) ('certificate-' + [guid]::NewGuid().ToString('N'))
     Assert-SantaPrivateDestination $directory
     $null = [IO.Directory]::CreateDirectory($directory)
+    $pending = Start-PrivateHttpsAttempt $directory
     $PSNativeCommandUseErrorActionPreference = $false
     $output = ($selection.Facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory $Mode.ToLowerInvariant()
     if ($LASTEXITCODE -or -not $output) { throw "Certificate trial did not complete. Inspect the selected NSG and '$directory' before another action." }
+    Complete-PrivateHttpsAttempt $pending $directory $selection.Target.VmInstanceId
     [pscustomobject]@{ AttemptDirectory = $directory; Certificate = ($output -join "`n") | ConvertFrom-Json }
 }
 
@@ -388,10 +429,12 @@ function Invoke-PrivateVmRestrictedHttpsWindow {
     $directory = Join-Path (Get-PrivateEnvironmentDirectory $EnvironmentName) ('restricted-' + [guid]::NewGuid().ToString('N'))
     Assert-SantaPrivateDestination $directory
     $null = [IO.Directory]::CreateDirectory($directory)
+    $pending = Start-PrivateHttpsAttempt $directory
     Write-Host "Restricted window evidence in '$directory'. Wait for the opening notice."
     $PSNativeCommandUseErrorActionPreference = $false
     ($selection.Facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory restricted $SourceCidr
     if ($LASTEXITCODE) { throw "Restricted window uncertain. Inspect guest, NSG and '$directory' before retrying." }
+    Complete-PrivateHttpsAttempt $pending $directory $selection.Target.VmInstanceId
 }
 
 function Invoke-PrivateVmOperatorSetup {

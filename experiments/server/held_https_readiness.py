@@ -188,14 +188,34 @@ def window_paths(request):
     return folder / (owner + '.json'), folder / (owner + '.conf')
 
 
-def stage_window(request):
-    stored_certificate(request)
+def checked_certificate(request):
+    leaf = stored_certificate(request)
     path = str(certificate_path(request))
     san = command('/usr/bin/openssl', 'x509', '-in', path, '-noout', '-ext', 'subjectAltName')
     host = request['facts']['Fqdn']
     require(san.splitlines()[-1].strip() == 'DNS:' + host, 'Expected the exact issued hostname.')
     command('/usr/bin/openssl', 'verify', '-purpose', 'sslserver', '-verify_hostname', host,
             '-untrusted', path, path)
+    return leaf
+
+
+def certificate_status(request):
+    proof = observe(request)
+    if proof['acme_empty']:
+        return proof
+    leaf = checked_certificate(request)
+    start = command('/usr/bin/openssl', 'x509', '-in', str(certificate_path(request)), '-noout', '-startdate')
+    require(start.startswith('notBefore='), 'Missing certificate start time.')
+    issued = datetime.fromtimestamp(ssl.cert_time_to_seconds(start.split('=', 1)[1]), timezone.utc)
+    expiry = datetime.fromisoformat(leaf['certificate_expires_utc'])
+    require(issued < expiry, 'Invalid certificate lifetime.')
+    # Let Caddy decide actual eligibility. This only limits when to try.
+    due = expiry - (expiry - issued) / 3
+    return dict(proof, **leaf, renew_after_utc=due.isoformat(timespec='microseconds'))
+
+
+def stage_window(request):
+    checked_certificate(request)
     config, override = window_paths(request)
     data = application_config(request)
     config.parent.mkdir(mode=0o755)
@@ -242,6 +262,8 @@ def close_window(request):
 def trial_guest(request):
     action = request['action']
     result = dict(action=action, vm_instance_id=request['facts']['VmInstanceId'])
+    if action == 'certificate-status':
+        return certificate_status(request)
     if action == 'start':
         proof = observe(request)
         mode = request.get('mode', 'issue')
@@ -301,8 +323,9 @@ def render_script(facts, action=None, mode='issue', *, window=None):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 2 and sys.argv[1] == 'render':
-        print(render_script(json.load(sys.stdin)), end='')
+    if len(sys.argv) == 2 and sys.argv[1] in ('render', 'render-status'):
+        action = 'certificate-status' if sys.argv[1] == 'render-status' else None
+        print(render_script(json.load(sys.stdin), action), end='')
     elif len(sys.argv) == 2:
         try:
             request = json.loads(base64.b64decode(sys.argv[1], validate=True))
