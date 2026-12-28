@@ -138,6 +138,26 @@ class CertificateWindow(unittest.TestCase):
         with self.assertRaises(ValueError):
             device_https.configuration(request, '*')
 
+    def test_maintenance_renews_only_after_exact_health_and_reopens_only_after_verified_trial(self):
+        selected = dict(facts=self.selected, source='1.1.1.1/32', device=dict(uuid='device'))
+        previous = dict(certificate_sha256='a'*64, certificate_expires_utc='2027-01-10T00:00:00+00:00')
+        changed = dict(previous_certificate=previous, http_status=503, renewal_observed=True,
+                       certificate_sha256='b'*64, certificate_expires_utc='2027-04-10T00:00:00+00:00')
+        healthy = dict(previous, backup='ready', renewal_due=True)
+        for responses, expected, error in (
+                ([dict(healthy,renewal_due=False)], ['check'], None),
+                ([dict(healthy,backup='failed')], ['check'], ValueError),
+                ([healthy,{},RuntimeError()], ['check','stop','renew'], RuntimeError),
+                ([healthy,{},dict(changed,http_status=200)], ['check','stop','renew'], ValueError),
+                ([healthy,{},changed,{}], ['check','stop','renew','start'], None)):
+            with tempfile.TemporaryDirectory() as path, patch.object(trial, 'run', side_effect=responses) as perform:
+                if error:
+                    with self.assertRaises(error):
+                        trial.maintain(selected, Path(path))
+                else:
+                    trial.maintain(selected, Path(path))
+                self.assertEqual([call.args[1].name for call in perform.call_args_list], expected)
+
     def test_durable_device_ingress_and_exact_removal(self):
         import device_https
         nsg = self.intent['resource_id']

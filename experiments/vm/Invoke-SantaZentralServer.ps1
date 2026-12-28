@@ -27,8 +27,8 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','StartSync','CheckSync','StopSync')][string]$Action = 'Plan',
-    [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
+    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
+    [switch]$KeepRunning, [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
     [string]$BackupKeyFile, [string]$RestoreFrom,
@@ -36,6 +36,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
+if ($KeepRunning -and $Action -notin 'Up','Resume') { throw 'KeepRunning requires Up or Resume.' }
 if ($RegisterOperator -and ($Action -ne 'Up' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or
     !$TenantId -or $TenantId -eq [guid]::Empty -or !$ExpectedAccount)) {
     throw 'Registration requires Up with TenantId, OperatorObjectId and ExpectedAccount.'
@@ -70,6 +71,7 @@ if ($Action -in 'Install','Up') {
     if ($RegisterOperator) {
         $operation += ". Register an app in $TenantId as $ExpectedAccount, assign Santa.Operator and consent to openid profile for $OperatorObjectId only"
     }
+    if ($KeepRunning) { $operation += '. Keep the billable VM running without an automatic shutdown' }
     if ($policyFile) {
         $operation += ". Configure a VM identity and a separate policy store with container-level create/read access. Selection: $selection"
     }
@@ -79,7 +81,7 @@ if ($Action -in 'Install','Up') {
           ExpectedAccount=$ExpectedAccount; OperatorObjectId=$OperatorObjectId}
     }
     & $vm {
-        param($name,$subscription,$settings,$identity,$registration,$file,$snapshotName)
+        param($name,$subscription,$settings,$identity,$registration,$file,$snapshotName,$continuous)
         $group = "rg-azd-santa-vm-$name"
         Write-Host "Checking that $group is unused in $subscription."
         $exists = Invoke-PrivateAzure @('group','exists','--subscription',"$subscription",'--name',$group) -SingleDocument
@@ -103,6 +105,9 @@ if ($Action -in 'Install','Up') {
                 Write-Host $stage
                 Invoke-PrivateAzd @('env','set',$flag,'true','--environment',$name,'--no-prompt')
             }
+            if ($continuous) {
+                Invoke-PrivateAzd @('env','set','SANTA_KEEP_RUNNING','true','--environment',$name,'--no-prompt')
+            }
             if ($file) {
                 foreach ($pair in @(@('SANTA_POLICY_BACKUP','true'),@('SANTA_POLICY_FILE',$file),@('SANTA_POLICY_SELECTION',$snapshotName))) {
                     Invoke-PrivateAzd @('env','set',$pair[0],$pair[1],'--environment',$name,'--no-prompt')
@@ -115,7 +120,7 @@ if ($Action -in 'Install','Up') {
         } catch {
             throw "$stage failed. Inspect the nested azd environment and $group deployment before further action. Do not retry Install."
         }
-    } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration $policyFile $selection
+    } $EnvironmentName $SubscriptionId $flags "$PSScriptRoot/Invoke-SantaZentralIdentity.ps1" $registration $policyFile $selection $KeepRunning
     if ($Action -eq 'Install') { return }
 }
 
@@ -160,7 +165,11 @@ if ($Action -in 'Resume','Stop') {
     $operation = if ($Action -eq 'Resume') { 'Set auto-shutdown two hours ahead and start the billable VM' } else { 'Deallocate the lab VM' }
     if (!$PSCmdlet.ShouldProcess("$($binding.VmId) ($($binding.VmInstanceId))",$operation)) { return }
     & $vm {
-        param($approved,$task)
+        param($approved,$task,$continuous)
+        if ($continuous) {
+            $selected = Invoke-PrivateAzd @('env','get-values','--environment',$approved.EnvironmentName,'--output','json','--no-prompt') -Json -SingleDocument
+            if ($selected['SANTA_KEEP_RUNNING'] -cne 'true') { throw 'Resume without shutdown requires a continuous deployment.' }
+        }
         function Confirm-SelectedVm {
             $current = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $approved.SubscriptionId -EnvironmentName $approved.EnvironmentName `
                 -StrictIdentity -ExpectedTenantId $approved.TenantId
@@ -177,9 +186,11 @@ if ($Action -in 'Resume','Stop') {
         if ($before.Check -cne 'verified' -or $before.SavedEvidence -cne 'matching-local-receipt-and-binding' -or
             $before.PowerState -cne 'deallocated') { throw 'Resume requires the verified deallocated installation.' }
         Confirm-SelectedVm
-        $shutdown = [DateTimeOffset]::UtcNow.AddHours(2).ToString('HHmm')
-        $null = Invoke-PrivateAzure @('vm','auto-shutdown','--subscription',$approved.SubscriptionId,
-            '--resource-group',$approved.ResourceGroup,'--name',$approved.VmName,'--time',$shutdown)
+        if (!$continuous) {
+            $shutdown = [DateTimeOffset]::UtcNow.AddHours(2).ToString('HHmm')
+            $null = Invoke-PrivateAzure @('vm','auto-shutdown','--subscription',$approved.SubscriptionId,
+                '--resource-group',$approved.ResourceGroup,'--name',$approved.VmName,'--time',$shutdown)
+        }
         Confirm-SelectedVm
         $null = Invoke-PrivateAzure @('vm','start','--ids',$approved.VmId)
         $after = Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
@@ -187,7 +198,7 @@ if ($Action -in 'Resume','Stop') {
         if ($after.Check -cne 'verified' -or $after.SavedEvidence -cne 'matching-local-receipt-and-binding' -or
             $after.PowerState -cne 'running') { throw 'Start submitted. Inspect VM status before taking further action.' }
         $after
-    } $binding $Action
+    } $binding $Action $KeepRunning
     return
 }
 if ($Action -in 'CertificateStatus','Maintain') {
@@ -266,10 +277,14 @@ $username = "entra-$($binding.TenantId)-$OperatorObjectId"
 $pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'
 $options = @{ DeploymentBindingPath=$path; Account=$Account; OperatorUsername=$username
     OperatorEmail="$username@example.invalid"; PrivateOutputPath=(Join-Path $directory.FullName 'export.mobileconfig') }
-if ($Action -in 'StartSync','CheckSync','StopSync') {
+if ($Action -in 'StartSync','CheckSync','StopSync','MaintainSync') {
     if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
-    $task = @{StartSync='start';CheckSync='check';StopSync='stop'}[$Action]
+    $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain'}[$Action]
     $operation = "$task persistent device-only TCP443 for one Mac from $SourceCidr"
+    if ($task -eq 'maintain') {
+        if (!$ExpectedVmInstanceId -or $binding.VmInstanceId -ne "$ExpectedVmInstanceId") { throw 'Maintenance requires the expected VM instance ID.' }
+        $operation += '. When due, pause device sync and temporarily admit public TLS for certificate renewal only'
+    }
     if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
     $intent = $options.PrivateOutputPath + '.intent.json'
     $file = Get-Item -LiteralPath $intent -Force

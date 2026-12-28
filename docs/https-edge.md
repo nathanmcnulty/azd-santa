@@ -337,3 +337,41 @@ not change VM shutdown schedules or renew certificates. It cannot serve a
 deallocated VM. Keep the enrollment directory and original source address.
 After an uncertain operation, inspect the selected NSG and guest unit before
 any retry. A controller interruption may leave the listener and access active.
+
+## Schedule maintenance
+
+For continuous operation, add `-KeepRunning` when first running the guided
+`Up` command. This skips the two-hour shutdown schedule and leaves the VM
+billable. Ordinary labs still schedule shutdown. Use the same switch when
+resuming a continuous deployment. It never clears an existing shutdown rule.
+
+After starting device sync, schedule the check on an always-on Linux
+controller with a persistent systemd user manager, local sendmail delivery,
+and the same checked-out version and Azure access used for setup. Test mail
+delivery and make sure the user manager continues running after logout.
+Keep azd, az and Python available on its PATH. The controller needs the
+enrollment directory and the selected Azure account. An expired CLI login
+requires interactive attention. The scheduler stores no Azure credentials.
+
+```powershell
+$schedule = './experiments/vm/Set-SantaMaintenance.ps1'
+$health = & $server @lab @device -Action CheckSync -SourceCidr $network
+& $schedule @lab @device -SourceCidr $network -ExpectedVmInstanceId $health.vm_instance_id -Notify 'admin@example.org'
+```
+
+Every hour the job checks the exact network rule, listener, local application
+port, certificate and backup timer when present. In the final third of the
+certificate lifetime it pauses device sync, runs the existing public TLS
+challenge with the application held closed and checks closure before bringing
+the same device route back. An ambiguous renewal can leave sync stopped.
+Failures submit an alert through local mail. A failed controller or mail
+server cannot send that alert. This check does not establish Mac health.
+
+Remove the schedule before retiring the lab or changing the source address.
+
+```powershell
+& $schedule @lab -Action Remove
+```
+
+Local tests cover the scheduled decisions and simulated delivery. Live Azure
+renewal and delivery to an actual mailbox remain unverified.

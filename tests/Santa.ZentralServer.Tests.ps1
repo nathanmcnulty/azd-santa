@@ -137,7 +137,8 @@ else:
         $key = "$TestDrive/recovery.json"
         { & $command @up -RestoreFrom $key -BackupKeyFile $key } | Should -Throw '*one absolute*'
         { & $command @up -RestoreFrom 'relative' } | Should -Throw '*one absolute*'
-        $output = & $command @up -RestoreFrom $key
+        $output = & $command @up -RestoreFrom $key -KeepRunning
+        $output | Should -Contain 'env set SANTA_KEEP_RUNNING true --environment school --no-prompt'
         $output | Should -Contain 'env set SANTA_POLICY_BACKUP true --environment school --no-prompt'
         $output | Should -Contain 'env set SANTA_POLICY_SELECTION latest --environment school --no-prompt'
         $output | Should -Contain 'private-store-selected'

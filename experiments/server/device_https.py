@@ -96,6 +96,27 @@ def guest(request, hardware_uuid, action):
         held.require(props['ActiveState'] == 'active' and props['UnitFileState'] == 'enabled'
                      and https_edge.verify_firewall(443)['maximum_connections'] == 16, 'Device listener unavailable')
         held.checked_certificate(request)
+    if action == 'check':
+        import socket
+        from datetime import datetime, timezone
+        import ssl
+
+        with socket.create_connection(('127.0.0.1', 8000), timeout=5):
+            pass
+        leaf = held.checked_certificate(request)
+        starts = held.command('/usr/bin/openssl', 'x509', '-in', str(held.certificate_path(request)),
+                              '-noout', '-startdate')
+        held.require(starts.startswith('notBefore='), 'Certificate date missing')
+        issued = datetime.fromtimestamp(ssl.cert_time_to_seconds(starts.split('=', 1)[1]), timezone.utc)
+        expiry = datetime.fromisoformat(leaf['certificate_expires_utc'])
+        held.require(issued < expiry, 'Invalid certificate')
+        archive = 'off'
+        if Path('/var/lib/azd-santa-policy').exists():
+            timer = held.command(ctl, 'is-active', 'azd-santa-policy.timer')
+            result = held.command(ctl, 'show', 'azd-santa-policy.service', '--property=Result', '--value')
+            archive = 'ready' if timer == 'active' and result == 'success' else 'failed'
+        return dict(action=action, vm_instance_id=facts['VmInstanceId'], **leaf,
+                    renewal_due=datetime.now(timezone.utc) >= expiry - (expiry - issued)/3, backup=archive)
     return dict(action=action, vm_instance_id=facts['VmInstanceId'])
 
 
@@ -158,7 +179,7 @@ def control(facts, read, put, invoke, record, nsg, subnet, window, action):
         ingress.restore(intent, read, put)
         invoke('stop')
     elif action == 'check':
-        invoke('check')
+        return invoke('check')
     else:
         record('device-intent', intent)
         invoke('start')
