@@ -198,7 +198,7 @@ class Entra(SimpleTestCase):
     def test_reader_policy_is_limited_to_santa_views(self):
         models = Mock()
         models.ProvisionedRole.objects.filter.return_value.first.return_value = None
-        models.Policy.objects.filter.return_value.first.return_value = None
+        models.Policy.objects.filter.return_value.select_for_update.return_value.first.return_value = None
         user = Mock()
         user.groups.exclude.return_value.exists.return_value = False
         with patch.dict(sys.modules, {'accounts.models': models}), patch('django.contrib.auth.models.Group.objects.create') as create:
@@ -207,7 +207,8 @@ class Entra(SimpleTestCase):
             source = models.Policy.call_args.kwargs['source']
             self.assertEqual(source, 'permit (principal in Role::"91", action in [Santa::Action::"NOOP", '
                              'Santa::Action::"viewConfiguration", Santa::Action::"viewRule", '
-                             'Santa::Action::"viewRuleSet", Santa::Action::"viewTarget"], resource);')
+                             'Santa::Action::"viewRuleSet", Santa::Action::"viewTarget", '
+                             'Santa::Action::"viewScopedClientMode", Santa::Action::"viewScopedPathRegex"], resource);')
             models.Policy.return_value.full_clean.assert_called_once()
             user.groups.add.assert_called_once_with(create.return_value)
             user.groups.add.reset_mock()
@@ -215,6 +216,33 @@ class Entra(SimpleTestCase):
             with self.assertRaisesRegex(RuntimeError, 'reader policy'):
                 policy._reader_access(user, CONFIG)
             user.groups.add.assert_not_called()
+
+    def test_reader_upgrades_only_the_original_managed_policy(self):
+        models = Mock()
+        models.format_policies.side_effect = lambda text: text
+        name = 'Santa Read Only (' + CLIENT + ')'
+        group = SimpleNamespace(pk=91, name=name)
+        models.ProvisionedRole.objects.filter.return_value.first.return_value = SimpleNamespace(group=group)
+        current = models.Policy.objects.filter.return_value.select_for_update.return_value.first.return_value
+        current.name, current.is_active, current.type = name, True, models.Policy.Type.CEDAR
+        current.source = ('permit (principal in Role::"91", action in [Santa::Action::"NOOP", '
+                          'Santa::Action::"viewConfiguration", Santa::Action::"viewRule", '
+                          'Santa::Action::"viewRuleSet", Santa::Action::"viewTarget"], resource);')
+        user = Mock()
+        user.groups.exclude.return_value.exists.return_value = False
+        with patch.dict(sys.modules, {'accounts.models': models}):
+            policy._reader_access(user, CONFIG)
+            self.assertIn('viewScopedClientMode', current.source)
+            self.assertIn('viewScopedPathRegex', current.source)
+            policy._reader_access(user, CONFIG)
+            current.full_clean.assert_called_once()
+            current.save.assert_called_once_with(update_fields=['source', 'updated_at'])
+            current.source = current.source.replace('viewTarget', 'viewEnrollment')
+            user.groups.add.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, 'reader policy'):
+                policy._reader_access(user, CONFIG)
+            user.groups.add.assert_not_called()
+            current.save.assert_called_once()
 
     def test_configuration_is_explicit_and_rejects_partial_or_cookie_only_setup(self):
         with patch.dict(os.environ, {}, clear=True):

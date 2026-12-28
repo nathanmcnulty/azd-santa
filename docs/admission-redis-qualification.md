@@ -52,11 +52,11 @@ These six files match byte for byte between that checkout and the reviewed
 
 The Entra callback change updates the operator and harness hashes. The hosted
 result above covers the earlier revision. The current harness SHA-256 is
-`bdbc0972d21e88ebae8cc65dac14293ece5636d9294da114b8bfcc380acc48bd`.
+`8ef1a1386c125d54eae4aef75e2fd0c3eaf2a1a2fa36b26afed79db47b4add45`.
 It pins admission SHA-256
 `20b0a79508fbbca37b8c59e85f0e08033288835387eba03eb6d410bcb7986613`
 and operator SHA-256
-`cc058a634ed6b14d43765c6886c6c1be437170a4572cd6160cd3f950b0f204b6`.
+`1e8f21e77de7ee4f97e4946b0b189d2bd2f49b47f971844986ffb0f092054200`.
 
 The harness emits `disposable-redis-admission-fenced-lua-v2`. For that scope,
 the driver requires exactly 37 unique observation names and checks the source

@@ -53,7 +53,7 @@
         },
         {
           "path": "experiments/server/operator_mfa.py",
-          "sha256": "cc058a634ed6b14d43765c6886c6c1be437170a4572cd6160cd3f950b0f204b6"
+          "sha256": "1e8f21e77de7ee4f97e4946b0b189d2bd2f49b47f971844986ffb0f092054200"
         }
       ]
     },
@@ -691,7 +691,7 @@
         { "path": "experiments/server/prepare_zentral_eval.py", "sha256": "957178f9c27ad8b4606a55fe3b44d446872703c7b7e3e9f59ba75a22389c3221" },
         { "path": "experiments/server/entra_runtime.py", "sha256": "7af729c54083590925a0f7a6abda391ea5a63a421a2dda32837540b305674e9d" },
         { "path": "experiments/server/stage_runtime.py", "sha256": "8f6a7208ddea76d7ef440919c0c7cfdd2bba95346462749a89a9793523c4052b" },
-        { "path": "experiments/server/operator_mfa.py", "sha256": "cc058a634ed6b14d43765c6886c6c1be437170a4572cd6160cd3f950b0f204b6" }
+        { "path": "experiments/server/operator_mfa.py", "sha256": "1e8f21e77de7ee4f97e4946b0b189d2bd2f49b47f971844986ffb0f092054200" }
       ]
     },
     {
