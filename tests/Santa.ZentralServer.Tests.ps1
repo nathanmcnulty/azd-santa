@@ -42,7 +42,9 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
     $script:running = $script:lab -eq 'active'
     $entra = if ($script:lab -eq 'localonly') { 'false' } else { 'true' }
     $envName = if ($script:lab -eq 'wrong') { 'other' } else { $script:lab }
-    @{AZURE_ENV_NAME=$envName; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
+    $backup = if ($script:lab -eq 'backups') { 'true' } else { 'false' }
+    @{SANTA_POLICY_BACKUP=$backup; SANTA_POLICY_FILE='/private/recovery.json'; SANTA_POLICY_SELECTION='new'
+      AZURE_ENV_NAME=$envName; SANTA_PRIVATE_BACKEND_INSTALL='true'; SANTA_PRIVATE_HTTPS_ORIGIN='true'
       SANTA_PRIVATE_ENTRA=$entra; SANTA_OPERATOR_BINDING_PATH="$PSScriptRoot/operator-binding-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}
 }
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
@@ -203,6 +205,25 @@ else:
         (& $command empty -Action Certificate -Confirm:$false) | Should -Be 'empty Issue'
         (& $command full -Action Certificate -Confirm:$false).acme_empty | Should -BeFalse
         (& $command lab01 -Action Open -SourceCidr 192.0.2.1/32 -Confirm:$false) | Should -Be 'lab01 192.0.2.1/32'
+    }
+    It 'checks the selected backup before shutdown without enrolling or stopping the Mac' -Skip:$IsWindows {
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*/.git' }
+        $dir = New-Item -ItemType Directory "$TestDrive/backup"
+        [IO.File]::SetUnixFileMode($dir.FullName,448)
+        $operator = @{EnvironmentName='backups'; Account='cli@example.org'; OperatorObjectId=$sub; PrivateDirectory=$dir.FullName; Confirm=$false}
+        $intent = @{binding=@{VmInstanceId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}
+            request=@{operator_username="entra-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa-$sub";origin='https://lab.example'}}
+        $intent | ConvertTo-Json | Set-Content "$dir/export.mobileconfig.intent.json"
+        { & $command @operator -Action Backup -EnvironmentName lab01 } | Should -Throw '*no policy backup*'
+        & $command @operator -Action Backup -WhatIf | Should -BeNullOrEmpty
+        @'
+import sys,json
+assert sys.argv[1:6] == ['backup','/private/recovery.json','cli@example.org','new','backups']
+assert json.load(sys.stdin)['request']['origin'] == 'https://lab.example'
+print(json.dumps({'action':'unchanged','bytes':123}))
+'@ | Set-Content "$server/policy_control.py"
+        (& $command @operator -Action Backup).action | Should -Be 'unchanged'
+        { & $command @operator -Action Backup -OperatorObjectId ([guid]::NewGuid()) } | Should -Throw '*Enrollment differs*'
     }
     It 'plans under WhatIf, creates once with bound identity and uses saved intent for status' -Skip:$IsWindows {
         # Some runners place TestDrive under a Git checkout. Simulate an external directory.

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 import urllib.error
 import urllib.request
 import urllib.parse
@@ -75,9 +76,11 @@ def backup(intent, key, account, directory):
     # Compare decrypted policy, since each backup has a fresh random nonce.
     last = directory / 'last.json'
     repaired = False
+    previous_stamp = None
     if os.path.lexists(last):
         saved = host.loads(command.read(last, 1024))
         if saved['account'] == account and saved['scope'] == expected:
+            previous_stamp = saved['name'].split('-', 1)[0]
             try:
                 previous = transfer(account, saved['name'])
             except urllib.error.HTTPError as error:
@@ -88,6 +91,12 @@ def backup(intent, key, account, directory):
             if not repaired and policy.unpack(previous, key, expected) == contents:
                 return dict(action='unchanged', name=saved['name'], bytes=len(previous))
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    # A manual backup can follow the timer within one second. The random
+    # suffix cannot tell which version is newer. Never publish out of order.
+    if stamp == previous_stamp:
+        time.sleep(1)
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    host.need(previous_stamp is None or stamp > previous_stamp)
     name = stamp + '-' + os.urandom(16).hex() + '.santa'
     transfer(account, name, archive)
     host.need(transfer(account, name) == archive)

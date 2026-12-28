@@ -63,7 +63,7 @@ class Storage(unittest.TestCase):
             self.assertEqual(len(objects), 1)
             self.settings['batch_size'] += 1
             second = store.backup(*args)
-            self.assertNotEqual(first['name'], second['name'])
+            self.assertLess(first['name'][:16], second['name'][:16])
             self.assertEqual(len(objects), 2)
             saved = (folder / 'last.json').read_bytes()
             with patch.object(store, 'transfer', side_effect=store.urllib.error.HTTPError(
@@ -190,4 +190,19 @@ class Storage(unittest.TestCase):
                     self.assertEqual((root/folder/'recovery.key').read_bytes(), self.key)
                     self.assertEqual(json.loads((root/folder/'export.mobileconfig.intent.json').read_bytes()), intent)
                     self.assertEqual((root/('timer-'+folder+'.timer')).read_text(), setup.TIMER)
-                    self.assertEqual(len(archives), 1)
+                    self.assertEqual(len(archives), 2 if name else 1)
+                    if not name:
+                        def backup(key):
+                            return control.handoff(intent, 'testaccount', 'backup-now', key, 'user')
+
+                        with self.assertRaises(ValueError):
+                            backup(os.urandom(32))
+                        self.assertEqual(backup(self.key)['action'], 'unchanged')
+                        self.assertEqual(len(archives), 1)
+                        self.data['settings']['batch_size'] = 75
+                        result = backup(self.key)
+                        self.assertEqual(result['action'], 'backed-up')
+                        self.assertEqual(result['bytes'], len(archives[result['name']]))
+                        self.assertEqual(len(archives), 2)
+                        with self.assertRaises(ValueError):
+                            control.handoff(intent, 'otherstore', 'backup-now', self.key, 'user')

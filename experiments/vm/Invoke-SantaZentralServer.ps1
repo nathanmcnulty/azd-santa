@@ -17,6 +17,7 @@ requires -ExpectedVmInstanceId and offers renewal only in the final third.
 Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
 Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
 and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
+Backup checks the current policy against storage using the Status inputs.
 StartSync, CheckSync and StopSync use the Status inputs and -SourceCidr.
 StartSync enables device HTTPS until explicitly stopped. It excludes admin pages.
 Enroll also requires -Serial and -HardwareUuid. Keep export.mobileconfig and
@@ -27,7 +28,7 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
+    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
     [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
@@ -296,6 +297,26 @@ $username = "entra-$($binding.TenantId)-$OperatorObjectId"
 $pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'
 $options = @{ DeploymentBindingPath=$path; Account=$Account; OperatorUsername=$username
     OperatorEmail="$username@example.invalid"; PrivateOutputPath=(Join-Path $directory.FullName 'export.mobileconfig') }
+if ($Action -eq 'Backup') {
+    $saved = & $vm {
+        param($name)
+        Invoke-PrivateAzd @('env','get-values','--environment',$name,'--output','json','--no-prompt') -Json -SingleDocument
+    } $EnvironmentName
+    if ($saved['SANTA_POLICY_BACKUP'] -cne 'true' -or !$saved['SANTA_POLICY_FILE'] -or !$saved['SANTA_POLICY_SELECTION']) {
+        throw 'This deployment has no policy backup configuration.'
+    }
+    $intent = Get-Item -LiteralPath ($options.PrivateOutputPath + '.intent.json') -Force
+    if ($intent.LinkTarget -or $intent.Length -gt 16384) { throw 'Invalid enrollment intent.' }
+    $raw = Get-Content -LiteralPath $intent.FullName -Raw
+    $enrollment = $raw | ConvertFrom-Json -AsHashtable
+    if ($enrollment.binding.VmInstanceId -cne $binding.VmInstanceId -or $enrollment.request.operator_username -cne $username -or
+        $enrollment.request.origin -cne $binding.Origin) { throw 'Enrollment differs.' }
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,'Verify the recovery key and save any policy changes to the selected store')) { return }
+    $report = $raw | & python3 -I -B $controller backup $saved['SANTA_POLICY_FILE'] $Account $saved['SANTA_POLICY_SELECTION'] $EnvironmentName $binding.SubscriptionId $binding.TenantId
+    if ($LASTEXITCODE -or !$report) { throw 'Backup unconfirmed. Keep the VM and check the recovery file and backup job.' }
+    $report | ConvertFrom-Json
+    return
+}
 if ($Action -in 'StartSync','CheckSync','StopSync','MaintainSync') {
     if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
     $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain'}[$Action]

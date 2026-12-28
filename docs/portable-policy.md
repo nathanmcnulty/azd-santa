@@ -24,7 +24,21 @@ Keep that file in your organization's secure recovery storage. It holds the
 key and storage location. Anyone with the file and backup data can read and
 modify the policy. Losing the file and the VM makes the backups unusable.
 
-For a replacement, verify the backup, stop sync, then use Stop and Retire.
+**Before a planned replacement**, finish policy edits and run this on the
+controller while the original VM is running.
+
+```powershell
+$copy = & $server @lab @device -Action Backup
+$copy
+```
+
+This checks the separate recovery file against the VM and reads the encrypted
+copy back from storage. Both `backed-up` and `unchanged` return a verified
+archive name and byte count. Keep the name for restore. If the check fails,
+keep the VM. If the hourly job is busy, wait for it to finish and run Backup
+again. The command leaves the VM running and makes no Intune changes.
+
+After verification stop device sync, then use Stop and Retire.
 Retire checks the recovery file and disconnects the old subnet from the
 matching policy store before deleting the VM group. Keep the policy group
 and use a new lab name. Recover the file with owner-only permissions (0600).
@@ -35,7 +49,8 @@ Use the same setup account for Azure CLI and delegated registration.
 ```
 
 Continue with sign-in and `Enroll`. The replacement selects the newest archive
-by its UTC filename, or add `-Snapshot` with an exact archive name to `Up`.
+by its UTC filename. For a planned move, add `-Snapshot $copy.name` to
+`Up` to use the exact copy you verified.
 The restore runs **before connecting Intune**. If setup stops, leave the Mac
 disconnected and inspect the server. Never repeat enrollment after an
 uncertain result.

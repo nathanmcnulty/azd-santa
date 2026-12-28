@@ -87,11 +87,27 @@ def activate():
 def run(payload):
     intent, account, name = payload['intent'], payload['account'], payload['name']
     host.need(os.geteuid() == 0 and re.fullmatch('[a-z0-9]{3,24}', account)
-              and (name in (None, 'latest') or store.NAME.fullmatch(name)))
+              and (name in (None, 'latest', 'backup-now') or store.NAME.fullmatch(name)))
     command.attest(intent)
     context = label(intent, account, name)
     if payload['action'] == 'recipient':
         return recipient(context)
+    if name == 'backup-now':
+        import fcntl
+        import hmac
+        host.need(payload['action'] == 'backup')
+        key = receive(payload, context)
+        # Share the scheduled job's lock. Verify the external recovery file
+        # against the guest before reading policy or writing to Blob storage.
+        fd = os.open(command.pilot.private_directory(ROOT), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            host.need(hmac.compare_digest(key, command.read(ROOT / 'recovery.key', 32))
+                      and command.read(ROOT / 'account', 64) == account.encode()
+                      and host.loads(command.read(ROOT / 'export.mobileconfig.intent.json', 16384)) == intent)
+            return store.backup(intent, key, account, ROOT)
+        finally:
+            os.close(fd)
     host.need(payload['action'] == 'install')
     key = receive(payload, context)
     # Never replace an existing installation or timer.

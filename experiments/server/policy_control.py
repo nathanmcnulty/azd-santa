@@ -95,9 +95,15 @@ def handoff(intent, account, name, key, operator):
     host.need(isinstance(public, rsa.RSAPublicKey) and public.key_size == 3072 and public.public_numbers().e == 65537)
     sealed = public.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),
                                              algorithm=hashes.SHA256(), label=context))
-    result = send(dict(payload, action='install', kid=host.sha(raw),
+    action = 'backup' if name == 'backup-now' else 'install'
+    result = send(dict(payload, action=action, kid=host.sha(raw),
                        sealed=base64.b64encode(sealed).decode()), operator)
-    host.need(result['timer'] == 'hourly' and store.NAME.fullmatch(result['name']))
+    host.need(store.NAME.fullmatch(result['name']))
+    if action == 'backup':
+        host.need(result['action'] in ('backed-up', 'unchanged') and type(result['bytes']) is int
+                  and 0 < result['bytes'] <= store.MAX_FILE)
+        return dict(action=result['action'], name=result['name'], bytes=result['bytes'])
+    host.need(result['timer'] == 'hourly')
     if name:
         host.need(result['action'] == 'restored' and (name == 'latest' or result['name'] == name))
     else:
@@ -185,10 +191,11 @@ def main():
     if mode == 'provision':
         print(provision(b, operator, path, restore))
     else:
-        host.need(mode == 'enroll' and value['context_sha256'] == host.sha(command.pilot.canonical(value['request'])))
+        host.need(mode in ('enroll', 'backup') and value['context_sha256'] == host.sha(command.pilot.canonical(value['request'])))
         record = load_recovery(path, subscription, tenant)
         host.need(restore or record['source'] == environment)
-        print(json.dumps(handoff(value, record['account'], selector if restore else None,
+        name = 'backup-now' if mode == 'backup' else (selector if restore else None)
+        print(json.dumps(handoff(value, record['account'], name,
                                  base64.b64decode(record['key'], validate=True), operator)))
 
 
