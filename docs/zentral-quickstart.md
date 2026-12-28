@@ -141,6 +141,18 @@ again. During the window run `santactl sync` on the Mac. After closure, run
 postflight matching the Mac’s successful sync time. Confirm Monitor mode and
 the active extension on the Mac. No rule publication is needed for this check.
 
+### Pause and resume
+
+For a break during the same pilot, finish the HTTPS window and run
+`& $server @lab -Action Stop`. Keep the nested environment and the private
+folder. Later run `& $server @lab -Action Resume` to start the same deallocated
+VM and reset its shutdown schedule to two hours ahead. Check for `running`.
+Resume does not open access, repeat enrollment or extend the one-day Entra
+credential. Use Open again to sign in and verify the service.
+
+For a retained lab, [check certificate expiry and renew when due](https-edge.md#certificate-maintenance).
+A disposable pilot usually finishes before renewal is needed.
+
 ## 5. Return to standalone Monitor mode
 
 If you separately tested a rule, remove it on the server and sync the Mac

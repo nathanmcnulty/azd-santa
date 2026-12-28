@@ -5,10 +5,13 @@ Manage one disposable Entra-only Zentral lab in West US 2.
 .DESCRIPTION
 Up combines Install and Certificate. Add -RegisterOperator with -TenantId,
 -OperatorObjectId and -ExpectedAccount for delegated single-user Entra setup.
-Stop deallocates the selected VM. Retire deletes the verified disposable group.
+Stop deallocates the selected VM. Resume starts that same deallocated VM
+with auto-shutdown. Retire deletes the verified disposable group.
 Plan (offline), Up and Install require -SubscriptionId. Register the Web callback
 and prepare ~/.config/azd-santa/<environment>.entra before a fresh Install.
 Certificate checks readiness and issues only into empty ACME storage.
+CertificateStatus checks stored TLS state without opening ingress. Maintain
+requires -ExpectedVmInstanceId and offers renewal only in the final third.
 Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
 Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
 and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
@@ -20,9 +23,9 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','Install','Stop','Retire','Certificate','Open','Enroll','Status')][string]$Action = 'Plan',
+    [ValidateSet('Plan','Up','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status')][string]$Action = 'Plan',
     [switch]$RegisterOperator, [guid]$TenantId, [string]$ExpectedAccount,
-    [guid]$SubscriptionId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
+    [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -122,16 +125,66 @@ if ($Action -eq 'Retire') {
     & "$PSScriptRoot/Remove-SantaVmLab.ps1" @retire
     return
 }
-if ($Action -eq 'Stop') {
-    if (!$PSCmdlet.ShouldProcess("$($binding.VmId) ($($binding.VmInstanceId))",'Deallocate the lab VM')) { return }
+if ($Action -in 'Resume','Stop') {
+    $operation = if ($Action -eq 'Resume') { 'Set auto-shutdown two hours ahead and start the billable VM' } else { 'Deallocate the lab VM' }
+    if (!$PSCmdlet.ShouldProcess("$($binding.VmId) ($($binding.VmInstanceId))",$operation)) { return }
     & $vm {
+        param($approved,$task)
+        function Confirm-SelectedVm {
+            $current = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $approved.SubscriptionId -EnvironmentName $approved.EnvironmentName `
+                -StrictIdentity -ExpectedTenantId $approved.TenantId
+            Assert-PrivateStatusBinding $approved $current
+        }
+        if ($task -eq 'Stop') {
+            Confirm-SelectedVm
+            $null = Invoke-PrivateAzure @('vm','deallocate','--ids',$approved.VmId)
+            return Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
+        }
+        $pending = Join-Path (Get-PrivateEnvironmentDirectory $approved.EnvironmentName) 'https-window.pending'
+        if ([IO.Path]::Exists($pending)) { throw "Reconcile $pending before starting the VM." }
+        $before = Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
+        if ($before.Check -cne 'verified' -or $before.SavedEvidence -cne 'matching-local-receipt-and-binding' -or
+            $before.PowerState -cne 'deallocated') { throw 'Resume requires the verified deallocated installation.' }
+        Confirm-SelectedVm
+        $shutdown = [DateTimeOffset]::UtcNow.AddHours(2).ToString('HHmm')
+        $null = Invoke-PrivateAzure @('vm','auto-shutdown','--subscription',$approved.SubscriptionId,
+            '--resource-group',$approved.ResourceGroup,'--name',$approved.VmName,'--time',$shutdown)
+        Confirm-SelectedVm
+        $null = Invoke-PrivateAzure @('vm','start','--ids',$approved.VmId)
+        $after = Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
+        Confirm-SelectedVm
+        if ($after.Check -cne 'verified' -or $after.SavedEvidence -cne 'matching-local-receipt-and-binding' -or
+            $after.PowerState -cne 'running') { throw 'Start submitted. Inspect VM status before taking further action.' }
+        $after
+    } $binding $Action
+    return
+}
+if ($Action -in 'CertificateStatus','Maintain') {
+    if ($Action -eq 'Maintain' -and (!$ExpectedVmInstanceId -or $ExpectedVmInstanceId -eq [guid]::Empty -or
+        $binding.VmInstanceId -ne "$ExpectedVmInstanceId")) { throw 'Use the expected VM instance ID from CertificateStatus.' }
+    $operation = 'Inspect the stored certificate via guest Run Command'
+    if ($Action -eq 'Maintain') { $operation += ' and temporarily open public TCP443 for held-only renewal if due' }
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
+    $options = @{EnvironmentName=$EnvironmentName; ApprovedBinding=$binding; CertificateStatus=$true}
+    $before = & $vm { param($opts) Get-PrivateVmHeldHttpsReadiness @opts } $options
+    if ($Action -eq 'CertificateStatus' -or !$before.RenewalDue) { return $before }
+
+    $trial = & $vm {
         param($approved)
-        $target = Get-SantaPrivateVmDeploymentTarget -SubscriptionId $approved.SubscriptionId -EnvironmentName $approved.EnvironmentName `
-            -StrictIdentity -ExpectedTenantId $approved.TenantId
-        Assert-PrivateStatusBinding $approved $target
-        $null = Invoke-PrivateAzure @('vm','deallocate','--ids',$target.VmId)
-        Get-PrivateVmStatus -EnvironmentName $approved.EnvironmentName
+        Invoke-PrivateVmHeldCertificateTrial -EnvironmentName $approved.EnvironmentName -ApprovedBinding $approved -Mode Renew -Confirm:$false
     } $binding
+    $after = & $vm { param($opts) Get-PrivateVmHeldHttpsReadiness @opts } $options
+    $observed = $trial.Certificate
+    if ($observed.previous_certificate.certificate_sha256 -cne $before.Fingerprint -or
+        $observed.http_status -ne 503 -or $observed.certificate_sha256 -cne $after.Fingerprint -or
+        $observed.certificate_expires_utc.ToUniversalTime() -ne $after.ExpiresUtc -or
+        $observed.renewal_observed -isnot [bool] -or
+        $observed.renewal_observed -ne ($before.Fingerprint -cne $after.Fingerprint) -or
+        ($observed.renewal_observed -and $after.ExpiresUtc -le $before.ExpiresUtc)) {
+        throw "Certificate readback mismatch. Inspect $($trial.AttemptDirectory)."
+    }
+    if (!$observed.renewal_observed) { Write-Warning 'Caddy retained the current certificate. Check its expiry before the next run.' }
+    $after | Add-Member -NotePropertyName RenewalObserved -NotePropertyValue $observed.renewal_observed -PassThru
     return
 }
 if ($Action -in 'Certificate','Open') {
