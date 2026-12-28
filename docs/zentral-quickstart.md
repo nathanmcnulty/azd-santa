@@ -17,38 +17,70 @@ Get approval for the lab, Entra app, network access and profile change. Keep
 credentials off the command line and disable transcripts. Replace the examples
 below with your own values.
 
-## 1. Get the sign-in address before creating anything
+## 1. Choose one operator and preview the lab
+
+Use a fresh lab name. Enter the **user object ID** of the person signing in to
+Zentral. Granting consent as a different administrator does not give that
+administrator the operator role.
 
 ```powershell
 $server = './experiments/vm/Invoke-SantaZentralServer.ps1'
 $pilot = './scripts/Invoke-SantaZentralPilot.ps1'
 $lab = @{ EnvironmentName = 'school-lab01' }
 $subscription = Read-Host 'Azure subscription ID'
+$operator = Read-Host 'Entra operator user object ID'
 $plan = & $server @lab -SubscriptionId $subscription
 $plan
 ```
 
-Register the **CallbackUri** exactly as printed for a single-tenant Web app.
-Require assignment and give **Santa.Operator** to one user. Sign in as that
-user, even if a different administrator grants consent. Save the
-[four private settings](operator-mfa.md#entra-operator-onboarding) in
-`~/.config/azd-santa/school-lab01.entra` using your lab name and mode 0600.
-This disposable path assumes Entra-only access. If access is lost, retire
-the lab. [Local recovery](../experiments/vm/README.md#optional-entra-sign-in-on-a-fresh-vm)
-requires setup before first sign-in.
+## 2. Set up the server and sign in
 
-## 2. Install and sign in
+Choose **one** setup path. Both run the nested `azd up` and offer to obtain
+a trusted certificate. Certificate validation temporarily exposes port 443
+with the application held offline. Confirm the printed address.
+
+**Automatic registration** requires an authorized setup administrator. Use
+a dedicated process with the three delegated Graph permissions below only
+if your organization approves them. They are powerful directory permissions
+for setup and removal. The new app gets only [single-user consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-consent-single-user)
+for `openid profile`. The Graph sign-in itself may require consent.
 
 ```powershell
-& $server @lab -Action Install -SubscriptionId $subscription
-& $server @lab -Action Certificate
+$identity = @{
+    SubscriptionId = $subscription
+    OperatorObjectId = $operator
+    TenantId = Read-Host 'Entra tenant ID for the Azure subscription'
+    ExpectedAccount = Read-Host 'Setup administrator UPN'
+}
+$setupScopes = 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All'
+Connect-MgGraph -TenantId $identity.TenantId -ContextScope Process -Scopes $setupScopes
+Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30
+& $server @lab @identity -Action Up -RegisterOperator
+Disconnect-MgGraph
+```
+
+This creates a new single-tenant Web app with the exact callback, requires
+assignment, assigns `Santa.Operator`, verifies consent and saves a one-day
+credential privately under `~/.config/azd-santa/`. Keep the files for removal.
+The directory must be owner-only (0700). If setup stops, see recovery below.
+
+**Manual alternative** for teams without those setup permissions. Register
+the printed `CallbackUri`, require assignment, give the user `Santa.Operator`
+and save the [four settings](operator-mfa.md#entra-operator-onboarding)
+in `~/.config/azd-santa/school-lab01.entra` with your lab name and mode 0600.
+Run `& $server @lab -Action Up -SubscriptionId $subscription` instead.
+
+**Sign in** as the assigned operator. This VM uses direct Entra OIDC.
+Preconsent leaves interactive authentication and MFA in place. If Entra-only
+access is lost, retire the lab. [Local recovery](../experiments/vm/README.md#optional-entra-sign-in-on-a-fresh-vm)
+requires setup before first sign-in.
+
+```powershell
 $source = Read-Host 'Approved public IPv4 followed by /32'
 & $server @lab -Action Open -SourceCidr $source
 ```
 
-Run each step only after the previous one succeeds. Install runs the nested
-VM template. Certificate temporarily opens port 443 for certificate validation
-with the app held offline. Open permits the app only from the selected address.
+Open permits the app only from the selected address.
 Everyone behind that NAT can reach the sign-in page.
 
 Wait for the opening notice. Keep the command running and visit
@@ -70,7 +102,7 @@ chmod 700 $folder
 $device = @{
     PrivateDirectory = $folder
     Account = Read-Host 'Azure CLI account UPN'
-    OperatorObjectId = Read-Host 'Assigned Entra user object ID'
+    OperatorObjectId = $operator
 }
 & $server @lab @device -Action Enroll -Serial (Read-Host 'Serial') -HardwareUuid (Read-Host 'Hardware UUID')
 ```
@@ -93,16 +125,15 @@ $mac = @{
     PrivateDirectory = $folder
 }
 # $mac.EnvironmentName = 'my-intune-environment'
-& $pilot @mac -Action Prepare -ExpectedSyncOrigin $plan.Origin
 
 Connect-MgGraph -TenantId $mac.TenantId -ContextScope Process -Scopes DeviceManagementConfiguration.ReadWrite.All,Group.Read.All,Device.Read.All
 Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30
-$preview = & $pilot @mac -Action Inspect
-$preview.target
-& $pilot @mac -Action Apply -ExpectedSyncOrigin $plan.Origin -ExpectedCurrentProfileSha256 $preview.currentProfileSha256
+& $pilot @mac -Action Connect -ExpectedSyncOrigin $plan.Origin
 ```
 
-Apply updates the existing configuration only. If the Mac still shows sync
+Connect inspects the existing configuration, prepares or reuses the reviewed
+profile and applies it only to an unsynced baseline. Use `-WhatIf` for a
+read-only target preview. If the Mac still shows sync
 disabled, check its status in Company Portal. When `santactl status` shows
 the expected server, run `& $server @lab -Action Open -SourceCidr $source`
 again. During the window run `santactl sync` on the Mac. After closure, run
@@ -120,10 +151,41 @@ before disconnecting. Verify the Mac is back to its original rules.
 ```
 
 Wait for `santactl status` to show Monitor and sync disabled. Verify the
-extension and original rules. [Retire the VM and its resources](../experiments/vm/README.md#cost-and-stop-controls),
-revoke the temporary credential, remove the disposable enterprise app and
-registration, and securely remove the private export and settings.
+extension and original rules. Confirm nothing else depends on the server.
+Stop deallocates the VM. Check for `PowerState = deallocated` before Retire,
+which [deletes the lab group, disk and public IP](../experiments/vm/README.md#cost-and-stop-controls).
 
-**If a command stops**, preserve the directory. Use `& $pilot @mac -Action Observe`
-after an uncertain Apply or Restore. It checks Intune only. Never repeat an
-uncertain write. For enrollment, [inspect the saved attempt](pilot-enrollment-transport.md).
+```powershell
+& $server @lab -Action Stop
+& $server @lab -Action Retire
+```
+
+For automatic registration, reconnect as the same setup administrator.
+Removal checks the saved IDs, callback, operator, grant and credential before
+revoking access, deleting the two app objects and removing the generated files.
+
+```powershell
+Disconnect-MgGraph
+Connect-MgGraph -TenantId $identity.TenantId -ContextScope Process -Scopes $setupScopes
+Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30
+./experiments/vm/Invoke-SantaZentralIdentity.ps1 @lab @identity -Action Remove
+Disconnect-MgGraph
+```
+
+For manual registration revoke the temporary credential and remove the
+disposable enterprise app and registration yourself. Verify removal and
+securely remove the private export and any remaining private settings.
+
+## If a step stops
+
+Never repeat an uncertain write. Preserve the private files. For interrupted
+registration, use the role ID in `<lab>.entra.json` to identify the exact
+`azd-santa-<role ID>` tag in Entra. If setup or deletion was partial, inspect
+and retire only the matching lab objects manually. Check the
+[VM status](../experiments/vm/README.md#cost-and-stop-controls) before
+proceeding. After a successful install, use `-Action Certificate` separately
+if issuance has not started. For uncertain network changes use the
+[network recovery steps](https-edge.md#restricted-one-mac-application-window).
+For enrollment [inspect the saved attempt](pilot-enrollment-transport.md).
+After an uncertain Connect or Restore, run `& $pilot @mac -Action Observe`.
+This checks Intune only.

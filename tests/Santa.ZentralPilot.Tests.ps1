@@ -17,7 +17,7 @@ Describe 'Zentral pilot orchestration' {
             $params, '$calls.Add($PSBoundParameters)' | Set-Content "$scripts/$name.ps1"
         }
         Add-Content "$scripts/Get-SantaProviderProfilePlan.ps1" '''{"state":"draft","extra":"omit"}'''
-        Add-Content "$scripts/Invoke-SantaIntuneSyncProfile.ps1" '[pscustomobject]@{currentProfileSha256="a"*64}'
+        Add-Content "$scripts/Invoke-SantaIntuneSyncProfile.ps1" '[pscustomobject]@{target=@{groupName="pilot"};currentProfileSha256="a"*64}'
         $direct = New-Item -ItemType Directory "$root/.azure/azd-santa" -Force
         $privatePath = (New-Item -ItemType Directory "$TestDrive/private").FullName
         if (-not $IsWindows) { [IO.File]::SetUnixFileMode($privatePath, [IO.UnixFileMode]448) }
@@ -50,6 +50,19 @@ Describe 'Zentral pilot orchestration' {
         $calls[1].ExpectedCurrentProfileSha256 | Should -Be ('a'*64)
         $calls[1].ExpectedSyncOrigin | Should -Be $origin
         $calls[1].CheckpointPath | Should -Be (Join-Path $privatePath 'change.json')
+    }
+    It 'connects after inspecting and uses the observed source hash exactly once' {
+        & $pilot @common -Action Connect -ExpectedSyncOrigin $origin -WhatIf
+        $calls.Count | Should -Be 1
+        $calls[0].Action | Should -Be Inspect
+        $calls.Clear()
+        $null = & $pilot @common -Action Connect -ExpectedSyncOrigin $origin
+        $calls.Count | Should -Be 3
+        $calls[0].Action | Should -Be Inspect
+        $calls[1].PrepareZentralReview | Should -BeTrue
+        $calls[2].Action | Should -Be Apply
+        $calls[2].RequireUnsynced | Should -BeTrue
+        $calls[2].ExpectedCurrentProfileSha256 | Should -BeExactly ('a'*64)
     }
     It 'prepares only offline from the named environment and limits output' {
         $envDir = New-Item -ItemType Directory "$root/.azure/lab" -Force

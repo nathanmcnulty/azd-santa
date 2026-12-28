@@ -1,0 +1,106 @@
+#Requires -Version 7.6
+Describe 'Disposable Entra registration' -Skip:$IsWindows {
+    BeforeAll {
+        $vm = "$PSScriptRoot/../experiments/vm"
+        Copy-Item "$vm/Invoke-SantaZentralServer.ps1" $TestDrive
+        $command = "$TestDrive/Invoke-SantaZentralIdentity.ps1"
+        # Keep all configuration (including the synthetic credential) inside TestDrive.
+        (Get-Content "$vm/Invoke-SantaZentralIdentity.ps1" -Raw).Replace('$HOME','$TestDrive') | Set-Content $command
+        function Get-MgContext {
+            @{Account=$argsForSetup.ExpectedAccount; TenantId=$directoryTenant; AuthType='Delegated'; Environment='Global'
+              Scopes=@('Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All')}
+        }
+        function Get-MgRequestContext { @{MaxRetry=$retries;ClientTimeout=[TimeSpan]::FromSeconds(30)} }
+        function Invoke-MgGraphRequest($Method,$Uri,$Body) {
+            $log.Add("$Method $Uri")
+            if ($Method -eq 'DELETE' -or $Uri.EndsWith('/removePassword')) { return }
+            if ($Method -eq 'GET') {
+                if ($Uri.StartsWith("/v1.0/servicePrincipals(appId=")) {
+                    return @{id=$resourceId;appId='00000003-0000-0000-c000-000000000000'
+                        oauth2PermissionScopes=@('openid','profile','User.Read' | ForEach-Object {
+                            @{value=$_;isEnabled=$true;id=[guid]::NewGuid().ToString()}
+                        })}
+                }
+                if ($Uri.EndsWith('/appRoleAssignedTo')) {
+                    return [pscustomobject]@{value=@($objects.Values | Where-Object { $_.ContainsKey('principalType') })}
+                }
+                if (!$objects.ContainsKey($Uri)) { throw 'Unexpected read' }
+                return $objects[$Uri]
+            }
+            $data = $Body | ConvertFrom-Json -AsHashtable
+            if ($Uri.EndsWith('/addPassword')) {
+                $key = [guid]::NewGuid().ToString()
+                $objects[$Uri.Replace('/addPassword','')].passwordCredentials=@(@{keyId=$key})
+                return @{keyId=$key;secretText='fake-private-test'}
+            }
+            if ($Uri -eq '/v1.0/applications') { $data.appId = [guid]::NewGuid().ToString() }
+            if ($Uri.EndsWith('/appRoleAssignments')) { $data.principalType='User' }
+            if ($Uri.EndsWith('/oauth2PermissionGrants') -and $badConsent) { $data.consentType='AllPrincipals' }
+            $data.id = [guid]::NewGuid().ToString()
+            $objects["$Uri/$($data.id)"] = $data
+            $data
+        }
+    }
+    BeforeEach {
+        $objects = @{}
+        $log = [Collections.Generic.List[string]]::new()
+        $directoryTenant = [guid]::NewGuid().ToString()
+        $resourceId = [guid]::NewGuid().ToString()
+        $retries = 0
+        $badConsent = $false
+        $argsForSetup = @{EnvironmentName='school01';SubscriptionId=[guid]::NewGuid();TenantId=$directoryTenant
+            OperatorObjectId=[guid]::NewGuid();ExpectedAccount='setup@example.invalid';Confirm=$false}
+        $file = "$TestDrive/.config/azd-santa/school01.entra"
+    }
+    It 'limits consent to the assigned operator, writes privately and removes the matching app' {
+        $created = & $command @argsForSetup -Action Register
+        $created.Consent | Should -BeExactly Principal
+        ($created | ConvertTo-Json) | Should -Not -Match 'fake-private'
+        $app = $objects[$log[1].Substring(5) + '/' + (Get-Content "$file.json.complete" -Raw|ConvertFrom-Json).application]
+        $app.signInAudience | Should -Be AzureADMyOrg
+        $app.web.redirectUris | Should -Be @($created.CallbackUri)
+        $app.requiredResourceAccess[0].resourceAccess.Count | Should -Be 2
+        $log[3] | Should -BeExactly "POST /v1.0/users/$($argsForSetup.OperatorObjectId)/appRoleAssignments"
+        $grant = $objects.Values | Where-Object { $_.ContainsKey('consentType') }
+        $grant.scope | Should -BeExactly 'openid profile'
+        $grant.principalId | Should -Be "$($argsForSetup.OperatorObjectId)"
+        $grant.resourceId | Should -Be $resourceId
+        [int][IO.File]::GetUnixFileMode($file) | Should -Be 384
+        (Get-Content $file).Count | Should -Be 4
+        { & $command @argsForSetup -Action Register } | Should -Throw '*exist*'
+        & $command @argsForSetup -Action Remove
+        Test-Path $file | Should -BeFalse
+        $log[-4] | Should -Match '/removePassword$'
+        $log[-3] | Should -Match '^DELETE /v1.0/oauth2PermissionGrants/'
+        $log[-2] | Should -Match '^DELETE /v1.0/servicePrincipals/'
+        $log[-1] | Should -Match '^DELETE /v1.0/applications/'
+    }
+    It 'makes no requests under WhatIf or for mismatched or retrying sessions' {
+        & $command @argsForSetup -Action Register -WhatIf
+        & $command @argsForSetup -Action Remove -WhatIf
+        $retries=3
+        { & $command @argsForSetup -Action Register } | Should -Throw '*Graph tenant*'
+        $retries=0
+        $directoryTenant=[guid]::NewGuid().ToString()
+        { & $command @argsForSetup -Action Register } | Should -Throw '*Graph tenant*'
+        $log.Count | Should -Be 0
+    }
+    It 'does not create a credential or retry after a mismatched grant response' {
+        $argsForSetup.EnvironmentName='failed'
+        $file = "$TestDrive/.config/azd-santa/failed.entra"
+        $badConsent=$true
+        { & $command @argsForSetup -Action Register } | Should -Throw '*operator consent*'
+        { & $command @argsForSetup -Action Register } | Should -Throw '*exist*'
+        $log[-1] | Should -Be 'POST /v1.0/oauth2PermissionGrants'
+        Test-Path $file | Should -BeFalse
+    }
+    It 'rejects changed registration before revoking or deleting anything' {
+        $null = & $command @argsForSetup -Action Register
+        $app = $objects.Values | Where-Object { $_.ContainsKey('web') }
+        $app.web.redirectUris=@('https://other.example/')
+        $log.Clear()
+        { & $command @argsForSetup -Action Remove } | Should -Throw '*drifted*'
+        @($log | Where-Object { $_ -notlike 'GET *' }).Count | Should -Be 0
+        Test-Path $file | Should -BeTrue
+    }
+}

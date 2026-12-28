@@ -1,7 +1,7 @@
 #Requires -Version 7.6
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
-    [ValidateSet('Inspect','Prepare','Apply','Observe','Restore')][string] $Action = 'Inspect',
+    [ValidateSet('Inspect','Connect','Prepare','Apply','Observe','Restore')][string] $Action = 'Inspect',
     [Parameter(Mandatory)][guid] $TenantId,
     [Parameter(Mandatory)][ValidatePattern('\A[^@\s]+@[^@\s]+\z')][string] $ExpectedAccount,
     [Parameter(Mandatory)][ValidateNotNullOrWhiteSpace()][string] $ExpectedDeviceName,
@@ -12,8 +12,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if ($Action -in 'Prepare','Apply' -and [string]::IsNullOrWhiteSpace($ExpectedSyncOrigin)) {
-    throw 'Prepare and Apply require -ExpectedSyncOrigin.'
+if ($Action -in 'Prepare','Apply','Connect' -and [string]::IsNullOrWhiteSpace($ExpectedSyncOrigin)) {
+    throw 'Prepare, Connect and Apply require -ExpectedSyncOrigin.'
 }
 if ($Action -eq 'Apply' -and $ExpectedCurrentProfileSha256 -cnotmatch '\A[a-f0-9]{64}\z') {
     throw 'Supply -ExpectedCurrentProfileSha256 from Inspect.'
@@ -29,6 +29,21 @@ for ($dir = [IO.DirectoryInfo]::new($PrivateDirectory); $dir; $dir = $dir.Parent
         (Test-Path -LiteralPath (Join-Path $dir.FullName '.git'))) {
         throw 'Use a directory outside Git without symbolic links.'
     }
+}
+
+if ($Action -eq 'Connect') {
+    $common = @{TenantId=$TenantId; ExpectedAccount=$ExpectedAccount; ExpectedDeviceName=$ExpectedDeviceName
+        PrivateDirectory=$PrivateDirectory}
+    if ($PSBoundParameters.ContainsKey('EnvironmentName')) { $common.EnvironmentName=$EnvironmentName }
+    $preview = & $PSCommandPath @common -Action Inspect
+    $destination = "$ExpectedDeviceName in $TenantId via group $($preview.target.groupName) to $ExpectedSyncOrigin"
+    if (!$PSCmdlet.ShouldProcess($destination,'Prepare and apply one reversible Santa Monitor profile')) { return }
+    if (![IO.Path]::Exists((Join-Path $PrivateDirectory 'qualification.json'))) {
+        $null = & $PSCommandPath @common -Action Prepare -ExpectedSyncOrigin $ExpectedSyncOrigin -Confirm:$false
+    }
+    & $PSCommandPath @common -Action Apply -ExpectedSyncOrigin $ExpectedSyncOrigin `
+        -ExpectedCurrentProfileSha256 $preview.currentProfileSha256 -Confirm:$false
+    return
 }
 
 function Read-PilotFile($Path, $Schema) {

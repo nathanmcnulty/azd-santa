@@ -9,11 +9,14 @@ Describe 'Temporary Zentral server orchestration' {
         $install = @{EnvironmentName='lab01'; SubscriptionId=$sub; Action='Install'; Confirm=$false}
         # Isolate every executable dependency, including private module functions.
         @'
+function python3 { $script:LASTEXITCODE=0 }
 function Invoke-PrivateEntraSeal($name) {
     "preflight $name"
     if ($name -eq 'bad') { throw 'preflight failed' }
 }
 function Invoke-PrivateAzure($Arguments,[switch]$SingleDocument) {
+    if ($Arguments[0] -eq 'account') { return @{tenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';id=$Arguments[-1];state='Enabled'} }
+    if ($Arguments[1] -eq 'deallocate') { return }
     if ($Arguments -join ' ' -notlike 'group exists --subscription 12345678-1234-5678-abcd-012345678901 --name rg-azd-santa-vm-*') { throw 'wrong group lookup' }
     $Arguments[-1] -eq 'rg-azd-santa-vm-used'
 }
@@ -30,12 +33,19 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
 }
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
 function Read-PrivateVmStatusFile { '{}' }
-function ConvertFrom-PrivateVmStatusJson { @{EnvironmentName=$script:lab; VmInstanceId='abc'; TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Origin='https://lab.example'} }
+function Get-SantaPrivateVmDeploymentTarget { @{VmId='vm';VmInstanceId='abc'} }
+function Assert-PrivateStatusBinding($Binding,$Target) {
+    if ($Binding.VmInstanceId -ne $Target.VmInstanceId) { throw 'VM mismatch' }
+}
+function Get-PrivateVmStatus { 'deallocated' }
+function ConvertFrom-PrivateVmStatusJson {
+    $origin = if ($script:lab -eq 'school') { 'https://santa-1234567812345678-school-vm.westus2.cloudapp.azure.com' } else { 'https://lab.example' }
+    @{SubscriptionId='12345678-1234-5678-abcd-012345678901';VmId='vm';EnvironmentName=$script:lab; VmInstanceId='abc'; TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Origin=$origin} }
 function Assert-SantaPrivateDestination {}
 function Assert-SantaSetupBinding {}
 function Assert-PrivateProvisionedVmOutputs {}
 function Assert-TestApproval($binding) {
-    if ($binding.Origin -cne 'https://lab.example' -or $binding.VmInstanceId -cne 'abc') { throw 'Missing approval' }
+    if ($binding.Origin -cnotin 'https://lab.example','https://santa-1234567812345678-school-vm.westus2.cloudapp.azure.com' -or $binding.VmInstanceId -cne 'abc') { throw 'Missing approval' }
 }
 function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding) {
     Assert-TestApproval $ApprovedBinding
@@ -58,6 +68,28 @@ $PSBoundParameters
 '@ | Set-Content "$server/Invoke-SantaPilotEnrollment.ps1"
     }
 
+    It 'combines registration, installation and issuance for the approved subscription only' -Skip:$IsWindows {
+        @'
+param($Action,$OperatorObjectId,$TenantId,$ExpectedAccount,$EnvironmentName,$SubscriptionId,[switch]$Confirm)
+if ($Action -ne 'Register' -or $ExpectedAccount -ne 'setup@example.invalid') { throw 'Unexpected registration' }
+New-Item -ItemType File "$PSScriptRoot/registered" -ErrorAction Stop
+'@ | Set-Content "$vm/Invoke-SantaZentralIdentity.ps1"
+        $up = @{Action='Up';RegisterOperator=$true;TenantId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';ExpectedAccount='setup@example.invalid'
+            OperatorObjectId=$sub;SubscriptionId=$sub;EnvironmentName='school';Confirm=$false}
+        $null = & $command @up -WhatIf
+        { & $command @up -TenantId $sub } | Should -Throw '*tenant mismatch*'
+        Test-Path "$vm/registered" | Should -BeFalse
+        $output = & $command @up
+        Test-Path "$vm/registered" | Should -BeTrue
+        $output[-2] | Should -BeExactly 'up --environment school --no-prompt'
+        $output[-1] | Should -BeExactly 'school Issue'
+    }
+    It 'deallocates and retires using the saved instance' {
+        'param($TenantId,$SubscriptionId,$EnvironmentName,$VmInstanceId) "$EnvironmentName $VmInstanceId"' | Set-Content "$vm/Remove-SantaVmLab.ps1"
+        (& $command lab01 -Action Stop -Confirm:$false) | Should -Be deallocated
+        (& $command lab01 -Action Retire -Confirm:$false) | Should -Be 'lab01 abc'
+        { & $command localonly -Action Retire } | Should -Throw '*Entra HTTPS lab*'
+    }
     It 'plans offline by default' {
         $result = & $command lab01 -SubscriptionId $sub
         $result.Origin | Should -BeExactly 'https://santa-1234567812345678-lab01-vm.westus2.cloudapp.azure.com'
