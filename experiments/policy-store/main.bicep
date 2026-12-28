@@ -9,6 +9,10 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-11-01' existing = {
   scope: resourceGroup('rg-azd-santa-vm-${vmEnvironment}')
   name: 'vm-santa-lab'
 }
+resource subnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' existing = {
+  scope: resourceGroup('rg-azd-santa-vm-${vmEnvironment}')
+  name: 'vnet-santa-lab/host'
+}
 resource group 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: 'rg-azd-santa-policy-${sourceEnvironment}'
   location: location
@@ -21,7 +25,7 @@ module store './store.bicep' = {
     location: location
     sourceEnvironment: sourceEnvironment
     vmPrincipalId: vm.identity!.principalId!
-    subnetId: resourceId('rg-azd-santa-vm-${vmEnvironment}', 'Microsoft.Network/virtualNetworks/subnets', 'vnet-santa-lab', 'host')
+    subnetId: subnet.id
   }
 }
 

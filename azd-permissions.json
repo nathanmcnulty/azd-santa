@@ -126,7 +126,7 @@
         },
         {
           "path": "experiments/policy-store/main.bicep",
-          "sha256": "876fd492cb570b8f1ea4cd7247535c8b2cb617ffe2adbc264aab8ee174a91ae4"
+          "sha256": "cd481c853521499499d3f45a521f5b9564c7cd34dea7e87fb46e966bfdfe88d4"
         },
         {
           "path": "experiments/policy-store/store.bicep",
