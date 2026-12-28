@@ -48,6 +48,9 @@ a dedicated process with the three delegated Graph permissions below only
 if your organization approves them. They are powerful directory permissions
 for setup and removal. The new app gets only [single-user consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-consent-single-user)
 for `openid profile`. The Graph sign-in itself may require consent.
+Use the guided command below for preconsent. Running bare `azd up` skips
+registration. If the operator sees an unexpected consent prompt, leave
+organization-wide consent unchecked and verify the selected app and account.
 
 ```powershell
 $identity = @{
@@ -76,7 +79,8 @@ identity no Azure roles. Use this only on a dedicated VM where every process
 with access to Azure instance metadata can be trusted with the app identity.
 The installer must be able to create and attach that identity. Sign-in
 requires access from the web container to Azure instance metadata.
-Federation and the real browser callback still need a live trial.
+The [one-Mac trial](backend-status.md#one-mac-recovery-trial-december-28-2026)
+verified the browser callback with two successive VM identities.
 
 Add `-KeepRunning` separately to skip automatic VM shutdown. For a fresh
 server that also backs up policy, replace the Up line above with this one.

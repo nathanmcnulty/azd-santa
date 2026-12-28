@@ -12,7 +12,9 @@ enrollment credentials. Treat free-text fields and URLs as private.
 Follow the [one-Mac quickstart](zentral-quickstart.md) through automatic
 registration. Use **one** of these commands in place of the usual `Up` line.
 The guided command runs `azd up` for the nested VM. These options are
-experimental and have only been tested offline.
+experimental. A [one-Mac recovery trial](backend-status.md#one-mac-recovery-trial-december-28-2026)
+verified the storage, policy restore and rule delivery using separate setup
+steps. The combined automatic registration workflow has only offline coverage.
 
 For a new server, choose a file in an existing owner-only directory outside Git.
 
@@ -38,7 +40,11 @@ archive name and byte count. Keep the name for restore. If the check fails,
 keep the VM. If the hourly job is busy, wait for it to finish and run Backup
 again. The command leaves the VM running and makes no Intune changes.
 
-After verification stop device sync, then use Stop and Retire.
+After verifying the snapshot, remove any temporary test rule and confirm
+its removal on the Mac. Restore the original Intune configuration and verify
+that sync is disabled on the Mac. Remove the maintenance schedule, stop
+device sync on the server, then use Stop and Retire. A selected snapshot
+taken before rule removal will restore that rule on the replacement.
 Retire checks the recovery file and disconnects the old subnet from the
 matching policy store before deleting the VM group. Keep the policy group
 and use a new lab name. Recover the file with owner-only permissions (0600).

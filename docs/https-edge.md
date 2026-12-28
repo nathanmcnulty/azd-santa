@@ -312,7 +312,7 @@ checkouts.
 
 ## Persistent device HTTPS for the one-Mac pilot
 
-Experimental, pending Azure and reboot verification. Use the
+Experimental. The [one-Mac trial](backend-status.md#one-mac-recovery-trial-december-28-2026) verified sync after an Azure reboot. Use the
 [guided server](zentral-quickstart.md) to register the operator, sign in and
 enroll the Mac. Let the administrative window close. With separate approval
 for ongoing device access, use the same lab and device inputs as Status.
@@ -376,5 +376,5 @@ Remove the schedule before retiring the lab or changing the source address.
 & $schedule @lab -Action Remove
 ```
 
-Local tests cover the scheduled decisions and simulated delivery. Live Azure
+The live trial verified the service check and journal alert. Live Azure
 renewal and delivery to an actual mailbox remain unverified.
