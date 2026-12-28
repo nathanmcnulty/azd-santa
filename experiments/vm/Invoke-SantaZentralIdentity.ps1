@@ -6,13 +6,13 @@ delegated Graph session. never grants tenant-wide consent or adopts another app.
 #>
 [CmdletBinding(SupportsShouldProcess,ConfirmImpact='High')]
 param(
-    [Parameter(Mandatory)][ValidateSet('Register','Remove','Federate')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Register','Remove','Federate','AddReadOnlyGroup')][string]$Action,
     [Parameter(Mandatory)][string]$EnvironmentName,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [Parameter(Mandatory)][guid]$TenantId,
     [Parameter(Mandatory)][guid]$OperatorObjectId,
     [Parameter(Mandatory)][ValidateNotNullOrWhiteSpace()][string]$ExpectedAccount,
-    [switch]$ManagedSignIn, [switch]$AdminGroup, [guid]$VmInstanceId
+    [switch]$ManagedSignIn, [switch]$AdminGroup, [switch]$ReadOnlyGroup, [guid]$VmInstanceId
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,7 @@ function Assert-Session {
         throw 'Check the selected Graph tenant, account and request settings in the Zentral quickstart.'
     }
     $required = 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All'
-    if ($AdminGroup) { $required += 'Group.ReadWrite.All' }
+    $required += 'Group.ReadWrite.All'
     foreach ($permission in $required) {
         if ($permission -cnotin $context.Scopes) { throw "Missing setup permission $permission. Use manual registration instead." }
     }
@@ -80,9 +80,30 @@ function Assert-Grant($Grant,$Principal,$Resource) {
         $Grant.id -cnotmatch '\A[A-Za-z0-9_-]{1,256}={0,2}\z') { throw 'Unexpected operator consent. Inspect Entra.' }
 }
 
-$groupName = "$name Administrators"
-if ($AdminGroup) { $target += " including full Zentral administration for direct members of $groupName" }
-if (!$PSCmdlet.ShouldProcess($target,"$Action disposable app, Santa.Operator assignment and single-user openid profile consent")) { return }
+function New-RoleGroup($Label, $Role) {
+    $tag = "azd-santa-$Role"
+    $group = Send-DirectoryRequest POST groups @{
+        displayName="$name $Label"; description=$tag; mailEnabled=$false; securityEnabled=$true; mailNickname=$tag
+    }
+    $id = Require-Id $group.id
+    Write-Host "Created $name $Label ($id). Keep it empty until setup succeeds."
+    $mapped = Send-DirectoryRequest POST "groups/$id/appRoleAssignments" @{
+        principalId=$id; resourceId=$state.principal; appRoleId=$Role
+    }
+    if ($mapped.principalType -cne 'Group' -or $mapped.principalId -ne $id -or
+        $mapped.appRoleId -ne $Role -or $mapped.resourceId -ne $state.principal) { throw 'Unexpected group assignment.' }
+    return $id
+}
+
+$readerFile = "$record.readonly"
+if ($ReadOnlyGroup -and $Action -ne 'Register') { throw 'Use AddReadOnlyGroup after registration.' }
+$operation = switch ($Action) {
+    Register { "Register operator with single-user consent and Administrators group. Include Read Only group: $ReadOnlyGroup" }
+    Remove { 'Remove the app, single-user consent and recorded empty groups' }
+    Federate { 'Federate the registered app with the VM identity' }
+    AddReadOnlyGroup { 'Create and assign an empty Read Only group' }
+}
+if (!$PSCmdlet.ShouldProcess($target,$operation)) { return }
 Assert-Session
 foreach ($folder in @([IO.DirectoryInfo]$directory, [IO.DirectoryInfo](Split-Path $directory), [IO.DirectoryInfo]$HOME)) {
     if ($folder.LinkTarget -or (Test-Path -LiteralPath (Join-Path $folder.FullName '.git'))) { throw 'Use a private configuration folder outside Git without links.' }
@@ -91,7 +112,7 @@ if ($Action -eq 'Register') { $null = [IO.Directory]::CreateDirectory($directory
 $owner = & id -u
 $dir = Get-Item -LiteralPath $directory -Force
 if ($dir.UnixStat.UserId -ne [int]$owner -or [int]$dir.UnixFileMode -ne 448) { throw "Use owner-only permissions (0700) on $directory." }
-if ($Action -eq 'Register' -and ([IO.Path]::Exists($settings) -or [IO.Path]::Exists($record) -or [IO.Path]::Exists("$record.complete"))) {
+if ($Action -eq 'Register' -and ([IO.Path]::Exists($readerFile) -or [IO.Path]::Exists($settings) -or [IO.Path]::Exists($record) -or [IO.Path]::Exists("$record.complete"))) {
     throw "Registration files exist. Inspect $record instead of creating another app."
 }
 $resource = Send-DirectoryRequest GET "servicePrincipals(appId='$graph')?`$select=id,appId,oauth2PermissionScopes"
@@ -106,16 +127,18 @@ if ($Action -eq 'Register') {
     }
     $role = [guid]::NewGuid().ToString()
     $marker = "azd-santa-$role"
-    $state = @{tenant="$TenantId"; subscription="$SubscriptionId"; operator="$OperatorObjectId"; role=$role; callback=$plan.CallbackUri}
+    $state = @{tenant="$TenantId"; subscription="$SubscriptionId"; operator="$OperatorObjectId"; role=$role; readerRole=[guid]::NewGuid().ToString(); callback=$plan.CallbackUri}
     Write-PrivateFile $record ($state | ConvertTo-Json)
     Write-Host "Creating $name with marker $marker. Recovery details in $record."
     $manifest = @{
         displayName=$name; signInAudience='AzureADMyOrg'; tags=@($marker); web=@{redirectUris=@($plan.CallbackUri)}
         requiredResourceAccess=@(@{resourceAppId=$graph; resourceAccess=@($scopes)})
         appRoles=@(@{allowedMemberTypes=@('User'); description='Manage the Santa pilot'; displayName='Santa Operator'
-            id=$role; isEnabled=$true; value='Santa.Operator'})
+            id=$role; isEnabled=$true; value='Santa.Operator'},
+            @{allowedMemberTypes=@('User'); description='View Santa configuration, rules and targets'; displayName='Santa Read Only'
+              id=$state.readerRole; isEnabled=$true; value='Santa.ReadOnly'})
     }
-    if ($AdminGroup) { $manifest.groupMembershipClaims = 'ApplicationGroup' }
+    $manifest.groupMembershipClaims = 'ApplicationGroup'
     $app = Send-DirectoryRequest POST applications $manifest
     $state.application = Require-Id $app.id
     $state.client = Require-Id $app.appId
@@ -136,18 +159,11 @@ if ($Action -eq 'Register') {
     $confirmed = Send-DirectoryRequest GET "oauth2PermissionGrants/$($state.grant)"
     Assert-Grant $confirmed $state.principal $resourceId
     if ($confirmed.id -cne $state.grant) { throw 'Operator consent readback mismatch.' }
-    if ($AdminGroup) {
-        if ($app.groupMembershipClaims -cne 'ApplicationGroup') { throw 'Missing assigned group claims.' }
-        $group = Send-DirectoryRequest POST groups @{
-            displayName=$groupName;description=$marker;mailEnabled=$false;securityEnabled=$true;mailNickname=$marker
-        }
-        $state.adminGroup = Require-Id $group.id
-        Write-Host "Created $groupName ($($state.adminGroup)). Keep it empty until setup succeeds."
-        $mapped = Send-DirectoryRequest POST "groups/$($state.adminGroup)/appRoleAssignments" @{
-            principalId=$state.adminGroup;resourceId=$state.principal;appRoleId=$role
-        }
-        if ($mapped.principalType -cne 'Group' -or $mapped.principalId -ne $state.adminGroup -or
-            $mapped.appRoleId -ne $role -or $mapped.resourceId -ne $state.principal) { throw 'Unexpected group assignment.' }
+    if ($app.groupMembershipClaims -cne 'ApplicationGroup') { throw 'Missing assigned group claims.' }
+    $state.adminGroup = New-RoleGroup 'Administrators' $role
+    if ($ReadOnlyGroup) {
+        $reader = New-RoleGroup 'Read Only' $state.readerRole
+        Write-PrivateFile $readerFile $reader
     }
     if ($ManagedSignIn) {
         $state.managedIdentity = $identityId
@@ -161,7 +177,7 @@ if ($Action -eq 'Register') {
         $credential = "AZD_SANTA_ENTRA_CLIENT_SECRET=$($password.secretText)"
     }
     $content = "AZD_SANTA_ENTRA_TENANT_ID=$TenantId`nAZD_SANTA_ENTRA_CLIENT_ID=$($state.client)`nAZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=$OperatorObjectId`n$credential`n"
-    if ($AdminGroup) { $content += "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$($state.adminGroup)`n" }
+    $content += "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$($state.adminGroup)`n"
     $state.settingsHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content)))
     Write-PrivateFile "$record.complete" ($state | ConvertTo-Json)
     Write-PrivateFile $settings $content
@@ -186,6 +202,14 @@ if ($managed -and $state.managedIdentity -cne $identityId) { throw 'Unexpected m
 if (!$managed) { $null = Require-Id $state.key }
 foreach ($field in 'role','application','client','principal') { $null = Require-Id $state.$field }
 if ($state.grant -cnotmatch '\A[A-Za-z0-9_-]{1,256}={0,2}\z') { throw 'Invalid grant ID.' }
+$hasAdmin = $null -ne $state.PSObject.Properties['adminGroup']
+$twoRoles = $null -ne $state.PSObject.Properties['readerRole']
+if ($twoRoles) {
+    $null = Require-Id $state.readerRole
+    if (!$hasAdmin -or $state.readerRole -cne $intent.readerRole -or $state.role -eq $state.readerRole) { throw 'Unexpected role IDs.' }
+} elseif ($Action -eq 'AddReadOnlyGroup' -or [IO.Path]::Exists($readerFile)) {
+    throw 'This earlier registration lacks the read-only role. Use a new guided deployment.'
+}
 $marker = "azd-santa-$($state.role)"
 $app = Send-DirectoryRequest GET "applications/$($state.application)"
 $sp = Send-DirectoryRequest GET "servicePrincipals/$($state.principal)"
@@ -194,46 +218,68 @@ Assert-Grant $grant $state.principal $resourceId
 if ($grant.id -cne $state.grant -or $app.id -ne $state.application -or $app.appId -ne $state.client -or
     $app.displayName -cne $name -or $app.signInAudience -cne 'AzureADMyOrg' -or $marker -cnotin $app.tags -or
     $app.web.redirectUris.Count -ne 1 -or $app.web.redirectUris[0] -cne $state.callback -or
-    $app.appRoles.Count -ne 1 -or $app.appRoles[0].id -ne $state.role -or $app.appRoles[0].value -cne 'Santa.Operator' -or
+    $app.appRoles.Count -ne (1 + [int]$twoRoles) -or
+    @($app.appRoles | Where-Object { $_.id -eq $state.role -and $_.value -ceq 'Santa.Operator' -and $_.isEnabled }).Count -ne 1 -or
+    ($twoRoles -and @($app.appRoles | Where-Object { $_.id -eq $state.readerRole -and $_.value -ceq 'Santa.ReadOnly' -and $_.isEnabled }).Count -ne 1) -or
     ($managed -and ($app.passwordCredentials.Count -or $app.keyCredentials.Count)) -or
     (!$managed -and ($app.passwordCredentials.Count -ne 1 -or $app.passwordCredentials[0].keyId -ne $state.key)) -or
     $sp.id -ne $state.principal -or $sp.appId -ne $state.client -or $marker -cnotin $sp.tags -or !$sp.appRoleAssignmentRequired) {
     throw 'Registration has drifted. No removal submitted.'
 }
 $assignments = Send-DirectoryRequest GET "servicePrincipals/$($state.principal)/appRoleAssignedTo"
-$members = @($OperatorObjectId.ToString())
-if ([bool]$AdminGroup -ne ($null -ne $state.PSObject.Properties['adminGroup'])) {
-    throw 'AdminGroup must match the saved registration.'
+$roles = @{"$OperatorObjectId"=$state.role}
+$groups = @{}
+if ($hasAdmin) {
+    $admin = Require-Id $state.adminGroup
+    if ("AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$admin" -cnotin (Get-Content -LiteralPath $settings)) { throw 'Administrator binding changed.' }
+    $groups.Add($admin, 'Administrators')
+    $roles.Add($admin, $state.role)
 }
-if ($AdminGroup) {
-    $gid = Require-Id $state.adminGroup
-    $members += $gid
+$hasReader = [IO.Path]::Exists($readerFile)
+if ($hasReader) {
+    $item = Get-Item -LiteralPath $readerFile -Force
+    if ($item.LinkTarget -or $item.UnixStat.UserId -ne [int]$owner -or [int]$item.UnixFileMode -ne 384 -or $item.Length -ne 36) {
+        throw 'Check the saved read-only registration before continuing.'
+    }
+    $reader = Require-Id (Get-Content -LiteralPath $readerFile -Raw)
+    $groups.Add($reader, 'Read Only')
+    $roles.Add($reader, $state.readerRole)
+}
+foreach ($gid in $groups.Keys) {
+    $groupName = "$name $($groups[$gid])"
     $group = Send-DirectoryRequest GET "groups/$gid"
-    if ($group.id -ne $gid -or $group.displayName -cne $groupName -or $group.description -cne $marker -or
+    if ($group.id -ne $gid -or $group.displayName -cne $groupName -or $group.description -cne "azd-santa-$($roles[$gid])" -or
         $group.securityEnabled -ne $true -or $group.mailEnabled -ne $false -or $group.groupTypes.Count -or
-        $app.groupMembershipClaims -cne 'ApplicationGroup' -or
-        "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$gid" -cnotin (Get-Content -LiteralPath $settings)) {
-        throw 'Administrator group differs from registration.'
+        $app.groupMembershipClaims -cne 'ApplicationGroup') {
+        throw 'Role group differs from registration.'
     }
     if ($Action -eq 'Remove') {
         $people = Send-DirectoryRequest GET "groups/$gid/members?`$select=id&`$top=1"
         $apps = Send-DirectoryRequest GET "groups/$gid/appRoleAssignments"
         if ($people.value.Count -or $people.PSObject.Properties['@odata.nextLink'] -or
             $apps.PSObject.Properties['@odata.nextLink'] -or $apps.value.Count -ne 1 -or
-            $apps.value[0].resourceId -ne $state.principal -or $apps.value[0].appRoleId -ne $state.role) {
+            $apps.value[0].resourceId -ne $state.principal -or $apps.value[0].appRoleId -ne $roles[$gid]) {
             throw 'Remove members and check group assignments before retiring this registration.'
         }
     }
 }
-if ($assignments.PSObject.Properties['@odata.nextLink'] -or $assignments.value.Count -ne $members.Count) {
+if ($assignments.PSObject.Properties['@odata.nextLink'] -or $assignments.value.Count -ne $roles.Count) {
     throw 'Operator assignment changed. No removal submitted.'
 }
-foreach ($member in $members) {
+foreach ($member in $roles.Keys) {
     $kind = if ($member -eq "$OperatorObjectId") { 'User' } else { 'Group' }
     if (@($assignments.value | Where-Object {
         $_.principalId -eq $member -and $_.principalType -ceq $kind -and
-        $_.appRoleId -eq $state.role -and $_.resourceId -eq $state.principal
+        $_.appRoleId -eq $roles[$member] -and $_.resourceId -eq $state.principal
     }).Count -ne 1) { throw 'Operator assignment changed. No removal submitted.' }
+}
+if ($Action -eq 'AddReadOnlyGroup') {
+    if ($hasReader) { Write-Host 'Read Only group already assigned.'; return }
+    # Reserve before the first write. An interrupted Graph request must be inspected before retry.
+    Write-PrivateFile $readerFile 'pending'
+    $reader = New-RoleGroup 'Read Only' $state.readerRole
+    [IO.File]::WriteAllText($readerFile, $reader)
+    return
 }
 $trust = "applications/$($state.application)/federatedIdentityCredentials"
 if ($Action -eq 'Federate') {
@@ -267,8 +313,9 @@ if ($Action -eq 'Federate') {
 }
 if (!$managed) { $null = Send-DirectoryRequest POST "applications/$($state.application)/removePassword" @{keyId=$state.key} }
 $null = Send-DirectoryRequest DELETE "oauth2PermissionGrants/$($state.grant)"
-if ($AdminGroup) { $null = Send-DirectoryRequest DELETE "groups/$gid" }
+foreach ($gid in $groups.Keys) { $null = Send-DirectoryRequest DELETE "groups/$gid" }
 $null = Send-DirectoryRequest DELETE "servicePrincipals/$($state.principal)"
 $null = Send-DirectoryRequest DELETE "applications/$($state.application)"
+if ($hasReader) { [IO.File]::Delete($readerFile) }
 foreach ($path in $settings,"$record.complete",$record) { [IO.File]::Delete($path) }
 Write-Host 'Entra accepted removal. Verify the disposable app and enterprise application are gone.'

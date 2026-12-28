@@ -128,13 +128,25 @@ route redirects anonymous users to Entra when enabled.
 Open `/accounts/login/` on the selected origin. Successful Entra sign-in creates an
 operator record named `entra-<tenant UUID>-<user object UUID>` with an unusable
 password and a record address of that name followed by `@example.invalid`.
-By default the signed token must contain `Santa.Operator` and the named
-operator’s object ID. Guided setup with `-AdminGroup` also saves the group
-ID in `AZD_SANTA_ENTRA_ADMIN_GROUP_ID`. Each additional administrator needs
-both that role and the exact group ID in the signed token. Missing group
-claims deny additional administrators access. Each gets a separate Zentral
-superuser account. Membership changes take effect on a new sign-in after
-Entra updates. Existing sessions can continue for up to an hour.
+[Guided registration](zentral-quickstart.md#give-teammates-access) defines two
+Entra app roles. The named operator needs `Santa.Operator`. Other administrators
+need that role and the Administrators group ID saved in
+`AZD_SANTA_ENTRA_ADMIN_GROUP_ID`. Members of both groups get administrator
+access. Manual setups without the group setting still allow only the named operator.
+
+The optional Read Only group receives `Santa.ReadOnly`. A reader must present
+that role alone and one assigned group claim distinct from Administrators.
+Entra controls the reader assignment. The server does not pin a second group
+ID, so adding the group later leaves the deployed settings unchanged.
+Keep the app assignments managed by the setup command.
+
+On first reader sign-in, Zentral creates a managed role with a Cedar policy for
+Santa navigation, configurations, rules, rule sets and targets. Readers have
+non-superuser accounts. The browser permits only selected Santa views via
+GET or HEAD and allows sign-out. Target events are available. Enrollment
+details, configuration-wide events, API access and edits are excluded.
+Membership changes take effect on a new sign-in after Entra updates.
+Existing sessions can continue for up to an hour.
 
 Only the named operator’s sign-in authorizes the pilot enrollment command.
 Existing local operators retain their own identities.

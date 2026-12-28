@@ -23,7 +23,7 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
                 }
                 if ($Uri -like '/v1.0/groups/*/members*') { return [pscustomobject]@{value=$groupMembers} }
                 if ($Uri -like '/v1.0/groups/*/appRoleAssignments') {
-                    return [pscustomobject]@{value=@($objects.Values | Where-Object { $_['principalType'] -eq 'Group' })}
+                    return [pscustomobject]@{value=@($objects.Values | Where-Object { $_['principalType'] -eq 'Group' -and $_.principalId -eq $Uri.Split('/')[3] })}
                 }
                 if ($Uri.EndsWith('/appRoleAssignedTo')) {
                     return [pscustomobject]@{value=@($objects.Values | Where-Object { $_.ContainsKey('principalType') })}
@@ -49,7 +49,7 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         }
     }
     BeforeEach {
-        $extraScopes = @()
+        $extraScopes = @('Group.ReadWrite.All')
         $groupMembers = @()
         $objects = @{}
         $log = [Collections.Generic.List[string]]::new()
@@ -75,31 +75,51 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         $grant.principalId | Should -Be "$($argsForSetup.OperatorObjectId)"
         $grant.resourceId | Should -Be $resourceId
         [int][IO.File]::GetUnixFileMode($file) | Should -Be 384
-        (Get-Content $file).Count | Should -Be 4
+        (Get-Content $file).Count | Should -Be 5
         { & $command @argsForSetup -Action Register } | Should -Throw '*exist*'
         & $command @argsForSetup -Action Remove
         Test-Path $file | Should -BeFalse
-        $log[-4] | Should -Match '/removePassword$'
-        $log[-3] | Should -Match '^DELETE /v1.0/oauth2PermissionGrants/'
+        $log[-5] | Should -Match '/removePassword$'
+        $log[-4] | Should -Match '^DELETE /v1.0/oauth2PermissionGrants/'
         $log[-2] | Should -Match '^DELETE /v1.0/servicePrincipals/'
         $log[-1] | Should -Match '^DELETE /v1.0/applications/'
     }
-    It 'creates an opt-in empty admin group and refuses removal with members' {
-        { & $command @argsForSetup -Action Register -AdminGroup } | Should -Throw '*Group.ReadWrite.All*'
+    It 'creates an empty admin group by default and refuses removal with members' {
+        $extraScopes=@()
+        { & $command @argsForSetup -Action Register } | Should -Throw '*Group.ReadWrite.All*'
         $log.Count | Should -Be 0
         $extraScopes=@('Group.ReadWrite.All')
-        $null=& $command @argsForSetup -Action Register -AdminGroup
+        $null=& $command @argsForSetup -Action Register
         $saved=Get-Content "$file.json.complete" -Raw | ConvertFrom-Json
         $group=$objects["/v1.0/groups/$($saved.adminGroup)"]
         $group.securityEnabled | Should -BeTrue
         $group.mailEnabled | Should -BeFalse
         (Get-Content $file) | Should -Contain "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$($saved.adminGroup)"
         $groupMembers=@(@{id=$resourceId})
-        { & $command @argsForSetup -Action Remove -AdminGroup } | Should -Throw '*Remove members*'
+        { & $command @argsForSetup -Action Remove } | Should -Throw '*Remove members*'
         @($log | Where-Object {$_ -like 'DELETE *'}).Count | Should -Be 0
         $groupMembers=@()
-        & $command @argsForSetup -Action Remove -AdminGroup
+        & $command @argsForSetup -Action Remove
         $log | Should -Contain "DELETE /v1.0/groups/$($saved.adminGroup)"
+    }
+    It 'supports an optional reader group at setup or later (<now>)' -ForEach @(@{now=$true},@{now=$false}) {
+        $null = & $command @argsForSetup -Action Register -ReadOnlyGroup:$now
+        $saved = Get-Content "$file.json.complete" -Raw | ConvertFrom-Json
+        $before = (Get-FileHash $file).Hash
+        Test-Path "$file.json.readonly" | Should -Be $now
+        & $command @argsForSetup -Action AddReadOnlyGroup
+        & $command @argsForSetup -Action AddReadOnlyGroup
+        $reader = Get-Content "$file.json.readonly" -Raw
+        $objects["/v1.0/groups/$reader"].displayName | Should -BeExactly 'Santa Zentral school01 Read Only'
+        $assignments = @($objects.Values | Where-Object { $_.principalId -eq $reader })
+        $assignments.Count | Should -Be 1
+        $assignments[0].appRoleId | Should -BeExactly $saved.readerRole
+        $saved.readerRole | Should -Not -Be $saved.role
+        @($log | Where-Object { $_ -eq 'POST /v1.0/groups' }).Count | Should -Be 2
+        (Get-FileHash $file).Hash | Should -BeExactly $before
+        & $command @argsForSetup -Action Remove
+        $log | Should -Contain "DELETE /v1.0/groups/$reader"
+        Test-Path "$file.json.readonly" | Should -BeFalse
     }
     It 'binds only the installed managed identity without creating an app password' {
         $null = & $command @argsForSetup -Action Register -ManagedSignIn
@@ -111,7 +131,7 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         $app.keyCredentials = @()
         $instance = [guid]::NewGuid()
         $subjectId = [guid]::NewGuid().ToString()
-        $selector = ($settings.Trim().Split('=')[-1])
+        $selector = (($settings -split "`n" -like '*MANAGED_IDENTITY_ID=*')[0].Split('=')[-1])
         function az {
             $global:LASTEXITCODE = 0
             $tags = @{'azd-env-name'='school01';'azd-solution'='azd-santa'}

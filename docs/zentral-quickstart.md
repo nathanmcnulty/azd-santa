@@ -45,8 +45,8 @@ storage group that survives VM retirement.
 
 **Automatic registration** uses Graph PowerShell during guided setup.
 Run in a fresh PowerShell window as an authorized administrator.
-`-SetupSignIn` requests `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`
-and `DelegatedPermissionGrant.ReadWrite.All` for setup and removal. The command
+`-SetupSignIn` requests `Application.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All`,
+`DelegatedPermissionGrant.ReadWrite.All` and `Group.ReadWrite.All` for guided setup and removal. The command
 closes its own Graph session. If you already have a setup session with these
 permissions, zero retries and a 30-second timeout, omit `-SetupSignIn`.
 
@@ -70,17 +70,39 @@ assignment, assigns `Santa.Operator`, verifies consent and saves a one-day
 credential privately under `~/.config/azd-santa/`. Keep the files for removal.
 The directory must be owner-only (0700). If setup stops, see recovery below.
 
-**To share administration**, add `-AdminGroup` to both `Up -RegisterOperator`
-and `RemoveOperator`. Setup requests `Group.ReadWrite.All` and creates an empty
-security group named `Santa Zentral <environment> Administrators`.
-[Group assignment requires Entra ID P1 or P2](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/assign-user-or-group-access-portal).
-Add trusted users directly to that group in Entra. **They get full Zentral
-administrator access.** Only the named operator gets automatic consent and
-can authorize the pilot enrollment command. Others may see a consent prompt.
-Remove members before deleting the lab group. [Session limits](operator-mfa.md#entra-operator-onboarding)
-apply after a membership change.
+### Give teammates access
 
-**For a longer pilot**, add `-ManagedSignIn` to the automatic registration
+Guided registration always creates **Administrators**. Add `-ReadOnlyGroup`
+to the `Up` command above to create **Read Only** at the same time.
+Both groups start empty. In Entra, add trusted users directly to the group
+named `Santa Zentral <environment> <role>`.
+[Group assignment requires Entra ID P1 or P2 and direct membership](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/assign-user-or-group-access-portal).
+
+| Group | Access |
+| --- | --- |
+| Administrators | Full Zentral administration |
+| Read Only | View Santa configurations, rules, targets and target events |
+
+**To add Read Only later**, run this from the same workstation using the
+original setup values. You can rerun it to verify an existing group.
+No VM redeployment is needed.
+
+```powershell
+& $server @lab @identity -Action AddReadOnlyGroup -SetupSignIn
+```
+
+This works for registrations created with the two-role version. Older apps
+with only `Santa.Operator` need a new guided deployment. The old
+`-AdminGroup` switch is still accepted and is no longer needed.
+
+If someone belongs to both groups, administrator access wins. Only the named
+operator gets automatic consent and can authorize the pilot enrollment command.
+Other users may see a consent prompt. Existing [sessions](operator-mfa.md#entra-operator-onboarding)
+can continue for up to an hour after membership changes.
+
+### Longer pilots
+
+Add `-ManagedSignIn` to the automatic registration
 command. Azure manages the server credential. The assigned person still
 signs in through Entra. This option creates one user-assigned managed
 identity on the fresh VM and ties it to the new application. It gives that
@@ -212,9 +234,10 @@ which [deletes the lab group, disk and public IP](../experiments/vm/README.md#co
 ```
 
 For automatic registration, sign out of any active Intune Graph session
-first. Use the same setup administrator. Removal checks the saved IDs,
+first. Empty both Entra groups if present. Use the same setup administrator.
+Removal checks the saved IDs,
 callback, operator, grant and credential before revoking access, deleting
-the two app objects and removing the generated files.
+the recorded empty groups, both app objects and the generated files.
 
 ```powershell
 & $server @lab @identity -Action RemoveOperator -SetupSignIn
@@ -227,8 +250,8 @@ securely remove the private export and any remaining private settings.
 ## If a step stops
 
 Never repeat an uncertain write. Preserve the private files. For interrupted
-registration, use the role ID in `<lab>.entra.json` to identify the exact
-`azd-santa-<role ID>` tag in Entra. If setup or deletion was partial, inspect
+registration or group creation, use `role` and `readerRole` in `<lab>.entra.json` to identify the exact
+`azd-santa-<role ID>` app tag or group description in Entra. If setup or deletion was partial, inspect
 and retire only the matching lab objects manually. Check the
 [VM status](../experiments/vm/README.md#cost-and-stop-controls) before
 proceeding. After a successful install, use `-Action Certificate` separately
