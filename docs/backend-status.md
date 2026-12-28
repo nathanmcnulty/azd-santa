@@ -5,6 +5,7 @@ MFA setup and Intune-delivered Mac configuration, with automated maintenance and
 recovery. That complete experience is still being built. The default Intune-only
 deployment remains independent of this backend and Azure compute.
 
+For a temporary check-in, use the [one-Mac quickstart](zentral-quickstart.md).
 The current candidate uses pinned community Zentral core on a private Azure VM.
 No public sync endpoint or customer browser setup is ready for use. The nested
 [VM template](../experiments/vm/README.md) is the private qualification path.
@@ -32,8 +33,17 @@ The evidence below includes the native pilot follow-up and the isolated Zentral 
 | Secret coverage | The retained pilot had zero secret fields across the three covered models. A separate synthetic Fernet rewrap passed in the pinned image. | Apply and verify rewrap on a restored database with populated secret fields |
 | Operator access | Private application-level MFA/recovery tests; selected HTTPS pilot completed human password/TOTP enrollment and administrator login through a source-IP-restricted window, then restored deny-all ingress | Automated customer setup and controlled recovery on the current candidate; deferred Entra Easy Auth roadmap #108 |
 | Hostname TLS | Cold `azd up` staged the held service. The maintained readiness and certificate commands passed on a fresh Azure VM with trusted HTTP503, stopped listener, and deny-all rollback. The pinned Caddy process renewed a short-lived certificate in the separate loopback Pebble test. [Azure trial](https://github.com/nathanmcnulty/azd-santa/issues/64#issuecomment-7236399029) [Loopback renewal](https://github.com/nathanmcnulty/azd-santa/pull/242) | Azure renewal, DNS retirement and rate limits, and general application ingress |
-| Native Mac | Intune reported the app installed and all five Santa profiles succeeded for the pilot. The Monitor-mode Mac enrolled, synced and received a synthetic rule. A separate signed test executable ran before the fixture rule, was denied after sync, and ran after removal. The backend verified the committed rule, one matching blocked-event counter and an empty fixture ledger after rollback. The listener was stopped, deny-all was restored and the VM was deallocated. | Full installed payload evidence, event indexing and retention, credential rotation and recovery on the selected Mac |
+| Native Mac | Intune reported the app installed and all five Santa profiles succeeded for the pilot. The Monitor-mode Mac enrolled, synced and received a synthetic rule. A separate signed test executable ran before the fixture rule, was denied after sync, and ran after removal. The backend verified the committed rule, one matching blocked-event counter and an empty fixture ledger after rollback. The listener was stopped, deny-all was restored and the VM was deallocated. | Full installed payload evidence, longer-term event retention, credential rotation and recovery on the selected Mac |
 | Container Apps | Tracked comparison requirements | Equivalent full backend deployment, persistence/failure tests and measured cost comparison |
+
+On December 28, 2026, a separate disposable Entra pilot verified sign-in
+as the assigned operator, Monitor sync and a temporary binary rule. The event
+index contained one BLOCK_BINARY decision matching the Mac, executable hash
+and execution window. After removal the server and Mac reported zero binary
+rules and the original seven signing-ID rules remained on the Mac. Intune
+restored the original profile bytes. The Mac showed sync disabled before lab
+retirement. This run used the underlying commands and private test helpers.
+The guided commands were added afterward.
 
 Use the [offline backend cost worksheet](backend-cost-worksheet.md) to record
 monthly cost and operator effort under one shared scenario for #46.

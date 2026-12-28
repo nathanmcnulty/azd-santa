@@ -182,7 +182,7 @@ function Invoke-SantaIntuneSyncProfile {
         [string]$ExpectedTenantId,[string]$ExpectedAccount,[string]$ExpectedGroupId,[string]$ExpectedGroupDisplayName,
         [string]$ExpectedDeviceObjectId,[string]$ExpectedDeviceId,[string]$ExpectedDeviceName,[string]$ExpectedConfigurationObjectId,
         [string]$OwnedReceiptPath,[string]$ProviderProfilePath,[string]$QualificationPath,[string]$ReviewEvidencePath,
-        [string]$ExpectedSyncOrigin,[string]$ExpectedCurrentProfileSha256,[string]$CheckpointPath)
+        [string]$ExpectedSyncOrigin,[string]$ExpectedCurrentProfileSha256,[string]$CheckpointPath,[switch]$RequireUnsynced)
     if($Action -eq 'Disabled'){return [pscustomobject]@{state='disabled';cloudWrite=$false;additionalProfileAllowed=$false;assignmentsChanged=$false}}
     $saved=$null
     $stage='Input'; $submission='NoPatchSubmitted'
@@ -245,6 +245,10 @@ function Invoke-SantaIntuneSyncProfile {
             $material=& $script:provider {param($a) Read-SantaReviewedProviderMaterial $a} $arguments
             Assert-Sync ($material.plan.fingerprints.ownershipReceipt -ceq $owned.sha256)
             $desired=Merge-SyncProfile $before $material $ExpectedSyncOrigin
+            if($RequireUnsynced){
+                $stage='RequireUnsynced'
+                Assert-Sync $desired.unsynced
+            }
             $record=@{scope='santa-owned-sync-profile-intent-v1';target=$target;ownershipReceiptSha256=$owned.sha256
                 scopeSha256=$before.scopeHash;restoreAvailable=$desired.unsynced
                 providerRevision=$material.qualification.providerRevision;reviewSha256=$material.qualification.reviewEvidenceSha256

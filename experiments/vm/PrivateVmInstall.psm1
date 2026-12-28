@@ -297,7 +297,9 @@ function Assert-PrivateOperatorHttps {
     } finally { $client.Dispose() }
 }
 
-function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restricted) {
+$script:edgePython = if (!$IsWindows -and (Get-Command python3 -CommandType Application -ErrorAction SilentlyContinue)) { 'python3' } else { 'python' }
+
+function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restricted, $ApprovedBinding) {
     $values = Invoke-PrivateAzd @('env', 'get-values', '--environment', $EnvironmentName, '--output', 'json') -Json
     if ($values['AZURE_ENV_NAME'] -cne $EnvironmentName -or $values['SANTA_PRIVATE_BACKEND_INSTALL'] -cne 'true' -or
         $values['SANTA_PRIVATE_HTTPS_ORIGIN'] -cne 'true') { throw 'Select the azd environment with the fresh HTTPS service staged.' }
@@ -305,7 +307,13 @@ function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restri
     Assert-PrivateProvisionedVmOutputs $values $target
     $facts = Get-SantaHttpsEndpointFacts -TenantId $target.TenantId -SubscriptionId $target.SubscriptionId `
         -VmInstanceId $target.VmInstanceId -EnvironmentName $EnvironmentName
-    if ($Restricted -and -not (Test-PrivateVmSavedEvidence $values $target ("https://" + $facts.Fqdn))) {
+    if ($null -ne $ApprovedBinding) {
+        Assert-PrivateStatusBinding $ApprovedBinding $target
+        if ($values['SANTA_PRIVATE_ENTRA'] -cne 'true' -or $ApprovedBinding.Origin -cne "https://$($facts.Fqdn)") {
+            throw 'Selected Entra endpoint differs from the approved origin.'
+        }
+    }
+    if (($Restricted -or $null -ne $ApprovedBinding) -and -not (Test-PrivateVmSavedEvidence $values $target ("https://" + $facts.Fqdn))) {
         throw 'The saved installation and operator binding must match the selected instance and HTTPS origin.'
     }
     @{ Target = $target; Facts = $facts }
@@ -313,13 +321,14 @@ function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restri
 
 function Get-PrivateVmHeldHttpsReadiness {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName)
-    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName
+    param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
+        $ApprovedBinding)
+    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -ApprovedBinding $ApprovedBinding
     $target = $selection.Target
     $facts = $selection.Facts
 
     $renderer = Join-Path $server 'held_https_readiness.py'
-    $rendered = ($facts | ConvertTo-Json -Compress) | & python -I -B $renderer render
+    $rendered = ($facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B $renderer render
     if ($LASTEXITCODE -or -not $rendered) { throw 'Could not render the held HTTPS readiness check.' }
     $marker = 'SANTA_HELD_READY:'
     $nonce = 'SANTA_HELD_READBACK_DONE:' + [guid]::NewGuid().ToString('N')
@@ -356,14 +365,15 @@ function Get-PrivateVmHeldHttpsReadiness {
 function Invoke-PrivateVmHeldCertificateTrial {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
-        [ValidateSet('Issue', 'Renew')][string]$Mode = 'Issue')
-    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName
+        [ValidateSet('Issue', 'Renew')][string]$Mode = 'Issue',
+        $ApprovedBinding)
+    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -ApprovedBinding $ApprovedBinding
     if (-not $PSCmdlet.ShouldProcess($selection.Facts.Fqdn, "Temporarily allow TCP443 for one held HTTPS certificate $Mode trial")) { return }
     $directory = Join-Path (Get-PrivateEnvironmentDirectory $EnvironmentName) ('certificate-' + [guid]::NewGuid().ToString('N'))
     Assert-SantaPrivateDestination $directory
     $null = [IO.Directory]::CreateDirectory($directory)
     $PSNativeCommandUseErrorActionPreference = $false
-    $output = ($selection.Facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory $Mode.ToLowerInvariant()
+    $output = ($selection.Facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory $Mode.ToLowerInvariant()
     if ($LASTEXITCODE -or -not $output) { throw "Certificate trial did not complete. Inspect the selected NSG and '$directory' before another action." }
     [pscustomobject]@{ AttemptDirectory = $directory; Certificate = ($output -join "`n") | ConvertFrom-Json }
 }
@@ -371,15 +381,16 @@ function Invoke-PrivateVmHeldCertificateTrial {
 function Invoke-PrivateVmRestrictedHttpsWindow {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
-        [Parameter(Mandatory)][ValidatePattern('^([0-9]{1,3}\.){3}[0-9]{1,3}/32$')][string]$SourceCidr)
-    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -Restricted
+        [Parameter(Mandatory)][ValidatePattern('^([0-9]{1,3}\.){3}[0-9]{1,3}/32$')][string]$SourceCidr,
+        $ApprovedBinding)
+    $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -ApprovedBinding $ApprovedBinding -Restricted
     if (-not $PSCmdlet.ShouldProcess($selection.Facts.Fqdn, "Allow application TCP443 from $SourceCidr for up to five minutes")) { return }
     $directory = Join-Path (Get-PrivateEnvironmentDirectory $EnvironmentName) ('restricted-' + [guid]::NewGuid().ToString('N'))
     Assert-SantaPrivateDestination $directory
     $null = [IO.Directory]::CreateDirectory($directory)
     Write-Host "Restricted window evidence in '$directory'. Wait for the opening notice."
     $PSNativeCommandUseErrorActionPreference = $false
-    ($selection.Facts | ConvertTo-Json -Compress) | & python -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory restricted $SourceCidr
+    ($selection.Facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory restricted $SourceCidr
     if ($LASTEXITCODE) { throw "Restricted window uncertain. Inspect guest, NSG and '$directory' before retrying." }
 }
 
