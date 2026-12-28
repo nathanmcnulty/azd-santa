@@ -231,6 +231,8 @@ class Staging(unittest.TestCase):
     def test_managed_identity_replaces_the_password_in_the_bound_slot(self):
         from seal_install_entra import read_settings
         source = self.entra_input()
+        group = 'AZD_SANTA_ENTRA_ADMIN_GROUP_ID=44444444-4444-4444-8444-444444444444'
+        source.write_text(source.read_text() + group + '\n')
         selector = ('/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/'
                     'rg-azd-santa-vm-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-santa-operator')
         source.write_text(source.read_text().replace('CLIENT_SECRET=synthetic-entra-secret',
@@ -241,6 +243,7 @@ class Staging(unittest.TestCase):
         origin = 'https://santa-0123456789abcdef-test-vm.eastus.cloudapp.azure.com'
         with patch.object(entra_runtime.os, 'fstat', return_value=info):
             self.run_stage(https_origin=origin, entra_env=source)
+        self.assertIn(group, (self.destination / 'entra.env').read_text().splitlines())
         self.assertEqual((self.destination / 'conf/entra-secret').read_text(), selector)
         source.write_text(source.read_text().replace('id-santa-operator', 'unrelated'))
         with self.assertRaises(ValueError):

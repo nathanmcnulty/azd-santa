@@ -12,7 +12,7 @@ param(
     [Parameter(Mandatory)][guid]$TenantId,
     [Parameter(Mandatory)][guid]$OperatorObjectId,
     [Parameter(Mandatory)][ValidateNotNullOrWhiteSpace()][string]$ExpectedAccount,
-    [switch]$ManagedSignIn, [guid]$VmInstanceId
+    [switch]$ManagedSignIn, [switch]$AdminGroup, [guid]$VmInstanceId
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -41,7 +41,9 @@ function Assert-Session {
         $policy.MaxRetry -ne 0 -or $policy.ClientTimeout -ne [TimeSpan]::FromSeconds(30)) {
         throw 'Check the selected Graph tenant, account and request settings in the Zentral quickstart.'
     }
-    foreach ($permission in 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All') {
+    $required = 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All'
+    if ($AdminGroup) { $required += 'Group.ReadWrite.All' }
+    foreach ($permission in $required) {
         if ($permission -cnotin $context.Scopes) { throw "Missing setup permission $permission. Use manual registration instead." }
     }
 }
@@ -78,6 +80,8 @@ function Assert-Grant($Grant,$Principal,$Resource) {
         $Grant.id -cnotmatch '\A[A-Za-z0-9_-]{1,256}={0,2}\z') { throw 'Unexpected operator consent. Inspect Entra.' }
 }
 
+$groupName = "$name Administrators"
+if ($AdminGroup) { $target += " including full Zentral administration for direct members of $groupName" }
 if (!$PSCmdlet.ShouldProcess($target,"$Action disposable app, Santa.Operator assignment and single-user openid profile consent")) { return }
 Assert-Session
 foreach ($folder in @([IO.DirectoryInfo]$directory, [IO.DirectoryInfo](Split-Path $directory), [IO.DirectoryInfo]$HOME)) {
@@ -105,12 +109,14 @@ if ($Action -eq 'Register') {
     $state = @{tenant="$TenantId"; subscription="$SubscriptionId"; operator="$OperatorObjectId"; role=$role; callback=$plan.CallbackUri}
     Write-PrivateFile $record ($state | ConvertTo-Json)
     Write-Host "Creating $name with marker $marker. Recovery details in $record."
-    $app = Send-DirectoryRequest POST applications @{
+    $manifest = @{
         displayName=$name; signInAudience='AzureADMyOrg'; tags=@($marker); web=@{redirectUris=@($plan.CallbackUri)}
         requiredResourceAccess=@(@{resourceAppId=$graph; resourceAccess=@($scopes)})
         appRoles=@(@{allowedMemberTypes=@('User'); description='Manage the Santa pilot'; displayName='Santa Operator'
             id=$role; isEnabled=$true; value='Santa.Operator'})
     }
+    if ($AdminGroup) { $manifest.groupMembershipClaims = 'ApplicationGroup' }
+    $app = Send-DirectoryRequest POST applications $manifest
     $state.application = Require-Id $app.id
     $state.client = Require-Id $app.appId
     Write-Host "Registered application $($state.application)."
@@ -130,6 +136,19 @@ if ($Action -eq 'Register') {
     $confirmed = Send-DirectoryRequest GET "oauth2PermissionGrants/$($state.grant)"
     Assert-Grant $confirmed $state.principal $resourceId
     if ($confirmed.id -cne $state.grant) { throw 'Operator consent readback mismatch.' }
+    if ($AdminGroup) {
+        if ($app.groupMembershipClaims -cne 'ApplicationGroup') { throw 'Missing assigned group claims.' }
+        $group = Send-DirectoryRequest POST groups @{
+            displayName=$groupName;description=$marker;mailEnabled=$false;securityEnabled=$true;mailNickname=$marker
+        }
+        $state.adminGroup = Require-Id $group.id
+        Write-Host "Created $groupName ($($state.adminGroup)). Keep it empty until setup succeeds."
+        $mapped = Send-DirectoryRequest POST "groups/$($state.adminGroup)/appRoleAssignments" @{
+            principalId=$state.adminGroup;resourceId=$state.principal;appRoleId=$role
+        }
+        if ($mapped.principalType -cne 'Group' -or $mapped.principalId -ne $state.adminGroup -or
+            $mapped.appRoleId -ne $role -or $mapped.resourceId -ne $state.principal) { throw 'Unexpected group assignment.' }
+    }
     if ($ManagedSignIn) {
         $state.managedIdentity = $identityId
         $credential = "AZD_SANTA_ENTRA_MANAGED_IDENTITY_ID=$identityId"
@@ -142,6 +161,7 @@ if ($Action -eq 'Register') {
         $credential = "AZD_SANTA_ENTRA_CLIENT_SECRET=$($password.secretText)"
     }
     $content = "AZD_SANTA_ENTRA_TENANT_ID=$TenantId`nAZD_SANTA_ENTRA_CLIENT_ID=$($state.client)`nAZD_SANTA_ENTRA_OPERATOR_OBJECT_ID=$OperatorObjectId`n$credential`n"
+    if ($AdminGroup) { $content += "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$($state.adminGroup)`n" }
     $state.settingsHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content)))
     Write-PrivateFile "$record.complete" ($state | ConvertTo-Json)
     Write-PrivateFile $settings $content
@@ -181,9 +201,40 @@ if ($grant.id -cne $state.grant -or $app.id -ne $state.application -or $app.appI
     throw 'Registration has drifted. No removal submitted.'
 }
 $assignments = Send-DirectoryRequest GET "servicePrincipals/$($state.principal)/appRoleAssignedTo"
-if ($assignments.PSObject.Properties['@odata.nextLink'] -or $assignments.value.Count -ne 1 -or
-    $assignments.value[0].principalId -ne "$OperatorObjectId" -or $assignments.value[0].appRoleId -ne $state.role -or
-    $assignments.value[0].resourceId -ne $state.principal) { throw 'Operator assignment changed. No removal submitted.' }
+$members = @($OperatorObjectId.ToString())
+if ([bool]$AdminGroup -ne ($null -ne $state.PSObject.Properties['adminGroup'])) {
+    throw 'AdminGroup must match the saved registration.'
+}
+if ($AdminGroup) {
+    $gid = Require-Id $state.adminGroup
+    $members += $gid
+    $group = Send-DirectoryRequest GET "groups/$gid"
+    if ($group.id -ne $gid -or $group.displayName -cne $groupName -or $group.description -cne $marker -or
+        $group.securityEnabled -ne $true -or $group.mailEnabled -ne $false -or $group.groupTypes.Count -or
+        $app.groupMembershipClaims -cne 'ApplicationGroup' -or
+        "AZD_SANTA_ENTRA_ADMIN_GROUP_ID=$gid" -cnotin (Get-Content -LiteralPath $settings)) {
+        throw 'Administrator group differs from registration.'
+    }
+    if ($Action -eq 'Remove') {
+        $people = Send-DirectoryRequest GET "groups/$gid/members?`$select=id&`$top=1"
+        $apps = Send-DirectoryRequest GET "groups/$gid/appRoleAssignments"
+        if ($people.value.Count -or $people.PSObject.Properties['@odata.nextLink'] -or
+            $apps.PSObject.Properties['@odata.nextLink'] -or $apps.value.Count -ne 1 -or
+            $apps.value[0].resourceId -ne $state.principal -or $apps.value[0].appRoleId -ne $state.role) {
+            throw 'Remove members and check group assignments before retiring this registration.'
+        }
+    }
+}
+if ($assignments.PSObject.Properties['@odata.nextLink'] -or $assignments.value.Count -ne $members.Count) {
+    throw 'Operator assignment changed. No removal submitted.'
+}
+foreach ($member in $members) {
+    $kind = if ($member -eq "$OperatorObjectId") { 'User' } else { 'Group' }
+    if (@($assignments.value | Where-Object {
+        $_.principalId -eq $member -and $_.principalType -ceq $kind -and
+        $_.appRoleId -eq $state.role -and $_.resourceId -eq $state.principal
+    }).Count -ne 1) { throw 'Operator assignment changed. No removal submitted.' }
+}
 $trust = "applications/$($state.application)/federatedIdentityCredentials"
 if ($Action -eq 'Federate') {
     if (!$managed) { throw 'Expected a managed registration.' }
@@ -216,6 +267,7 @@ if ($Action -eq 'Federate') {
 }
 if (!$managed) { $null = Send-DirectoryRequest POST "applications/$($state.application)/removePassword" @{keyId=$state.key} }
 $null = Send-DirectoryRequest DELETE "oauth2PermissionGrants/$($state.grant)"
+if ($AdminGroup) { $null = Send-DirectoryRequest DELETE "groups/$gid" }
 $null = Send-DirectoryRequest DELETE "servicePrincipals/$($state.principal)"
 $null = Send-DirectoryRequest DELETE "applications/$($state.application)"
 foreach ($path in $settings,"$record.complete",$record) { [IO.File]::Delete($path) }

@@ -45,7 +45,7 @@ def verify_credential(compose, services, checked_path):
         raise ValueError('Entra credential binding is invalid')
     pairs = [line.split('=', 1) for line in raw.decode('ascii').splitlines()]
     values = dict(pairs)
-    if (len(pairs) != len(WEB_ENV) or set(values) != WEB_ENV
+    if (len(pairs) != len(values) or set(values) - {'AZD_SANTA_ENTRA_ADMIN_GROUP_ID'} != WEB_ENV
             or not re.fullmatch(r'[a-f0-9]{64}', values[DIGEST_KEY])):
         raise ValueError('Entra credential binding is invalid')
 

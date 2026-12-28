@@ -31,7 +31,7 @@ its sidecars private. Use Status with the same directory after an unknown result
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
     [ValidateSet('Plan','Up','RemoveOperator','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
-    [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [switch]$SetupSignIn, [guid]$TenantId, [string]$ExpectedAccount,
+    [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [switch]$SetupSignIn, [switch]$AdminGroup, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
     [string]$BackupKeyFile, [string]$RestoreFrom,
@@ -43,7 +43,7 @@ if ($ManagedSignIn -and !$RegisterOperator) { throw 'ManagedSignIn requires Up -
 if ($KeepRunning -and $Action -notin 'Up','Resume') { throw 'KeepRunning requires Up or Resume.' }
 if ($RegisterOperator -and $Action -ne 'Up') { throw 'RegisterOperator requires Up.' }
 $directoryAction = $RegisterOperator -or $Action -eq 'RemoveOperator'
-if ($SetupSignIn -and !$directoryAction) { throw 'SetupSignIn requires Up -RegisterOperator or RemoveOperator.' }
+if (($SetupSignIn -or $AdminGroup) -and !$directoryAction) { throw 'SetupSignIn requires Up -RegisterOperator or RemoveOperator. The same applies to AdminGroup.' }
 if ($directoryAction) {
     if ($IsWindows -or !$SubscriptionId -or $SubscriptionId -eq [guid]::Empty -or
         !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty -or !$TenantId -or $TenantId -eq [guid]::Empty -or
@@ -52,6 +52,7 @@ if ($directoryAction) {
     }
     $registration = @{EnvironmentName=$EnvironmentName; SubscriptionId=$SubscriptionId; TenantId=$TenantId
         ExpectedAccount=$ExpectedAccount; OperatorObjectId=$OperatorObjectId}
+    if ($AdminGroup) { $registration.AdminGroup = $true }
 } else { $registration = $null }
 $controller = Join-Path $PSScriptRoot '../server/policy_control.py'
 $policyFile = if ($RestoreFrom) { $RestoreFrom } else { $BackupKeyFile }
@@ -83,6 +84,7 @@ if ($Action -in 'Install','Up') {
     if ($RegisterOperator) {
         $operation += ". Register an app in $TenantId as $ExpectedAccount, assign Santa.Operator and consent to openid profile for $OperatorObjectId only"
     }
+    if ($AdminGroup) { $operation += '. Create an empty security group whose direct members receive full Zentral administration' }
     if ($ManagedSignIn) {
         $operation += '. Create and federate a dedicated VM identity for Entra sign-in'
         $flags += 'SANTA_OPERATOR_FEDERATION'
@@ -93,7 +95,9 @@ if ($Action -in 'Install','Up') {
     }
     if (!$PSCmdlet.ShouldProcess($origin, $operation)) { return }
 } elseif ($Action -eq 'RemoveOperator') {
-    if (!$PSCmdlet.ShouldProcess("$EnvironmentName in $TenantId for $OperatorObjectId", 'Remove the recorded Zentral app, operator assignment and consent')) { return }
+    $operation = 'Remove the recorded Zentral app, operator assignment and consent'
+    if ($AdminGroup) { $operation += ' and the recorded empty administrator group' }
+    if (!$PSCmdlet.ShouldProcess("$EnvironmentName in $TenantId for $OperatorObjectId", $operation)) { return }
 }
 
 # Never replace or disconnect a session that belongs to the caller.
@@ -102,6 +106,7 @@ try {
     if ($SetupSignIn) {
         if (Get-MgContext -ErrorAction Stop) { throw 'Use a fresh PowerShell session for SetupSignIn or omit it to use your existing setup session.' }
         $scopes = 'Application.ReadWrite.All','AppRoleAssignment.ReadWrite.All','DelegatedPermissionGrant.ReadWrite.All'
+        if ($AdminGroup) { $scopes += 'Group.ReadWrite.All' }
         $ownSession = $true
         Connect-MgGraph -TenantId $TenantId -LoginHint $ExpectedAccount -Scopes $scopes -ContextScope Process -NoWelcome -ErrorAction Stop | Out-Null
         Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30 -Confirm:$false -ErrorAction Stop | Out-Null

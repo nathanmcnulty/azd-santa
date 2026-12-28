@@ -366,11 +366,13 @@ def _entra_settings(origin, namespace):
 
     keys = ('TENANT_ID', 'CLIENT_ID', 'OPERATOR_OBJECT_ID', 'CLIENT_SECRET_SHA256')
     values = [os.environ.get('AZD_SANTA_ENTRA_' + key, '') for key in keys]
-    if not any(values):
+    admin_group = os.environ.get('AZD_SANTA_ENTRA_ADMIN_GROUP_ID')
+    if not any(values) and admin_group is None:
         return
     tenant, client, operator, digest = values
     guid = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
     if (not origin or not all(re.fullmatch(guid, value) for value in values[:3])
+            or (admin_group is not None and (not re.fullmatch(guid, admin_group) or not int(admin_group.replace('-', ''), 16)))
             or not re.fullmatch(r'[a-f0-9]{64}', digest) or namespace.get('SESSION_COOKIE_SAMESITE', 'Lax') != 'Lax'
             or namespace.get('SESSION_ENGINE', 'django.contrib.sessions.backends.db')
             != 'django.contrib.sessions.backends.db'):
@@ -389,6 +391,8 @@ def _entra_settings(origin, namespace):
         tenant=tenant, client=client, operator=operator, secret=secret,
         authority=authority, issuer=authority + '/v2.0', origin=origin,
     )
+    if admin_group:
+        namespace['AZD_SANTA_ENTRA']['admin_group'] = admin_group
 
 
 def _entra_start(request, config):
@@ -479,7 +483,13 @@ def _entra_identity(config):
 
 
 def _entra_claims(config, claims, nonce):
-    return (claims.get('tid') == config['tenant'] and claims.get('oid') == config['operator']
+    oid = claims.get('oid')
+    groups = claims.get('groups')
+    member = (config.get('admin_group') and isinstance(groups, list)
+              and config['admin_group'] in groups and isinstance(oid, str)
+              and re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', oid)
+              and int(oid.replace('-', ''), 16) != 0)
+    return (claims.get('tid') == config['tenant'] and (oid == config['operator'] or bool(member))
             and claims.get('ver') == '2.0' and isinstance(claims.get('sub'), str) and bool(claims['sub'])
             and isinstance(claims.get('nonce'), str) and constant_time_compare(claims['nonce'], nonce)
             and isinstance(claims.get('roles'), list) and OIDC_ROLE in claims['roles'])
@@ -525,7 +535,11 @@ def _entra_callback(request, config):
     except (requests.RequestException, jwt.PyJWTError, OAuth2Error, KeyError, TypeError, ValueError):
         return denied
 
-    username = _entra_identity(config)
+    # Each dashboard administrator gets a distinct remote account. Only the
+    # original operator can leave proof for the enrollment command.
+    operator = claims['oid'] == config['operator']
+    identity = dict(config, operator=claims['oid'])
+    username = _entra_identity(identity)
     anonymous = request.user
     try:
         # A persisted human account closes local bootstrap. Keep the account,
@@ -536,7 +550,7 @@ def _entra_callback(request, config):
             })
             expiry = min(int(claims['exp']), int(time.time()) + OIDC_SESSION_SECONDS)
             remaining = expiry - int(time.time())
-            if remaining <= 0 or not _entra_user(user, config):
+            if remaining <= 0 or not _entra_user(user, identity):
                 transaction.set_rollback(True)
                 return denied
             previous_login = user.last_login
@@ -548,15 +562,15 @@ def _entra_callback(request, config):
             signal_login = user.last_login
             user.refresh_from_db()
             if (signal_login is None or signal_login == previous_login or user.last_login != signal_login
-                    or not _entra_user(user, config) or _stamp(user) != stamp):
+                    or not _entra_user(user, identity) or _stamp(user) != stamp):
                 raise RuntimeError('Entra login update was not confirmed')
-            evidence_key = _entra_evidence_key(user, config)
             request.session[OIDC_PROOF] = dict(stamp, expires=expiry, client=config['client'],
-                                              origin=config['origin'])
+                                              origin=config['origin'], oid=claims['oid'],
+                                              admin_group=None if operator else config['admin_group'])
             request.session.set_expiry(remaining)
             request.session.save()
-            if not _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
-                                    evidence_key, remaining):
+            if operator and not _store_operation("return redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])",
+                                                 _entra_evidence_key(user, config), remaining):
                 raise RuntimeError('Entra enrollment evidence was not confirmed')
     except Exception:
         request.user = anonymous
@@ -590,8 +604,13 @@ def _entra_origin(request, config):
 
 def _entra_session(request, config):
     proof = request.session.get(OIDC_PROOF)
-    return (config and _entra_origin(request, config) and _entra_user(request.user, config)
-            and isinstance(proof, dict)
+    if not config or not isinstance(proof, dict):
+        return False
+    oid = proof.get('oid', config['operator'])
+    if oid != config['operator'] and (not config.get('admin_group') or proof.get('admin_group') != config['admin_group']):
+        return False
+    return (_entra_origin(request, config) and isinstance(oid, str)
+            and _entra_user(request.user, dict(config, operator=oid))
             and request.session.get('_auth_user_backend') == LOCAL_BACKEND
             and proof.get('client') == config['client'] and proof.get('origin') == config['origin']
             and time.time() < proof.get('expires', 0)

@@ -193,7 +193,8 @@ def attest_runtime(request):
         pairs = [line.split('=', 1) for line in raw_env.decode('ascii').splitlines()]
         need(all(len(pair) == 2 and pair[1] for pair in pairs))
         environments[filename] = unique(pairs)
-        need(set(environments[filename]) == keys)
+        optional = {'AZD_SANTA_ENTRA_ADMIN_GROUP_ID'} if filename == 'entra.env' else set()
+        need(set(environments[filename]) - optional == keys)
     need(environments['db.env']['POSTGRES_USER'] == 'zentral_owner'
          and environments['runtime.env']['POSTGRES_USER'] == 'zentral_runtime'
          and environments['db.env']['POSTGRES_PASSWORD'] != environments['runtime.env']['POSTGRES_PASSWORD'])
@@ -233,7 +234,7 @@ def attest_runtime(request):
         labels = info['Config'].get('Labels', {})
         need(info['State']['Running'] is True and labels.get('com.docker.compose.project') == project
              and labels.get('com.docker.compose.service') == service and info['Config']['Image'] == image)
-        sensitive = set().union(*ENV_KEYS.values(), ENTRA_ENV)
+        sensitive = set().union(*ENV_KEYS.values(), ENTRA_ENV, {'AZD_SANTA_ENTRA_ADMIN_GROUP_ID'})
         actual_env = unique([item.split('=', 1) for item in info['Config']['Env'] if item.split('=', 1)[0] in sensitive])
         expected_env = {key: value for file in envfiles for key, value in environments[file].items()}
         need(actual_env == expected_env)

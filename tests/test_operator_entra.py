@@ -124,6 +124,35 @@ class Entra(SimpleTestCase):
         http.side_effect = [MockContext(response) for response in responses]
         return policy._entra_exchange(CONFIG, 'synthetic-code', flow)
 
+    def test_admin_needs_assigned_group_and_role_and_cannot_enroll(self):
+        member = '44444444-4444-4444-8444-444444444444'
+        group = '55555555-5555-4555-8555-555555555555'
+        config = dict(CONFIG, admin_group=group)
+        claims = dict(oid=member, tid=TENANT, sub='person', ver='2.0', nonce='x',
+                      roles=['Santa.Operator'], groups=[group])
+        self.assertFalse(policy._entra_claims(CONFIG, claims, 'x'))
+        self.assertTrue(policy._entra_claims(config, claims, 'x'))
+        for change in (dict(groups=None), dict(groups=[CLIENT]), dict(groups=group),
+                       dict(roles=[]), dict(oid=None), dict(tid=CLIENT)):
+            self.assertFalse(policy._entra_claims(config, dict(claims, **change), 'x'))
+        User, _ = self.database()
+        username = f'entra-{TENANT}-{member}'
+        user = User.objects.create_user(username, username + '@example.invalid', is_superuser=True)
+        user.is_remote, user.is_service_account = True, False
+        with override_settings(AZD_SANTA_ENTRA=config, ALLOWED_HOSTS=[ORIGIN.split('/')[2]]), patch('requests.request') as http, \
+                patch.object(policy, '_cache_add', return_value=True), patch.object(policy, 'get_user_model') as model, \
+                patch.object(policy, '_store_operation') as store:
+            flow = self.start()
+            http.side_effect = [MockContext(r) for r in self.response(flow, oid=member, groups=[group])]
+            model.return_value.objects.get_or_create.return_value = (user, True)
+            request = self.request(policy.OIDC_CALLBACK, {'state': flow['state'], 'code': 'synthetic'})
+            self.assertEqual(policy._entra_callback(request, config).status_code, 302)
+            self.assertEqual(model.return_value.objects.get_or_create.call_args.kwargs['username'], username)
+            self.assertTrue(policy._entra_session(self.request('/', user=user), config))
+            self.assertFalse(policy._entra_session(self.request('/', user=user), CONFIG))
+            self.assertFalse(policy.entra_enrollment_evidence(user, ORIGIN))
+            store.assert_not_called()
+
     def test_configuration_is_explicit_and_rejects_partial_or_cookie_only_setup(self):
         with patch.dict(os.environ, {}, clear=True):
             namespace = {}
