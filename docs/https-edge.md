@@ -318,25 +318,40 @@ enroll the Mac. Let the administrative window close. With separate approval
 for ongoing device access, use the same lab and device inputs as Status.
 
 ```powershell
-$network = Read-Host 'One approved public IPv4 address with /32'
-& $server @lab @device -Action StartSync -SourceCidr $network
-& $server @lab @device -Action CheckSync -SourceCidr $network
-& $server @lab @device -Action StopSync -SourceCidr $network
+$access = @{SourceCidr = Read-Host 'One approved public IPv4 address with /32'}
+& $server @lab @device @access -Action StartSync
+& $server @lab @device @access -Action CheckSync
 ```
 
 Start verifies the enrollment using the current operator sign-in. The device
 service starts at boot, uses the issued certificate and admits only the four
 Santa sync POST paths for that hardware UUID. The NSG and Caddy check the
-source address. Zentral still authenticates each request. The administrative
-site stays closed. Check verifies the guest and network. Use enrollment Status
+source address. Zentral still authenticates each request. Browser access is off by default. To serve the [Santa dashboard](zentral-portal.md)
+on that same /32, set `$access.Portal = $true` **before** StartSync.
+Stop the previous mode
+before changing it. A mismatch can close the network while leaving the
+guest service installed. Inspect the selected VM and stop with the original
+settings before restarting. Check verifies the guest and network. Use enrollment Status
 and the Mac to confirm an actual sync.
 
-Stop restores the original deny rule before removing the service. Stop before
-opening a browser window or running certificate maintenance. The service does
+When finished, run `& $server @lab @device @access -Action StopSync`.
+This restores the original deny rule before removing the service. Stop before
+using temporary Open or standalone certificate maintenance. The service does
 not change VM shutdown schedules or renew certificates. It cannot serve a
 deallocated VM. Keep the enrollment directory and original source address.
 After an uncertain operation, inspect the selected NSG and guest unit before
 any retry. A controller interruption may leave the listener and access active.
+
+### Renew during persistent sync
+
+To check now and renew only if due, reuse the same access settings and
+the VM identity returned by a successful check. Renewal briefly pauses
+both routes and opens public TLS for certificate validation.
+
+```powershell
+$health = & $server @lab @device @access -Action CheckSync
+& $server @lab @device @access -Action MaintainSync -ExpectedVmInstanceId $health.vm_instance_id
+```
 
 ## Schedule maintenance
 
@@ -353,17 +368,20 @@ Keep azd, az and Python available on its PATH. The controller needs the
 enrollment directory and the selected Azure account. An expired CLI login
 requires interactive attention. The scheduler stores no Azure credentials.
 
+Reuse `$access` from StartSync above or the [combined setup](zentral-quickstart.md#3-enroll-the-mac).
+Keep the same source and portal selection. Only schedule after CheckSync succeeds.
+
 ```powershell
 $schedule = './experiments/vm/Set-SantaMaintenance.ps1'
-$health = & $server @lab @device -Action CheckSync -SourceCidr $network
-& $schedule @lab @device -SourceCidr $network -ExpectedVmInstanceId $health.vm_instance_id -Notify 'admin@example.org'
+$health = & $server @lab @device @access -Action CheckSync
+& $schedule @lab @device @access -ExpectedVmInstanceId $health.vm_instance_id -Notify 'admin@example.org'
 ```
 
 Every hour the job checks the exact network rule, listener, local application
 port, certificate and backup timer when present. In the final third of the
 certificate lifetime it pauses device sync, runs the existing public TLS
 challenge with the application held closed and checks closure before bringing
-the same device route back. An ambiguous renewal can leave sync stopped.
+the same routes back. An existing device-only schedule cannot enable the portal. An ambiguous renewal can leave sync stopped.
 Use an email address for local sendmail delivery. If you already monitor
 the system journal, use `-Notify journal` instead. Route errors tagged
 `azd-santa` to your alerting system and check them with

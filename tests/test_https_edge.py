@@ -138,8 +138,23 @@ class CertificateWindow(unittest.TestCase):
         with self.assertRaises(ValueError):
             device_https.configuration(request, '*')
 
+    def test_portal_is_explicit_and_inherits_the_exact_origin_and_address(self):
+        import device_https
+        request = dict(readiness.render_request(self.selected), source='1.1.1.1/32', destination='10.247.0.4')
+        for invalid in (False, 'true', 1, None):
+            with self.assertRaises(ValueError):
+                device_https.configuration(dict(request, portal=invalid), None)
+        config = device_https.configuration(dict(request, portal=True), None)
+        routes = config['apps']['http']['servers']['https']['routes']
+        for item in routes[:-1]:
+            match, = item['match']
+            self.assertEqual(match['remote_ip']['ranges'], [request['source']])
+            self.assertEqual(match['host'], [self.selected['Fqdn']])
+            self.assertNotIn('/public/', str(match['path']))
+        self.assertEqual(routes[-1]['handle'][0]['status_code'], 421)
+
     def test_maintenance_renews_only_after_exact_health_and_reopens_only_after_verified_trial(self):
-        selected = dict(facts=self.selected, source='1.1.1.1/32', device=dict(uuid='device'))
+        selected = dict(facts=self.selected, source='1.1.1.1/32', device=dict(uuid='device', portal=True))
         previous = dict(certificate_sha256='a'*64, certificate_expires_utc='2027-01-10T00:00:00+00:00')
         changed = dict(previous_certificate=previous, http_status=503, renewal_observed=True,
                        certificate_sha256='b'*64, certificate_expires_utc='2027-04-10T00:00:00+00:00')
@@ -157,6 +172,10 @@ class CertificateWindow(unittest.TestCase):
                 else:
                     trial.maintain(selected, Path(path))
                 self.assertEqual([call.args[1].name for call in perform.call_args_list], expected)
+                for call in perform.call_args_list:
+                    if call.args[2] == 'device':
+                        self.assertIs(call.args[4]['portal'], True)
+                        self.assertEqual(call.args[4]['uuid'], 'device')
 
     def test_durable_device_ingress_and_exact_removal(self):
         import device_https
