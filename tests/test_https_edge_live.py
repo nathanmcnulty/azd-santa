@@ -8,6 +8,7 @@ from pathlib import Path
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,7 +34,7 @@ class ActualHeaders(unittest.TestCase):
         calls = []
         class Echo(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                calls.append(1)
+                calls.append(self.path)
                 body = json.dumps(dict(self.headers)).encode()
                 self.send_response(200)
                 self.send_header('Content-Length', str(len(body)))
@@ -111,29 +112,8 @@ class ActualHeaders(unittest.TestCase):
                 import device_https
                 device = 'AABBCCDD-1111-4111-8111-AABBCCDDEEFF'
                 selected = dict(facts=facts(), state='/private', destination='10.247.0.4', source='1.1.1.1/32')
-                sync = device_https.configuration(selected, device)
-                sync['storage'], sync['logging'] = config['storage'], config['logging']
-                sync['apps']['tls'] = config['apps']['tls']
-                endpoint = sync['apps']['http']['servers']['https']
-                endpoint['listen'] = listener['listen']
-                route = endpoint['routes'][0]
-                route['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
-                route['handle'][-1]['upstreams'] = listener['routes'][0]['handle'][-1]['upstreams']
-                path.write_text(json.dumps(sync))
-                process = subprocess.Popen([str(binary), 'run', '--config', str(path)],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                deadline = time.monotonic() + 10
-                while True:
-                    try:
-                        with socket.create_connection(('127.0.0.1', port), timeout=2):
-                            break
-                    except OSError:
-                        if process.poll() is not None or time.monotonic() > deadline:
-                            self.fail('Device-only Caddy failed to start')
-                        time.sleep(.05)
-
-                def request(method, url):
-                    raw = socket.create_connection(('127.0.0.1', port), timeout=2)
+                def request(method, url, source='127.0.0.1'):
+                    raw = socket.create_connection(('127.0.0.1', port), timeout=2, source_address=(source, 0))
                     with ctx.wrap_socket(raw, server_hostname=host) as connection:
                         connection.sendall((f'{method} {url} HTTP/1.1\r\nHost: {host}\r\n'
                             'Connection: close\r\nContent-Length: 0\r\nCookie: synthetic\r\n'
@@ -142,20 +122,65 @@ class ActualHeaders(unittest.TestCase):
                         response.begin()
                         return response.status, response.read(65536)
 
-                for stage in device_https.STAGES:
-                    url = f'/public/santa/sync/{stage}/{device}'
-                    code, raw = request('POST', url)
-                    self.assertEqual(code, 200)
-                    headers = {k.lower(): v for k, v in json.loads(raw).items()}
-                    self.assertEqual(headers['zentral-authorization'], 'Bearer synthetic')
-                    self.assertNotIn('cookie', headers)
-                    self.assertNotIn('authorization', headers)
-                for method, blocked in [('GET', url), ('POST', '/accounts/login/'),
-                                        ('GET', '/'), ('POST', url.replace(device, 'other'))]:
-                    self.assertEqual(request(method, blocked)[0], 421)
-                self.assertEqual(len(calls), 5)
-                process.terminate()
-                process.wait(timeout=10)
+                url = f'/public/santa/sync/preflight/{device}'
+                for portal, enrolled in [(False, device), (True, None), (True, device)]:
+                    sync = device_https.configuration(dict(selected, portal=portal), enrolled)
+                    sync['storage'], sync['logging'] = config['storage'], config['logging']
+                    sync['apps']['tls'] = config['apps']['tls']
+                    endpoint = sync['apps']['http']['servers']['https']
+                    endpoint['listen'] = listener['listen']
+                    for route in endpoint['routes'][:-1]:
+                        route['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
+                        route['handle'][-1]['upstreams'] = listener['routes'][0]['handle'][-1]['upstreams']
+                    path.write_text(json.dumps(sync))
+                    process = subprocess.Popen([str(binary), 'run', '--config', str(path)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    deadline = time.monotonic() + 10
+                    while True:
+                        try:
+                            with socket.create_connection(('127.0.0.1', port), timeout=2):
+                                break
+                        except OSError:
+                            if process.poll() is not None or time.monotonic() > deadline:
+                                self.fail('Persistent Caddy failed to start')
+                            time.sleep(.05)
+
+                    blocked = [('GET', url), ('POST', '/accounts/login/'), ('POST', '/accounts/entra/callback/'),
+                               ('POST', url.replace(device, 'other')), ('GET', '/accounts/users/'),
+                               ('GET', '/api/santa/'), ('GET', '/metrics/'), ('POST', '/santa/sync/preflight/other')]
+                    if enrolled:
+                        for stage in device_https.STAGES:
+                            code, raw = request('POST', f'/public/santa/sync/{stage}/{device}')
+                            self.assertEqual(code, 200)
+                            headers = {k.lower(): v for k, v in json.loads(raw).items()}
+                            self.assertEqual(headers['zentral-authorization'], 'Bearer synthetic')
+                            self.assertNotIn('cookie', headers)
+                            self.assertNotIn('authorization', headers)
+                    else:
+                        blocked.append(('POST', url))
+                    if portal:
+                        callback = '/accounts/entra/callback/?code=synthetic&state=sample'
+                        for method, page in [('GET', '/accounts/login/?recovery=1'), ('GET', callback),
+                                             ('GET', '/'), ('GET', '/static_whitenoise/test.css'),
+                                             ('POST', '/santa/configurations/1/update/'), ('POST', '/accounts/logout/')]:
+                            code, raw = request(method, page)
+                            self.assertEqual(code, 200, page)
+                            headers = {k.lower(): v for k, v in json.loads(raw).items()}
+                            self.assertEqual(headers['cookie'], 'synthetic')
+                            self.assertNotIn('zentral-authorization', headers)
+                            self.assertNotIn('authorization', headers)
+                        self.assertEqual(calls[-6:-3], ['/accounts/login/?recovery=0', callback, '/santa/'])
+                    else:
+                        blocked.extend([('GET', '/'), ('GET', '/santa/'), ('GET', '/accounts/login/')])
+                    count = len(calls)
+                    if sys.platform.startswith('linux'):
+                        self.assertEqual(request('GET', '/accounts/login/', '127.0.0.2')[0], 421)
+                        self.assertEqual(request('POST', url, '127.0.0.2')[0], 421)
+                    for method, target in blocked:
+                        self.assertEqual(request(method, target)[0], 421, target)
+                    self.assertEqual(len(calls), count)
+                    process.terminate()
+                    process.wait(timeout=10)
                 # Actual handler proof uses a synthetic certificate on loopback;
                 # it neither contacts ACME nor qualifies public certificate trust.
                 held = edge.held_configuration(facts(), '/private', phase='staging')
@@ -190,7 +215,7 @@ class ActualHeaders(unittest.TestCase):
                     held_probe.probe(host, '127.0.0.1', port, ssl.create_default_context())
                 with self.assertRaises(ssl.SSLError):
                     held_probe.probe('wrong-host.invalid', '127.0.0.1', port, ctx)
-                self.assertEqual(len(calls), 5)
+                self.assertEqual(len(calls), count)
             finally:
                 if process.poll() is None:
                     process.terminate()

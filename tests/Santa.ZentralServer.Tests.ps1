@@ -48,6 +48,14 @@ function Invoke-PrivateAzd($Arguments,[switch]$Json,[switch]$SingleDocument) {
       SANTA_PRIVATE_ENTRA=$entra; SANTA_OPERATOR_BINDING_PATH="$PSScriptRoot/operator-binding-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"}
 }
 function Get-PrivateEnvironmentDirectory { $PSScriptRoot }
+$server = $PSScriptRoot
+$script:edgePython = 'Read-TestRequest'
+function Read-TestRequest { $input | Out-String; $script:LASTEXITCODE=0 }
+function Get-PrivateHeldHttpsSelection($name,[switch]$Restricted,$ApprovedBinding,$DeviceSource) {
+    Assert-TestApproval $ApprovedBinding
+    if (!$Restricted) { throw 'Expected restricted mode' }
+    @{Facts=@{DeviceSource=$DeviceSource}}
+}
 function Read-PrivateVmStatusFile { '{}' }
 function Get-SantaPrivateVmDeploymentTarget {
     param([switch]$StrictIdentity, [scriptblock]$ReadAzure)
@@ -273,6 +281,40 @@ print(json.dumps({'action':'unchanged','bytes':123}))
 '@ | Set-Content "$server/policy_control.py"
         (& $command @operator -Action Backup).action | Should -Be 'unchanged'
         { & $command @operator -Action Backup -OperatorObjectId ([guid]::NewGuid()) } | Should -Throw '*Enrollment differs*'
+    }
+    It 'starts and stops only the approved Entra portal without needing a device' -Skip:$IsWindows {
+        $network = @{SourceCidr='1.1.1.1/32'; Confirm=$false}
+        { & $command localonly -Action StartPortal @network } | Should -Throw '*Entra HTTPS*'
+        { & $command school -Action StartPortal -SourceCidr '1.1.1.1/24' } | Should -Throw '*SourceCidr*'
+        { & $command school -Action Open -Portal @network } | Should -Throw '*sync command*'
+        & $command school -Action StartPortal @network -WhatIf | Should -BeNullOrEmpty
+        $start = & $command school -Action StartPortal @network
+        $start.device.portal | Should -BeTrue
+        $start.device.uuid | Should -BeNullOrEmpty
+        $start.device.action | Should -BeExactly 'start'
+        $start.source | Should -BeExactly $network.SourceCidr
+        $stop = & $command school -Action StopPortal @network
+        $stop.device.action | Should -BeExactly 'stop'
+        $stop.facts.DeviceSource | Should -BeExactly $network.SourceCidr
+    }
+    It 'binds portal and device routes to the same selected Mac for <Action>' -Skip:$IsWindows -ForEach @(
+        @{Action='StartSync'},@{Action='CheckSync'},@{Action='MaintainSync'},@{Action='StopSync'}
+    ) {
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like "*/.git" }
+        $folder = New-Item -ItemType Directory "$TestDrive/$Action"
+        [IO.File]::SetUnixFileMode($folder.FullName,448)
+        $instance = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        $opts = @{EnvironmentName='lab01'; Account='cli@example.org'; OperatorObjectId=$sub; Confirm=$false
+            PrivateDirectory=$folder.FullName; Action=$Action; ExpectedVmInstanceId=$instance; SourceCidr='1.1.1.1/32'}
+        $uuid = [guid]::NewGuid().ToString().ToUpperInvariant()
+        @{scope='one-pilot-enrollment-attempt-v1';binding=@{VmInstanceId=$instance}
+          request=@{origin='https://lab.example';hardware_uuid=$uuid;operator_username="entra-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa-$sub"}} |
+            ConvertTo-Json | Set-Content "$folder/export.mobileconfig.intent.json"
+        (& $command @opts).device.portal | Should -BeFalse
+        $combined = & $command @opts -Portal
+        $combined.device.portal | Should -BeTrue
+        $combined.device.uuid | Should -BeExactly $uuid
+        $combined.device.action | Should -BeExactly $Action.Replace('Sync','').ToLowerInvariant()
     }
     It 'plans under WhatIf, creates once with bound identity and uses saved intent for status' -Skip:$IsWindows {
         # Some runners place TestDrive under a Git checkout. Simulate an external directory.

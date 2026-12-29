@@ -43,7 +43,7 @@ def run(facts, directory, mode='issue', source=None, device=None):
     window = None
     if mode == 'device':
         import device_https
-        window = dict(uuid=device['uuid'], source=guest.public_source(source))
+        window = dict(uuid=device['uuid'], source=guest.public_source(source), portal=device.get('portal', False))
     elif mode == 'restricted':
         window = dict(id=uuid.uuid4().hex, source=guest.public_source(source))
     else:
@@ -195,7 +195,7 @@ def maintain(selected, directory):
         if action == 'renew':
             return run(selected['facts'], folder, 'renew')
         return run(selected['facts'], folder, 'device', selected['source'],
-                   dict(uuid=selected['device']['uuid'], action=action))
+                   dict(selected['device'], action=action))
 
     before = step('check')
     ingress.require(before['backup'] != 'failed', 'Policy backup failed')

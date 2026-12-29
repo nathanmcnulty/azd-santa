@@ -3,7 +3,9 @@
 Use this optional lab to see one Mac check in, then return it to standalone
 Monitor mode. If you only want Santa installed, [stop at the Intune pilot](deployment.md#intune-only-monitor-pilot).
 The lab uses a billable VM in West US 2 and defaults to temporary HTTPS access.
-Use `-KeepRunning` below for continuous device sync.
+For a [bookmarkable dashboard](zentral-portal.md), add `-ManagedSignIn -KeepRunning`
+to the guided Up command and follow the portal option below. The VM stays
+billable until you stop it.
 
 Start in the full checkout used for your [Intune deployment](deployment.md).
 Keep its original profile and status files in place. If you used the standalone
@@ -126,7 +128,7 @@ server that also backs up policy, replace the Up line above with this one.
 On a fresh replacement use `-RestoreFrom` with the same file in place of
 `-BackupKeyFile`. Follow [policy recovery](portable-policy.md) before
 connecting the Mac. See [device HTTPS and maintenance](https-edge.md#schedule-maintenance)
-to keep device access separate from browser access.
+for renewal and failure alerts.
 
 **Manual alternative** for teams without those setup permissions. Register
 the printed `CallbackUri`, require assignment, give the user `Santa.Operator`
@@ -139,19 +141,26 @@ Preconsent leaves interactive authentication and MFA in place. If Entra-only
 access is lost, retire the lab. [Local recovery](../experiments/vm/README.md#optional-entra-sign-in-on-a-fresh-vm)
 requires setup before first sign-in.
 
+Choose one address for HTTPS. Everyone behind that NAT can reach the sign-in
+page. Use a trusted network with a stable public IPv4 address.
+
 ```powershell
 $source = Read-Host 'Approved public IPv4 followed by /32'
-& $server @lab -Action Open -SourceCidr $source
 ```
 
-Open permits the app only from the selected address.
-Everyone behind that NAT can reach the sign-in page.
+**Everyday dashboard.** With approval for persistent access, start the portal,
+bookmark the printed link and sign in. You can close the terminal. Keep the
+portal running through enrollment in step 3.
 
-Wait for the opening notice. Keep the command running and visit
-`/accounts/login/` on the printed origin from the Mac’s network. Once Zentral
-opens, let the command finish closing access. Each window lasts at most five
-minutes. Reopen as needed after confirmed closure. If interrupted, follow
-[network recovery](https-edge.md#restricted-one-mac-application-window) before retrying.
+```powershell
+& $server @lab -Action StartPortal -SourceCidr $source
+```
+
+**Short trial.** Alternatively run `& $server @lab -Action Open -SourceCidr $source`.
+Wait for the opening notice, visit `/accounts/login/` on the printed origin
+and leave the command running until it closes access (at most five minutes).
+If interrupted, follow [network recovery](https-edge.md#restricted-one-mac-application-window)
+before retrying.
 
 ## 3. Enroll the Mac
 
@@ -169,6 +178,18 @@ $device = @{
     OperatorObjectId = $operator
 }
 & $server @lab @device -Action Enroll -Serial (Read-Host 'Serial') -HardwareUuid (Read-Host 'Hardware UUID')
+```
+
+**If you started the portal**, switch to the combined service now. The
+bookmark stays the same. The original operator must have signed in recently.
+Keep `$access` for checks, [scheduled maintenance](https-edge.md#schedule-maintenance)
+and shutdown.
+
+```powershell
+$access = @{SourceCidr=$source; Portal=$true}
+& $server @lab -Action StopPortal -SourceCidr $source
+& $server @lab @device @access -Action StartSync
+& $server @lab @device @access -Action CheckSync
 ```
 
 Keep the export private. Save the [source review notes](intune-sync-profile-publisher.md#prepare-the-zentral-qualification-offline)
@@ -198,16 +219,18 @@ Set-MgRequestContext -MaxRetry 0 -ClientTimeout 30
 Connect inspects the existing configuration, prepares or reuses the reviewed
 profile and applies it only to an unsynced baseline. Use `-WhatIf` for a
 read-only target preview. If the Mac still shows sync
-disabled, check its status in Company Portal. When `santactl status` shows
-the expected server, run `& $server @lab -Action Open -SourceCidr $source`
-again. During the window run `santactl sync` on the Mac. After closure, run
+disabled, check its status in Company Portal. Once the expected server appears,
+run `santactl sync` on the Mac. For the short trial, reopen the window first
+and wait for it to close after the sync. Then run
 `& $server @lab @device -Action Status`. Look for **Completed** and a fresh
 postflight matching the Mac’s successful sync time. Confirm Monitor mode and
 the active extension on the Mac. No rule publication is needed for this check.
 
 ### Pause and resume
 
-For a break during the same pilot, finish the HTTPS window and run
+A persistent listener restarts when the VM boots. To close access first,
+use StopPortal or StopSync with the same options you used at startup.
+For a break during the short trial, finish the HTTPS window and run
 `& $server @lab -Action Stop`. Keep the nested environment and the private
 folder. Later run `& $server @lab -Action Resume` to start the same deallocated
 VM and reset its shutdown schedule to two hours ahead. Check for `running`.
@@ -228,6 +251,8 @@ before disconnecting. Verify the Mac is back to its original rules.
 
 Wait for `santactl status` to show Monitor and sync disabled. Verify the
 extension and original rules. Confirm nothing else depends on the server.
+For the combined service, remove any maintenance schedule and run
+`& $server @lab @device @access -Action StopSync` before deallocating.
 Stop deallocates the VM. Check for `PowerState = deallocated` before Retire,
 which [deletes the lab group, disk and public IP](../experiments/vm/README.md#cost-and-stop-controls).
 

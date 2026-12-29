@@ -327,12 +327,16 @@ $network = Read-Host 'One approved public IPv4 address with /32'
 Start verifies the enrollment using the current operator sign-in. The device
 service starts at boot, uses the issued certificate and admits only the four
 Santa sync POST paths for that hardware UUID. The NSG and Caddy check the
-source address. Zentral still authenticates each request. The administrative
-site stays closed. Check verifies the guest and network. Use enrollment Status
+source address. Zentral still authenticates each request. Browser access is off by default. To serve the [Santa dashboard](zentral-portal.md)
+on that same /32, add `-Portal` to all three commands and to the schedule.
+Use the same switch on manual MaintainSync calls. Stop the previous mode
+before changing it. A mismatch can close the network while leaving the
+guest service installed. Inspect the selected VM and stop with the original
+settings before restarting. Check verifies the guest and network. Use enrollment Status
 and the Mac to confirm an actual sync.
 
 Stop restores the original deny rule before removing the service. Stop before
-opening a browser window or running certificate maintenance. The service does
+using temporary Open or standalone certificate maintenance. The service does
 not change VM shutdown schedules or renew certificates. It cannot serve a
 deallocated VM. Keep the enrollment directory and original source address.
 After an uncertain operation, inspect the selected NSG and guest unit before
@@ -363,7 +367,7 @@ Every hour the job checks the exact network rule, listener, local application
 port, certificate and backup timer when present. In the final third of the
 certificate lifetime it pauses device sync, runs the existing public TLS
 challenge with the application held closed and checks closure before bringing
-the same device route back. An ambiguous renewal can leave sync stopped.
+the same routes back. An existing device-only schedule cannot enable the portal. An ambiguous renewal can leave sync stopped.
 Use an email address for local sendmail delivery. If you already monitor
 the system journal, use `-Notify journal` instead. Route errors tagged
 `azd-santa` to your alerting system and check them with

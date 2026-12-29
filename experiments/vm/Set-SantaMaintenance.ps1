@@ -5,9 +5,10 @@ param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z',Options='None')][string]$EnvironmentName,
     [ValidateSet('Schedule','Remove','Run')][string]$Action='Schedule',
     [string]$PrivateDirectory, [string]$Account, [guid]$OperatorObjectId, [string]$SourceCidr,
-    [guid]$ExpectedVmInstanceId, [string]$Notify
+    [guid]$ExpectedVmInstanceId, [string]$Notify, [switch]$Portal
 )
 $ErrorActionPreference = 'Stop'
+if ($Portal -and $Action -ne 'Schedule') { throw 'Select -Portal when scheduling maintenance.' }
 if (!$IsLinux) { throw 'Schedule maintenance on a Linux controller with a persistent user manager.' }
 $unit = "azd-santa-maintain-$EnvironmentName"
 $directory = Join-Path $HOME '.config/azd-santa'
@@ -40,7 +41,8 @@ if ($Action -eq 'Run') {
     if ($saved.EnvironmentName -cne $EnvironmentName -or !(Test-AlertDestination $saved.Notify)) { throw 'Invalid maintenance settings.' }
     if (!$PSCmdlet.ShouldProcess($EnvironmentName,'Check sync, renew due TLS and alert on failure')) { return }
     try {
-        $options = @{EnvironmentName=$EnvironmentName; Account=$saved.Account; SourceCidr=$saved.SourceCidr
+        if ($saved.Contains('Portal') -and $saved.Portal -isnot [bool]) { throw 'Invalid portal setting.' }
+        $options = @{Portal=($saved.Portal -eq $true); EnvironmentName=$EnvironmentName; Account=$saved.Account; SourceCidr=$saved.SourceCidr
             OperatorObjectId=$saved.OperatorObjectId; PrivateDirectory=$saved.PrivateDirectory
             ExpectedVmInstanceId=$saved.ExpectedVmInstanceId}
         $result = & "$PSScriptRoot/Invoke-SantaZentralServer.ps1" @options -Action MaintainSync -Confirm:$false
@@ -76,11 +78,11 @@ $pwsh = Join-Path $PSHOME 'pwsh'
 foreach ($path in $pwsh,$PSCommandPath) {
     if ($path -cnotmatch '\A/[A-Za-z0-9_./-]+\z') { throw 'Use simple absolute paths for the scheduled command.' }
 }
-if (!$PSCmdlet.ShouldProcess($unit,"Check device sync hourly, temporarily admit public certificate validation when due and send failure alerts to $Notify")) { return }
+if (!$PSCmdlet.ShouldProcess($unit,"Check device sync hourly (portal: $($Portal.IsPresent)), temporarily admit public certificate validation when due and send failure alerts to $Notify")) { return }
 if ($Notify -ceq 'journal') {
     if (!(Test-Path /usr/bin/logger -PathType Leaf) -or !(Test-Path /dev/log)) { throw 'Configure local system logging before scheduling alerts.' }
 } elseif (!(Test-Path /usr/sbin/sendmail -PathType Leaf)) { throw 'Configure local sendmail before scheduling failure alerts.' }
-$settings = @{EnvironmentName=$EnvironmentName;Notify=$Notify;PrivateDirectory=$PrivateDirectory;Account=$Account
+$settings = @{Portal=$Portal.IsPresent;EnvironmentName=$EnvironmentName;Notify=$Notify;PrivateDirectory=$PrivateDirectory;Account=$Account
     OperatorObjectId=$OperatorObjectId;SourceCidr=$SourceCidr;ExpectedVmInstanceId=$ExpectedVmInstanceId}
 foreach ($folder in $directory,$units) {
     $item = [IO.Directory]::CreateDirectory($folder,[IO.UnixFileMode]448)

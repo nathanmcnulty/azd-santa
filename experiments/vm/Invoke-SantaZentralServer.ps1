@@ -21,7 +21,8 @@ Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
 and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
 Backup checks the current policy against storage using the Status inputs.
 StartSync, CheckSync and StopSync use the Status inputs and -SourceCidr.
-StartSync enables device HTTPS until explicitly stopped. It excludes admin pages.
+StartPortal and StopPortal use -SourceCidr for browser access before enrollment.
+Add -Portal to sync commands for the same access alongside device HTTPS.
 Enroll also requires -Serial and -HardwareUuid. Keep export.mobileconfig and
 its sidecars private. Use Status with the same directory after an unknown result.
 .EXAMPLE
@@ -30,15 +31,17 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','AddReadOnlyGroup','RemoveOperator','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
+    [ValidateSet('Plan','Up','AddReadOnlyGroup','RemoveOperator','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','StartPortal','StopPortal','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
     [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [switch]$SetupSignIn, [switch]$AdminGroup, [switch]$ReadOnlyGroup, [guid]$TenantId, [string]$ExpectedAccount,
-    [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [string]$Account, [guid]$OperatorObjectId,
+    [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [switch]$Portal, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
     [string]$BackupKeyFile, [string]$RestoreFrom,
     [ValidatePattern('\A[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\.santa\z',Options='None')][string]$Snapshot
 )
 $ErrorActionPreference = 'Stop'
 $flags = 'SANTA_PRIVATE_BACKEND_INSTALL','SANTA_PRIVATE_HTTPS_ORIGIN','SANTA_PRIVATE_ENTRA'
+$syncAction = $Action -in 'StartSync','CheckSync','StopSync','MaintainSync'
+if ($Portal -and !$syncAction) { throw 'Use -Portal with a sync command only.' }
 if ($ManagedSignIn -and !$RegisterOperator) { throw 'ManagedSignIn requires Up -RegisterOperator.' }
 if ($KeepRunning -and $Action -notin 'Up','Resume') { throw 'KeepRunning requires Up or Resume.' }
 if ($RegisterOperator -and $Action -ne 'Up') { throw 'RegisterOperator requires Up.' }
@@ -317,6 +320,46 @@ if ($Action -in 'Certificate','Open') {
     return
 }
 
+function Invoke-PersistentHttps([string]$Task, $Uuid, [bool]$Browser) {
+    & $vm {
+        param($approved,$task,$source,$uuid,$browser)
+        $network = @{}
+        if ($task -in 'stop','check','maintain') { $network.DeviceSource = $source }
+        $selected = Get-PrivateHeldHttpsSelection $approved.EnvironmentName -Restricted -ApprovedBinding $approved @network
+        $parent = Get-PrivateEnvironmentDirectory $approved.EnvironmentName
+        if ($task -ne 'stop' -and [IO.Path]::Exists((Join-Path $parent 'https-window.pending'))) {
+            throw 'Reconcile the previous HTTPS window first.'
+        }
+        $directory = Join-Path $parent ('device-' + [guid]::NewGuid().ToString('N'))
+        Assert-SantaPrivateDestination $directory
+        $null = [IO.Directory]::CreateDirectory($directory,[IO.UnixFileMode]448)
+        $request = @{ facts=$selected.Facts; source=$source; device=@{action=$task;uuid=$uuid;portal=$browser} }
+        $output = ($request | ConvertTo-Json -Compress -Depth 6) |
+            & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory device
+        if ($LASTEXITCODE -or !$output) { throw "Persistent HTTPS unconfirmed. Inspect the listener, network and $directory." }
+        $output | ConvertFrom-Json
+    } $binding $Task $SourceCidr $Uuid $Browser
+    if ($Browser -and $Task -in 'start','check') {
+        Write-Host "Santa dashboard: $($binding.Origin)/accounts/login/"
+    }
+}
+
+if ($syncAction -or $Action -in 'StartPortal','StopPortal') {
+    if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
+    $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain';StartPortal='start';StopPortal='stop'}[$Action]
+    $access = if (!$syncAction) { 'Entra dashboard only' } elseif ($Portal) { 'one Mac and Entra dashboard' } else { 'one Mac only' }
+    $operation = "$task persistent HTTPS from $SourceCidr ($access)"
+    if ($task -eq 'maintain') {
+        if (!$ExpectedVmInstanceId -or $binding.VmInstanceId -ne "$ExpectedVmInstanceId") { throw 'Maintenance requires the expected VM instance ID.' }
+        $operation += '. When due, pause HTTPS and temporarily admit public TLS for certificate renewal only'
+    }
+    if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
+    if (!$syncAction) {
+        Invoke-PersistentHttps $task $null $true
+        return
+    }
+}
+
 if ($Account -cnotmatch '\A[A-Za-z0-9.+_-]+@[A-Za-z0-9.-]+\z' -or !$OperatorObjectId -or $OperatorObjectId -eq [guid]::Empty) {
     throw 'Supply -Account (cached Azure CLI UPN) and -OperatorObjectId.'
 }
@@ -361,15 +404,7 @@ if ($Action -eq 'Backup') {
     $report | ConvertFrom-Json
     return
 }
-if ($Action -in 'StartSync','CheckSync','StopSync','MaintainSync') {
-    if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
-    $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain'}[$Action]
-    $operation = "$task persistent device-only TCP443 for one Mac from $SourceCidr"
-    if ($task -eq 'maintain') {
-        if (!$ExpectedVmInstanceId -or $binding.VmInstanceId -ne "$ExpectedVmInstanceId") { throw 'Maintenance requires the expected VM instance ID.' }
-        $operation += '. When due, pause device sync and temporarily admit public TLS for certificate renewal only'
-    }
-    if (!$PSCmdlet.ShouldProcess($binding.Origin,$operation)) { return }
+if ($syncAction) {
     $intent = $options.PrivateOutputPath + '.intent.json'
     $file = Get-Item -LiteralPath $intent -Force
     if ($file.LinkTarget -or $file.Length -gt 16384) { throw 'Invalid enrollment intent.' }
@@ -381,24 +416,8 @@ if ($Action -in 'StartSync','CheckSync','StopSync','MaintainSync') {
         $null = & $pilot @options -Action Status
         if ((Get-FileHash -LiteralPath $intent).Hash -cne $original.Hash) { throw 'Enrollment changed.' }
     }
-    & $vm {
-        param($approved,$task,$source,$uuid)
-        $network = @{}
-        if ($task -in 'stop','check','maintain') { $network.DeviceSource = $source }
-        $selected = Get-PrivateHeldHttpsSelection $approved.EnvironmentName -Restricted -ApprovedBinding $approved @network
-        $parent = Get-PrivateEnvironmentDirectory $approved.EnvironmentName
-        if ($task -ne 'stop' -and [IO.Path]::Exists((Join-Path $parent 'https-window.pending'))) {
-            throw 'Reconcile the previous HTTPS window first.'
-        }
-        $directory = Join-Path $parent ('device-' + [guid]::NewGuid().ToString('N'))
-        Assert-SantaPrivateDestination $directory
-        $null = [IO.Directory]::CreateDirectory($directory,[IO.UnixFileMode]448)
-        $request = @{ facts=$selected.Facts; source=$source; device=@{action=$task;uuid=$uuid} }
-        $output = ($request | ConvertTo-Json -Compress -Depth 6) |
-            & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory device
-        if ($LASTEXITCODE -or !$output) { throw "Device HTTPS unconfirmed. Inspect the listener, network and $directory." }
-        $output | ConvertFrom-Json
-    } $binding $task $SourceCidr $saved.request.hardware_uuid
+    if (!$saved.request.hardware_uuid) { throw 'Missing enrolled Mac identity.' }
+    Invoke-PersistentHttps $task $saved.request.hardware_uuid $Portal.IsPresent
     return
 }
 if ($Action -eq 'Status') {

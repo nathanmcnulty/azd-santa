@@ -31,6 +31,20 @@ Describe 'Santa maintenance alerts' -Skip:(!$IsLinux) {
         $capture.mail | Should -Match 'To: admin@example.org'
         $capture.alert | Should -BeNullOrEmpty
     }
+    It 'passes the scheduled portal selection to maintenance (<mode>)' -ForEach @(
+        @{mode='legacy';expected=$false}, @{mode='enabled';expected=$true}
+    ) {
+        $settings = @{EnvironmentName='demo';Notify='journal'}
+        if ($mode -eq 'enabled') { $settings.Portal=$true }
+        $settings | ConvertTo-Json | Set-Content $config
+        [IO.File]::SetUnixFileMode($config,384)
+        $stub = "$TestDrive/Invoke-SantaZentralServer.ps1"
+        try {
+            'param([switch]$Portal) $capture.portal=$Portal.IsPresent; @{action="check"}' | Set-Content $stub
+            $null = & $scriptPath -EnvironmentName demo -Action Run -Confirm:$false
+            $capture.portal | Should -Be $expected
+        } finally { 'throw "Private error details"' | Set-Content $stub }
+    }
     It 'rejects unknown destinations' {
         Set-TestDestination 'other'
         { & $scriptPath -EnvironmentName demo -Action Run -Confirm:$false } | Should -Throw '*Invalid maintenance settings*'

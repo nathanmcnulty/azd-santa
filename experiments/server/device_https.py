@@ -1,4 +1,5 @@
-"""Device-only HTTPS for the existing one-Mac Monitor enrollment. Original Unlicense."""
+"""Persistent HTTPS for the existing one-Mac Monitor enrollment. Original Unlicense."""
+import copy
 import ipaddress
 import json
 from pathlib import Path
@@ -13,20 +14,42 @@ STAGES = ('preflight', 'ruledownload', 'eventupload', 'postflight')
 
 
 def configuration(request, hardware_uuid):
-    device = uuid.UUID(hardware_uuid)
-    held.require(device.int and str(device).upper() == hardware_uuid, 'Expected the saved hardware UUID')
     destination = ipaddress.IPv4Address(request['destination'])
     held.require(destination in ipaddress.IPv4Network('10.247.0.0/27')
                  and 4 <= int(destination) % 256 < 31, 'Expected the private VM interface')
     config = held.application_config(request)
     server = config['apps']['http']['servers']['https']
-    match, = server['routes'][0]['match']
-    match['method'] = ['POST']
-    match['path'] = [f'/public/santa/sync/{stage}/{device}' for stage in STAGES]
-    # Keep authorization in Zentral. Only the device header is useful here.
-    handlers = server['routes'][0]['handle']
-    headers = next(h for h in handlers if h['handler'] == 'headers')
-    headers['request']['delete'].extend(['Cookie', 'Authorization'])
+    routes = server['routes']
+    base = routes.pop(0)
+    portal = request.get('portal', False)
+    held.require(type(portal) is bool and (portal or hardware_uuid is not None), 'Select a listener mode')
+
+    def route(methods, paths, strip):
+        item = copy.deepcopy(base)
+        match, = item['match']
+        match.update(method=methods, path=paths)
+        handlers = item['handle']
+        headers = next(h for h in handlers if h['handler'] == 'headers')
+        headers['request']['delete'].extend(strip)
+        routes.insert(-1, item)  # retain the terminal 421 for every other request
+        return handlers
+
+    if hardware_uuid is not None:
+        device = uuid.UUID(hardware_uuid)
+        held.require(device.int and str(device).upper() == hardware_uuid, 'Expected the saved hardware UUID')
+        route(['POST'], [f'/public/santa/sync/{stage}/{device}' for stage in STAGES],
+              ['Cookie', 'Authorization'])
+    if portal:
+        strip = ['Authorization', 'Zentral-Authorization']
+        # Send only the normal Entra login. Never forward the local recovery selector.
+        login = route(['GET'], ['/accounts/login/'], strip)
+        login.insert(0, {'handler': 'rewrite', 'uri': '/accounts/login/?recovery=0'})
+        home = route(['GET', 'HEAD'], ['/'], strip)
+        home.insert(0, {'handler': 'rewrite', 'uri': '/santa/'})
+        route(['GET', 'HEAD'], ['/accounts/entra/callback/', '/static/*', '/static_whitenoise/*'], strip)
+        route(['GET', 'HEAD', 'POST'], ['/accounts/logout/', '/santa/', '/santa/configurations/*',
+                                      '/santa/targets/*', '/santa/ballots/*', '/santa/machine/*',
+                                      '/santa/machines/*'], strip)
     return config
 
 
@@ -124,7 +147,8 @@ def script(facts, action, window):
     import base64
     import gzip
 
-    request = dict(held.render_request(facts), source=window['source'], destination=window['destination'])
+    request = dict(held.render_request(facts), source=window['source'], destination=window['destination'],
+                   portal=window.get('portal', False))
     files = {name: Path(__file__).with_name(name).read_text() for name in
              ('held_https_readiness.py', 'device_https.py', 'https_edge.py', 'prepare_https_proxy.py')}
     payload = json.dumps([files, request, window['uuid'], action]).encode()
