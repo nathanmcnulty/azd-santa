@@ -318,24 +318,24 @@ enroll the Mac. Let the administrative window close. With separate approval
 for ongoing device access, use the same lab and device inputs as Status.
 
 ```powershell
-$network = Read-Host 'One approved public IPv4 address with /32'
-& $server @lab @device -Action StartSync -SourceCidr $network
-& $server @lab @device -Action CheckSync -SourceCidr $network
-& $server @lab @device -Action StopSync -SourceCidr $network
+$access = @{SourceCidr = Read-Host 'One approved public IPv4 address with /32'}
+& $server @lab @device @access -Action StartSync
+& $server @lab @device @access -Action CheckSync
 ```
 
 Start verifies the enrollment using the current operator sign-in. The device
 service starts at boot, uses the issued certificate and admits only the four
 Santa sync POST paths for that hardware UUID. The NSG and Caddy check the
 source address. Zentral still authenticates each request. Browser access is off by default. To serve the [Santa dashboard](zentral-portal.md)
-on that same /32, add `-Portal` to all three commands and to the schedule.
-Use the same switch on manual MaintainSync calls. Stop the previous mode
+on that same /32, set `$access.Portal = $true` **before** StartSync.
+Reuse `@access` on manual MaintainSync calls. Stop the previous mode
 before changing it. A mismatch can close the network while leaving the
 guest service installed. Inspect the selected VM and stop with the original
 settings before restarting. Check verifies the guest and network. Use enrollment Status
 and the Mac to confirm an actual sync.
 
-Stop restores the original deny rule before removing the service. Stop before
+When finished, run `& $server @lab @device @access -Action StopSync`.
+This restores the original deny rule before removing the service. Stop before
 using temporary Open or standalone certificate maintenance. The service does
 not change VM shutdown schedules or renew certificates. It cannot serve a
 deallocated VM. Keep the enrollment directory and original source address.
@@ -357,10 +357,13 @@ Keep azd, az and Python available on its PATH. The controller needs the
 enrollment directory and the selected Azure account. An expired CLI login
 requires interactive attention. The scheduler stores no Azure credentials.
 
+Reuse `$access` from StartSync above or the [combined setup](zentral-quickstart.md#3-enroll-the-mac).
+Keep the same source and portal selection. Only schedule after CheckSync succeeds.
+
 ```powershell
 $schedule = './experiments/vm/Set-SantaMaintenance.ps1'
-$health = & $server @lab @device -Action CheckSync -SourceCidr $network
-& $schedule @lab @device -SourceCidr $network -ExpectedVmInstanceId $health.vm_instance_id -Notify 'admin@example.org'
+$health = & $server @lab @device @access -Action CheckSync
+& $schedule @lab @device @access -ExpectedVmInstanceId $health.vm_instance_id -Notify 'admin@example.org'
 ```
 
 Every hour the job checks the exact network rule, listener, local application
