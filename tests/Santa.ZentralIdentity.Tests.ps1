@@ -25,6 +25,11 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
                 if ($Uri -like '/v1.0/groups/*/appRoleAssignments') {
                     return [pscustomobject]@{value=@($objects.Values | Where-Object { $_['principalType'] -eq 'Group' -and $_.principalId -eq $Uri.Split('/')[3] })}
                 }
+                if ($Uri.StartsWith('/v1.0/oauth2PermissionGrants?')) {
+                    $page = [pscustomobject]@{value=@($objects.Values | Where-Object { $_.ContainsKey('consentType') })}
+                    if ($moreGrants) { $page | Add-Member NoteProperty '@odata.nextLink' 'next' }
+                    return $page
+                }
                 if ($Uri.EndsWith('/appRoleAssignedTo')) {
                     return [pscustomobject]@{value=@($objects.Values | Where-Object { $_.ContainsKey('principalType') })}
                 }
@@ -56,6 +61,7 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         $directoryTenant = [guid]::NewGuid().ToString()
         $resourceId = [guid]::NewGuid().ToString()
         $retries = 0
+        $moreGrants = $false
         $badConsent = $false
         $argsForSetup = @{EnvironmentName='school01';SubscriptionId=[guid]::NewGuid();TenantId=$directoryTenant
             OperatorObjectId=[guid]::NewGuid();ExpectedAccount='setup@example.invalid';Confirm=$false}
@@ -120,6 +126,43 @@ Describe 'Disposable Entra registration' -Skip:$IsWindows {
         & $command @argsForSetup -Action Remove
         $log | Should -Contain "DELETE /v1.0/groups/$reader"
         Test-Path "$file.json.readonly" | Should -BeFalse
+    }
+    Context 'after a group member consents' {
+        AfterEach { Get-ChildItem "$TestDrive/.config/azd-santa/school01.entra*" | Remove-Item }
+        BeforeEach {
+            $null = & $command @argsForSetup -Action Register
+            $saved = Get-Content "$file.json.complete" -Raw | ConvertFrom-Json
+            $person = [guid]::NewGuid().ToString()
+            $objects.default = @{principalId=$person;principalType='User';resourceId=$saved.principal;appRoleId=[guid]::Empty.ToString()}
+            $objects.personal = @{id='personal';clientId=$saved.principal;principalId=$person;resourceId=$resourceId
+                consentType='Principal';scope='profile openid'}
+            $log.Clear()
+        }
+        It 'allows adding Read Only and retiring the app without changing personal assignments' {
+            & $command @argsForSetup -Action AddReadOnlyGroup
+            $log | Should -Contain "GET /v1.0/oauth2PermissionGrants?`$filter=clientId eq '$($saved.principal)'"
+            & $command @argsForSetup -Action Remove
+            $log | Should -Contain "DELETE /v1.0/servicePrincipals/$($saved.principal)"
+            $log | Should -Not -Contain 'DELETE /v1.0/oauth2PermissionGrants/personal'
+        }
+        It 'blocks writes for <case>' -ForEach @('missing','wrong user','wrong client','scope','tenant','role','group','resource','duplicate','paged').ForEach({ @{case=$_} }) {
+            switch ($case) {
+                'missing' { $objects.Remove('personal') }
+                'wrong user' { $objects.personal.principalId = [guid]::NewGuid().ToString() }
+                'wrong client' { $objects.personal.clientId = [guid]::NewGuid().ToString() }
+                'scope' { $objects.personal.scope += ' User.Read' }
+                'tenant' { $objects.personal.consentType = 'AllPrincipals' }
+                'role' { $objects.default.appRoleId = $saved.role }
+                'group' { $objects.default.principalType = 'Group' }
+                'resource' { $objects.default.resourceId = [guid]::NewGuid().ToString() }
+                'duplicate' { $objects.extra = $objects.default.Clone() }
+                'paged' { $moreGrants = $true }
+            }
+            { & $command @argsForSetup -Action AddReadOnlyGroup } | Should -Throw
+            { & $command @argsForSetup -Action Remove } | Should -Throw
+            @($log | Where-Object { $_ -notlike 'GET *' }).Count | Should -Be 0
+            Test-Path $file | Should -BeTrue
+        }
     }
     It 'binds only the installed managed identity without creating an app password' {
         $null = & $command @argsForSetup -Action Register -ManagedSignIn

@@ -85,7 +85,10 @@ named `Santa Zentral <environment> <role>`.
 
 **To add Read Only later**, run this from the same workstation using the
 original setup values. You can rerun it to verify an existing group.
-No VM redeployment is needed.
+No VM redeployment is needed. If a member has already signed in, Entra
+may show a default assignment for that user. Adding Read Only and removing
+the app both accept it when the same user has personal consent for just
+`openid profile` on this app. Leave that assignment in place.
 
 ```powershell
 & $server @lab @identity -Action AddReadOnlyGroup -SetupSignIn
