@@ -23,7 +23,7 @@
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
-          "sha256": "0ac248a5be63fd8101ee67d7baf511171dc081f5eb984b1be3f952b4dbf37f48"
+          "sha256": "9da8bd2583838fabf5046ec5405f54cb94e161c207cc848daffce3b2cf281c4e"
         }
       ]
     },
@@ -45,7 +45,7 @@
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
-          "sha256": "0ac248a5be63fd8101ee67d7baf511171dc081f5eb984b1be3f952b4dbf37f48"
+          "sha256": "9da8bd2583838fabf5046ec5405f54cb94e161c207cc848daffce3b2cf281c4e"
         },
         {
           "path": "experiments/vm/infra/host.bicep",
@@ -182,7 +182,7 @@
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
-          "sha256": "0ac248a5be63fd8101ee67d7baf511171dc081f5eb984b1be3f952b4dbf37f48"
+          "sha256": "9da8bd2583838fabf5046ec5405f54cb94e161c207cc848daffce3b2cf281c4e"
         }
       ]
     },
@@ -204,7 +204,7 @@
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
-          "sha256": "0ac248a5be63fd8101ee67d7baf511171dc081f5eb984b1be3f952b4dbf37f48"
+          "sha256": "9da8bd2583838fabf5046ec5405f54cb94e161c207cc848daffce3b2cf281c4e"
         }
       ]
     },
@@ -226,7 +226,7 @@
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
-          "sha256": "0ac248a5be63fd8101ee67d7baf511171dc081f5eb984b1be3f952b4dbf37f48"
+          "sha256": "9da8bd2583838fabf5046ec5405f54cb94e161c207cc848daffce3b2cf281c4e"
         }
       ]
     },

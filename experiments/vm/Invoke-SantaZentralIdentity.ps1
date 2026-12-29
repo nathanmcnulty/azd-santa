@@ -73,8 +73,8 @@ function Require-Id([string]$Value) {
     $Value
 }
 
-function Assert-Grant($Grant,$Principal,$Resource) {
-    if ($Grant.clientId -ne $Principal -or $Grant.principalId -ne "$OperatorObjectId" -or
+function Assert-Grant($Grant,$Principal,$Resource,$UserId) {
+    if ($Grant.clientId -ne $Principal -or $Grant.principalId -ne "$UserId" -or
         $Grant.resourceId -ne $Resource -or $Grant.consentType -cne 'Principal' -or
         (($Grant.scope -split ' ' | Sort-Object) -join ' ') -cne 'openid profile' -or
         $Grant.id -cnotmatch '\A[A-Za-z0-9_-]{1,256}={0,2}\z') { throw 'Unexpected operator consent. Inspect Entra.' }
@@ -154,10 +154,10 @@ if ($Action -eq 'Register') {
     $grant = Send-DirectoryRequest POST oauth2PermissionGrants @{
         clientId=$state.principal; consentType='Principal'; principalId="$OperatorObjectId"; resourceId=$resourceId; scope='openid profile'
     }
-    Assert-Grant $grant $state.principal $resourceId
+    Assert-Grant $grant $state.principal $resourceId $OperatorObjectId
     $state.grant = $grant.id
     $confirmed = Send-DirectoryRequest GET "oauth2PermissionGrants/$($state.grant)"
-    Assert-Grant $confirmed $state.principal $resourceId
+    Assert-Grant $confirmed $state.principal $resourceId $OperatorObjectId
     if ($confirmed.id -cne $state.grant) { throw 'Operator consent readback mismatch.' }
     if ($app.groupMembershipClaims -cne 'ApplicationGroup') { throw 'Missing assigned group claims.' }
     $state.adminGroup = New-RoleGroup 'Administrators' $role
@@ -214,7 +214,7 @@ $marker = "azd-santa-$($state.role)"
 $app = Send-DirectoryRequest GET "applications/$($state.application)"
 $sp = Send-DirectoryRequest GET "servicePrincipals/$($state.principal)"
 $grant = Send-DirectoryRequest GET "oauth2PermissionGrants/$($state.grant)"
-Assert-Grant $grant $state.principal $resourceId
+Assert-Grant $grant $state.principal $resourceId $OperatorObjectId
 if ($grant.id -cne $state.grant -or $app.id -ne $state.application -or $app.appId -ne $state.client -or
     $app.displayName -cne $name -or $app.signInAudience -cne 'AzureADMyOrg' -or $marker -cnotin $app.tags -or
     $app.web.redirectUris.Count -ne 1 -or $app.web.redirectUris[0] -cne $state.callback -or
@@ -263,11 +263,31 @@ foreach ($gid in $groups.Keys) {
         }
     }
 }
-if ($assignments.PSObject.Properties['@odata.nextLink'] -or $assignments.value.Count -ne $roles.Count) {
+# Personal consent can add a default user assignment alongside the group roles.
+# Verify it against the same application's grants without granting or deleting any role.
+if ($assignments.PSObject.Properties['@odata.nextLink']) {
+    throw 'Operator assignment changed. No removal submitted.'
+}
+if ($twoRoles -and $Action -in 'Remove','AddReadOnlyGroup' -and $assignments.value.Count -gt $roles.Count) {
+    $grants = Send-DirectoryRequest GET "oauth2PermissionGrants?`$filter=clientId eq '$($state.principal)'"
+    if ($grants.PSObject.Properties['@odata.nextLink']) { throw 'Incomplete consent list. Inspect Entra.' }
+    foreach ($entry in $assignments.value) {
+        if ($entry.appRoleId -ne [guid]::Empty.ToString()) { continue }
+        $person = Require-Id $entry.principalId
+        $personal = @($grants.value | Where-Object { $_.principalId -eq $person })
+        if ($roles.ContainsKey($person) -or $entry.principalType -cne 'User' -or
+            $entry.resourceId -ne $state.principal -or $personal.Count -ne 1) {
+            throw 'Unexpected default assignment. Inspect Entra.'
+        }
+        Assert-Grant $personal[0] $state.principal $resourceId $person
+        $roles.Add($person, [guid]::Empty.ToString())
+    }
+}
+if ($assignments.value.Count -ne $roles.Count) {
     throw 'Operator assignment changed. No removal submitted.'
 }
 foreach ($member in $roles.Keys) {
-    $kind = if ($member -eq "$OperatorObjectId") { 'User' } else { 'Group' }
+    $kind = if (!$groups.ContainsKey($member)) { 'User' } else { 'Group' }
     if (@($assignments.value | Where-Object {
         $_.principalId -eq $member -and $_.principalType -ceq $kind -and
         $_.appRoleId -eq $roles[$member] -and $_.resourceId -eq $state.principal

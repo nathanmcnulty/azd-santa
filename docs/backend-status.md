@@ -57,9 +57,21 @@ A separate local check used synthetic sign-ins and rendered Zentral’s HTML
 in Chromium. The original reader policy showed empty scoped client mode
 and path rule tabs. The updated policy showed both entries without edit links.
 Readers received HTTP 403 on the create page. The administrator retained
-edit links and could open that page. No group member signed in through
-a live Entra browser session.
-The test did not deploy a VM or exercise the browser callback with that grant.
+edit links and could open that page.
+
+### Live Entra group sign-ins
+
+On December 29, 2026, the same user signed in twice on a disposable VM
+with a manually registered app. In Read Only, the server confirmed access
+to view configurations and rules and denied permission to add configurations
+or change rules. After switching to Administrators and signing in again,
+the server confirmed administrator access and both write permissions.
+The test made no policy changes.
+
+Personal consent left a default user assignment on the enterprise app.
+The lab used separate cleanup commands and verified removal of the VM,
+app, enterprise app, groups and grants. Guided cleanup after personal
+consent still needs a live run.
 
 ## Evidence and remaining work
 
