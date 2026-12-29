@@ -234,6 +234,8 @@ Use `& $server @lab -Action Stop` to deallocate the VM and
 If you disabled the listener with StopPortal or StopSync before the pause,
 restart it separately. Use StartPortal to sign in again if needed, then
 StopPortal and `& $server @lab @device @access -Action StartSync` for combined access.
+With sync running, [use MaintainSync](https-edge.md#renew-during-persistent-sync)
+to check the certificate and renew when due.
 
 **Short trial.** Finish the HTTPS window and run
 `& $server @lab -Action Stop`. Keep the nested environment and the private
@@ -242,8 +244,8 @@ VM and reset its shutdown schedule to two hours ahead. Check for `running`.
 Resume does not open access, repeat enrollment or extend the one-day Entra
 credential. Use Open again to sign in and verify the service.
 
-For a retained lab, [check certificate expiry and renew when due](https-edge.md#certificate-maintenance).
-A disposable pilot usually finishes before renewal is needed.
+Use [standalone certificate maintenance](https-edge.md#certificate-maintenance)
+only when all listeners are stopped.
 
 ## 5. Return to standalone Monitor mode
 

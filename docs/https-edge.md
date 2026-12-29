@@ -342,6 +342,8 @@ deallocated VM. Keep the enrollment directory and original source address.
 After an uncertain operation, inspect the selected NSG and guest unit before
 any retry. A controller interruption may leave the listener and access active.
 
+### Renew during persistent sync
+
 To check now and renew only if due, reuse the same access settings and
 the VM identity returned by a successful check. Renewal briefly pauses
 both routes and opens public TLS for certificate validation.
