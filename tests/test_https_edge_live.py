@@ -170,6 +170,13 @@ class ActualHeaders(unittest.TestCase):
                             self.assertNotIn('zentral-authorization', headers)
                             self.assertNotIn('authorization', headers)
                         self.assertEqual(calls[-6:-3], ['/accounts/login/?recovery=0', callback, '/santa/'])
+                        # Pinned Zentral mounts target details and event feeds under targets/.
+                        for page in ('/santa/targets/', '/santa/targets/binary/example/',
+                                     '/santa/targets/bundle/example/', '/santa/targets/metabundle/example/',
+                                     '/santa/targets/certificate/example/events/',
+                                     '/santa/targets/teamid/example/events/fetch/'):
+                            self.assertEqual(request('GET', page)[0], 200, page)
+                            self.assertEqual(calls[-1], page)
                     else:
                         blocked.extend([('GET', '/'), ('GET', '/santa/'), ('GET', '/accounts/login/')])
                     count = len(calls)

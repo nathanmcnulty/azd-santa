@@ -328,7 +328,7 @@ service starts at boot, uses the issued certificate and admits only the four
 Santa sync POST paths for that hardware UUID. The NSG and Caddy check the
 source address. Zentral still authenticates each request. Browser access is off by default. To serve the [Santa dashboard](zentral-portal.md)
 on that same /32, set `$access.Portal = $true` **before** StartSync.
-Reuse `@access` on manual MaintainSync calls. Stop the previous mode
+Stop the previous mode
 before changing it. A mismatch can close the network while leaving the
 guest service installed. Inspect the selected VM and stop with the original
 settings before restarting. Check verifies the guest and network. Use enrollment Status
@@ -341,6 +341,15 @@ not change VM shutdown schedules or renew certificates. It cannot serve a
 deallocated VM. Keep the enrollment directory and original source address.
 After an uncertain operation, inspect the selected NSG and guest unit before
 any retry. A controller interruption may leave the listener and access active.
+
+To check now and renew only if due, reuse the same access settings and
+the VM identity returned by a successful check. Renewal briefly pauses
+both routes and opens public TLS for certificate validation.
+
+```powershell
+$health = & $server @lab @device @access -Action CheckSync
+& $server @lab @device @access -Action MaintainSync -ExpectedVmInstanceId $health.vm_instance_id
+```
 
 ## Schedule maintenance
 

@@ -228,9 +228,14 @@ the active extension on the Mac. No rule publication is needed for this check.
 
 ### Pause and resume
 
-A persistent listener restarts when the VM boots. To close access first,
-use StopPortal or StopSync with the same options you used at startup.
-For a break during the short trial, finish the HTTPS window and run
+**Everyday access.** A persistent listener restarts when the VM boots.
+Use `& $server @lab -Action Stop` to deallocate the VM and
+`& $server @lab -Action Resume -KeepRunning` to restart a continuous deployment.
+If you disabled the listener with StopPortal or StopSync before the pause,
+restart it separately. Use StartPortal to sign in again if needed, then
+StopPortal and `& $server @lab @device @access -Action StartSync` for combined access.
+
+**Short trial.** Finish the HTTPS window and run
 `& $server @lab -Action Stop`. Keep the nested environment and the private
 folder. Later run `& $server @lab -Action Resume` to start the same deallocated
 VM and reset its shutdown schedule to two hours ahead. Check for `running`.
