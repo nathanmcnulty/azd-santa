@@ -87,7 +87,7 @@ function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding,[swit
         return [pscustomobject]@{
             RenewalDue=(!$changed -and $EnvironmentName -ne 'early')
             Fingerprint=if ($changed) { 'b'*64 } else { 'a'*64 }
-            ExpiresUtc=if ($changed) { [datetime]'2030-04-01Z' } else { [datetime]'2030-01-01Z' }
+            ExpiresUtc=if ($changed) { ([datetime]'2030-04-01Z').ToUniversalTime() } else { ([datetime]'2030-01-01Z').ToUniversalTime() }
         }
     }
     @{acme_empty=($EnvironmentName -ne 'full')}

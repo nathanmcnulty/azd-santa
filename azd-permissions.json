@@ -85,7 +85,7 @@
       "rationale": "StartPortal enables persistent dashboard access before enrollment. StopPortal closes it. StartSync admits one device by default and adds the dashboard only with -Portal. CheckPortal and CheckSync observe the listener and exact NSG rule. The status guide uses these checks only with a supplied network. StopSync restores deny-all before disabling the service. The optional Linux user timer checks this service and requests held certificate renewal when due. It sends a failure alert using local sendmail or the local system log. Renewal preserves the selected routes. No Intune change.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "zentral/Status.ps1", "sha256": "c39fce3bb275dc4b358a5fa610150537b63f7e22d18b8a177ec372ecce845a6a" },
+        { "path": "zentral/Status.ps1", "sha256": "638ccaa437cc16d1318a4796946ac610b6aec4d1eb11299c566657ccbc778b30" },
         { "path": "experiments/vm/Set-SantaMaintenance.ps1", "sha256": "2f48d354123fc81dea7ba27d6d96a975cce8939778aeea2733c70cc0cd743041" },
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
@@ -313,7 +313,7 @@
       "rationale": "Default Plan has no cloud calls. Explicit Create reuses read-only host attestation and one recipient-sealed enrollment worker; exclusive local intent precedes one bounded Run Command. Optional same-invocation Observe cannot create. Full Monitor profile is written owner-private without console credential exposure. No new scopes, grants, authentication, operator reset or MDM assignment.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "zentral/Status.ps1", "sha256": "c39fce3bb275dc4b358a5fa610150537b63f7e22d18b8a177ec372ecce845a6a" },
+        { "path": "zentral/Status.ps1", "sha256": "638ccaa437cc16d1318a4796946ac610b6aec4d1eb11299c566657ccbc778b30" },
         { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "c68f7960c5bc674672ccbed6ea82a875dbdc301b477b656dba7e57260de9ed87" },
         {
           "path": "experiments/server/PilotEnrollmentTransport.psm1",
@@ -743,7 +743,7 @@
       "rationale": "The standalone status command reads the selected azd values and Azure CLI account selection, then reads the exact resource group, VM, deployment and one VM instance view. It reports management state and validated local evidence. This inventory describes read operations from source and does not grant access or verify effective RBAC.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "zentral/Status.ps1", "sha256": "c39fce3bb275dc4b358a5fa610150537b63f7e22d18b8a177ec372ecce845a6a" },
+        { "path": "zentral/Status.ps1", "sha256": "638ccaa437cc16d1318a4796946ac610b6aec4d1eb11299c566657ccbc778b30" },
         {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
         {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "e48e7636333a00a24623599b2403b14f4b7b2f7c4b86542ed1b5c0984e05c60c"},
         {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}

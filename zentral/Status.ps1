@@ -27,6 +27,7 @@ $report = [ordered]@{
     RenewalDue = $null
     BackupJob = 'Not checked'
     MacSync = 'Not checked'
+    LastPreflightUTC = $null
     LastCompletedUTC = $null
     NextStep = $power.NextStep
 }
@@ -66,8 +67,11 @@ try {
     $report.HTTPS = 'Listener verified'
     $report.RenewalDue = $health.renewal_due
     $report.BackupJob = $health.backup
-    if ($report.RenewalDue) { $next += 'Schedule certificate renewal.' }
-    if ($report.BackupJob -eq 'failed') { $next += 'Check the backup job before retirement.' }
+    if ($report.BackupJob -eq 'failed') { $next += 'Resolve the backup failure before renewal or retirement.' }
+    elseif ($report.RenewalDue) {
+        $next += if ($check.Action -eq 'CheckPortal') { 'Follow dashboard-only renewal in zentral/status.md.' }
+                 else { 'Follow the MaintainSync procedure for this Mac.' }
+    }
 } catch {
     $report.HTTPS = $report.BackupJob = 'Unconfirmed'
     $next += 'Check the network, service mode and previous HTTPS attempt.'
@@ -77,6 +81,7 @@ if ($check.Action -eq 'CheckSync') {
         $mac = & $server @target -Action Status 2>$null 6>$null
         if ($mac.State -cnotin 'Started','Completed','NoCheckIn') { throw 'Incomplete Mac check.' }
         $report.MacSync = $mac.State
+        $report.LastPreflightUTC = $mac.PreflightUtc
         $report.LastCompletedUTC = $mac.PostflightUtc
         $next += if ($mac.State -eq 'NoCheckIn') { 'Verify Intune delivery on the Mac.' }
                  else { 'Check the sync time against the expected interval.' }

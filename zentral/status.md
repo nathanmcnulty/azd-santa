@@ -16,15 +16,29 @@ It excludes backups and usage charges. Check Azure Cost Management for actual sp
 ## Check the running service
 
 On Linux or macOS, choose **one** command for the service you started.
-Use the original public IPv4 with /32. After enrollment, reuse the
-[device and access settings](../docs/zentral-quickstart.md#3-enroll-the-mac).
+Use the original public IPv4 with /32.
+
+**Dashboard only** before connecting a Mac
 
 ```powershell
-# Dashboard only, before connecting a Mac
 $source = Read-Host 'Original public IPv4 followed by /32'
 ./zentral/Status.ps1 @lab -SourceCidr $source
+```
 
-# One Mac, with or without dashboard access
+**One Mac** after starting sync
+
+Reuse `$device` and `$access` from setup. In a new session, use the
+[read-only registration lookup](README.md#continue-or-stop) to set
+`$lab`, `$operator` and `$source`. Use the original enrollment folder and
+omit `Portal` for device-only sync. Do not repeat enrollment.
+
+```powershell
+$device = @{
+    PrivateDirectory = Join-Path $HOME $lab.EnvironmentName
+    Account = Read-Host 'Azure CLI account UPN'
+    OperatorObjectId = $operator
+}
+$access = @{SourceCidr=$source; Portal=$true}
 ./zentral/Status.ps1 @lab @device @access
 ```
 
@@ -41,11 +55,23 @@ backup job cannot prove the recovery file works or an archive is current.
 - **HTTPS unconfirmed** — check the original network and portal selection,
   then [inspect the previous attempt](../docs/zentral-quickstart.md#if-a-step-stops).
   Avoid starting another deployment.
-- **Renewal due** — follow [certificate maintenance](../docs/https-edge.md#schedule-maintenance).
+- **Renewal due** — resolve backup failures first. For a connected Mac,
+  use [MaintainSync](../docs/https-edge.md#renew-during-persistent-sync).
+  For a dashboard without sync, use [dashboard-only renewal](#dashboard-only-renewal).
 - **Backup off or failed** — before retirement, [check policy backup](../docs/portable-policy.md).
   A fresh server has no hourly job until backup is configured and enrollment finishes.
 - **Mac unconfirmed or overdue** — sign in again as the enrollment operator,
   check Intune delivery and [verify on the Mac](../docs/zentral-quickstart.md#4-review-and-connect).
+
+### Dashboard-only renewal
+
+With approval, run `& $server @lab -Action StopPortal -SourceCidr $source`
+using the [original setup values](README.md#continue-or-stop). Follow
+[standalone certificate maintenance](../docs/https-edge.md#certificate-maintenance)
+to inspect the certificate, verify the VM instance and run Maintain. This can
+temporarily open public TCP443 for certificate validation. Confirm closure and
+check the expiry before running `& $server @lab -Action StartPortal -SourceCidr $source`.
+If any step is uncertain, inspect it before continuing.
 
 ## Architecture and acceptance
 

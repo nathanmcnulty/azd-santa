@@ -48,8 +48,19 @@ $edgeResult
         $report = & $status school -SourceCidr $access.SourceCidr
         $calls.Action | Should -Be 'CheckPortal'
         $report.CertificateExpiryUTC.Hour | Should -Be 0
-        $report.NextStep | Should -Match 'renewal.*backup'
+        $report.NextStep | Should -Match 'backup failure before renewal'
         $report.MacSync | Should -Be 'Not checked'
+    }
+    It 'selects the renewal procedure for the active listener' {
+        $edgeResult.renewal_due = $true
+        (& $status school -SourceCidr $access.SourceCidr).NextStep | Should -Match 'dashboard-only'
+        (& $status school @device @access).NextStep | Should -Match 'MaintainSync'
+    }
+    It 'shows the start time even before the first completed sync' {
+        $syncResult = @{ State='Started'; PreflightUtc='2026-12-30T12:10:00.000000Z'; PostflightUtc=$null }
+        $report = & $status school @device @access
+        $report.LastPreflightUTC | Should -Be $syncResult.PreflightUtc
+        $report.LastCompletedUTC | Should -BeNullOrEmpty
     }
     It 'reports Mac history independently from the listener when <failAction> fails' -ForEach @(
         @{failAction='CheckSync';httpsState='Unconfirmed';macState='Completed'}
