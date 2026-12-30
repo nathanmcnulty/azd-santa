@@ -137,7 +137,12 @@ The transaction requires a caller that checks the live held listener and
 firewall and supplies bounded Azure transport and durable attempt storage.
 
 Run the initial laboratory trial from `experiments/vm` with an existing,
-running VM and empty ACME state. The command reuses the selected nested `azd`
+running VM without an ACME certificates directory. Caddy can reuse account
+files from a failed order. Partial certificate storage requires inspection.
+After an initial probe timeout, the controller requires confirmed network and
+listener closure before checking the saved certificate. A valid local result
+reports a fingerprint and expiry. Only an external observation reports HTTP 503.
+A timeout during renewal still requires reconciliation. The command reuses the selected nested `azd`
 environment and asks before any guest activation or Azure network write.
 
 ```powershell
@@ -242,6 +247,10 @@ proxy/firewall active, all seven original containers preserved, and the saved
 synthetic database projection unchanged at SHA256
 `83fdb03336b3c791b41eaf5d68a6ea0ea59c2628a6d08c5a3c031054def49c81`.
 No public ingress was opened by this repair or reboot test.
+
+When upgrading a running persistent portal, stop it with the checkout used
+to start it before switching versions. The guest verifies the exact proxy
+configuration, including the startup page.
 
 ## Restricted one-Mac application window
 

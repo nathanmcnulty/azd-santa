@@ -103,17 +103,26 @@ class CertificateWindow(unittest.TestCase):
         with patch.object(readiness, 'observe', return_value={'acme_empty': True}) as observe, \
              patch.object(readiness, 'checked_certificate', return_value=leaf) as checked, \
              patch.object(readiness, 'command', return_value='notBefore=Jan  1 00:00:00 2030 GMT') as command:
-            self.assertEqual(readiness.trial_guest(request), {'acme_empty': True})
+            self.assertTrue(readiness.trial_guest(request)['can_issue'])
             checked.assert_not_called()
             observe.return_value = {'acme_empty': False}
-            result = readiness.trial_guest(request)
+            with tempfile.TemporaryDirectory() as folder:
+                request['state'] = folder
+                acme = Path(folder) / 'acme'
+                (acme / 'users').mkdir(parents=True)
+                self.assertTrue(readiness.trial_guest(request)['can_issue'])
+                checked.assert_not_called()
+                (acme / 'certificates').mkdir()
+                self.assertFalse(readiness.can_issue(request))
+            with patch.object(readiness, 'can_issue', return_value=False):
+                result = readiness.trial_guest(request)
             checked.assert_called_once_with(request)
             self.assertEqual(result['renew_after_utc'], '2030-03-02T00:00:00.000000+00:00')
             self.assertEqual(result['certificate_sha256'], leaf['certificate_sha256'])
             command.assert_called_once_with('/usr/bin/openssl', 'x509', '-in', str(readiness.certificate_path(request)),
                                             '-noout', '-startdate')
             command.return_value = 'notBefore=Apr  1 00:00:00 2030 GMT'
-            with self.assertRaisesRegex(ValueError, 'lifetime'):
+            with patch.object(readiness, 'can_issue', return_value=False), self.assertRaisesRegex(ValueError, 'lifetime'):
                 readiness.trial_guest(request)
 
     def test_controller_compares_renewal_against_the_stored_certificate(self):
@@ -332,7 +341,10 @@ class CertificateWindow(unittest.TestCase):
     def test_interrupted_restricted_put_can_take_effect_after_original_readback(self):
         self.exercise_controller('restricted', interrupt_put=True)
 
-    def exercise_controller(self, mode, *, interrupt_put=False, sleep=None):
+    def test_issuance_timeout_closes_access_before_local_recheck(self):
+        self.exercise_controller('issue', timeout=True)
+
+    def exercise_controller(self, mode, *, interrupt_put=False, sleep=None, timeout=False):
         pending = []
         history = []
         selected = self.selected
@@ -361,6 +373,8 @@ class CertificateWindow(unittest.TestCase):
             return unittest.mock.MagicMock(**{'__enter__.return_value.status': 202})
         def observe(*args):
             history.append('probe')
+            if timeout:
+                raise TimeoutError
             return {'http_status': 503} if mode == 'issue' else {'http_status': 503, **renewed}
         credentials = dict(tenant=selected['TenantId'], subscription=selected['SubscriptionId'], accessToken='fixture')
         with tempfile.TemporaryDirectory() as folder, patch.object(trial.arm, 'resolve_cli'), \
@@ -390,8 +404,13 @@ class CertificateWindow(unittest.TestCase):
                 self.assertEqual(history, ['start', 'open', 'restore', 'stop'])
                 self.assertTrue(json.loads((Path(folder) / 'ingress-outcome.json').read_bytes())['verified_closed'])
                 return
-            result = trial.run(selected, Path(folder), mode)
-            expected = {'http_status': 503}
+            if timeout:
+                now = trial.time.monotonic()
+                with patch.object(trial.time, 'monotonic', side_effect=lambda: now + 151 * history.count('probe')):
+                    result = trial.run(selected, Path(folder), mode)
+            else:
+                result = trial.run(selected, Path(folder), mode)
+            expected = {'probe_timeout': True} if timeout else {'http_status': 503}
             if mode == 'renew':
                 expected.update(renewed, renewal_observed=True, previous_certificate=previous)
             self.assertEqual(result, expected)

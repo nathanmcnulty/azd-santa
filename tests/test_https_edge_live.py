@@ -32,8 +32,12 @@ class ActualHeaders(unittest.TestCase):
         self.assertEqual(hashlib.sha256(binary.read_bytes()).hexdigest(), expected)
 
         calls = []
+        unavailable = threading.Event()
         class Echo(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                if unavailable.is_set():
+                    self.close_connection = True
+                    return
                 calls.append(self.path)
                 body = json.dumps(dict(self.headers)).encode()
                 self.send_response(200)
@@ -132,6 +136,8 @@ class ActualHeaders(unittest.TestCase):
                     for route in endpoint['routes'][:-1]:
                         route['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
                         route['handle'][-1]['upstreams'] = listener['routes'][0]['handle'][-1]['upstreams']
+                    if portal:
+                        endpoint['errors']['routes'][0]['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
                     path.write_text(json.dumps(sync))
                     process = subprocess.Popen([str(binary), 'run', '--config', str(path)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -186,8 +192,22 @@ class ActualHeaders(unittest.TestCase):
                     for method, target in blocked:
                         self.assertEqual(request(method, target)[0], 421, target)
                     self.assertEqual(len(calls), count)
+                    if portal:
+                        unavailable.set()
+                        for page in ('/', '/accounts/login/', '/santa/'):
+                            status, body = request('GET', page)
+                            self.assertEqual(status, 503, page)
+                            self.assertIn(b'15;url=/accounts/login/', body)
+                        for method, page in [('GET', '/accounts/entra/callback/?code=example'),
+                                             ('POST', '/santa/'), ('POST', url)]:
+                            status, body = request(method, page)
+                            self.assertIn(status, (421, 502))
+                            self.assertNotIn(b'refresh', body)
+                        unavailable.clear()
+                        self.assertEqual(request('GET', '/accounts/login/')[0], 200)
                     process.terminate()
                     process.wait(timeout=10)
+                count = len(calls)
                 # Actual handler proof uses a synthetic certificate on loopback;
                 # it neither contacts ACME nor qualifies public certificate trust.
                 held = edge.held_configuration(facts(), '/private', phase='staging')

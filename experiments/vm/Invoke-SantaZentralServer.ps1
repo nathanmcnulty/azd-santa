@@ -297,7 +297,7 @@ if ($Action -in 'CertificateStatus','Maintain') {
     return
 }
 if ($Action -in 'Certificate','Open') {
-    $operation = 'Run guest readiness and temporarily open TCP443 to issue if empty'
+    $operation = 'Run guest readiness and temporarily open TCP443 to issue if missing'
     if ($Action -eq 'Open') {
         if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
         $operation = "Allow HTTPS from $SourceCidr for up to five minutes"
@@ -312,9 +312,9 @@ if ($Action -in 'Certificate','Open') {
             Invoke-PrivateVmRestrictedHttpsWindow -EnvironmentName $name -ApprovedBinding $approved -SourceCidr $cidr -Confirm:$false
             return
         }
-        $ready = Get-PrivateVmHeldHttpsReadiness -EnvironmentName $name -ApprovedBinding $approved
-        if ($ready.acme_empty -isnot [bool]) { throw 'Missing ACME readiness evidence.' }
-        if (!$ready.acme_empty) { return $ready }
+        $ready = Get-PrivateVmHeldHttpsReadiness -EnvironmentName $name -ApprovedBinding $approved -CertificateStatus -AllowUnissued
+        if ($ready.CanIssue -isnot [bool]) { throw 'Missing certificate readiness evidence.' }
+        if (!$ready.CanIssue) { return $ready }
         Invoke-PrivateVmHeldCertificateTrial -EnvironmentName $name -ApprovedBinding $approved -Mode Issue -Confirm:$false
     } $binding $Action $SourceCidr
     return

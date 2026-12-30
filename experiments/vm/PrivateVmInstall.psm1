@@ -322,7 +322,7 @@ function Get-PrivateHeldHttpsSelection([string]$EnvironmentName, [switch]$Restri
 function Get-PrivateVmHeldHttpsReadiness {
     [CmdletBinding()]
     param([Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{2,32}$')][string]$EnvironmentName,
-        $ApprovedBinding, [switch]$CertificateStatus)
+        $ApprovedBinding, [switch]$CertificateStatus, [switch]$AllowUnissued)
     $selection = Get-PrivateHeldHttpsSelection $EnvironmentName -ApprovedBinding $ApprovedBinding
     $target = $selection.Target
     $facts = $selection.Facts
@@ -361,7 +361,10 @@ function Get-PrivateVmHeldHttpsReadiness {
         throw 'Guest readiness proof does not match the selected VM and staged service.'
     }
     if ($CertificateStatus) {
-        if ($receipt.acme_empty) { throw 'No issued certificate. Use -Action Certificate for first issuance.' }
+        if ($receipt.acme_empty -or ($receipt['can_issue'] -is [bool] -and $receipt['can_issue'])) {
+            if ($AllowUnissued) { return [pscustomobject]@{ CanIssue=$true } }
+            throw 'No issued certificate. Use -Action Certificate to retry without redeploying.'
+        }
         $renew = $receipt['renew_after_utc']
         $expiry = $receipt['certificate_expires_utc']
         if ($receipt['certificate_sha256'] -isnot [string] -or $receipt['certificate_sha256'] -cnotmatch '\A[a-f0-9]{64}\z' -or
@@ -370,7 +373,7 @@ function Get-PrivateVmHeldHttpsReadiness {
             throw 'Missing, expired or invalid certificate evidence. Inspect the held service.'
         }
         return [pscustomobject]@{Origin="https://$($facts.Fqdn)"; VmInstanceId=$target.VmInstanceId
-            Fingerprint=$receipt.certificate_sha256; ExpiresUtc=$expiry.ToUniversalTime()
+            CanIssue=$false; Fingerprint=$receipt.certificate_sha256; ExpiresUtc=$expiry.ToUniversalTime()
             RenewAfterUtc=$renew.ToUniversalTime(); RenewalDue=([datetime]::UtcNow -ge $renew.ToUniversalTime())}
     }
     [pscustomobject]$receipt
@@ -416,7 +419,13 @@ function Invoke-PrivateVmHeldCertificateTrial {
     $output = ($selection.Facts | ConvertTo-Json -Compress) | & $script:edgePython -I -B (Join-Path $server 'run_held_certificate_trial.py') $directory $Mode.ToLowerInvariant()
     if ($LASTEXITCODE -or -not $output) { throw "Certificate trial did not complete. Inspect the selected NSG and '$directory' before another action." }
     Complete-PrivateHttpsAttempt $pending $directory $selection.Target.VmInstanceId
-    [pscustomobject]@{ AttemptDirectory = $directory; Certificate = ($output -join "`n") | ConvertFrom-Json }
+    $certificate = ($output -join "`n") | ConvertFrom-Json
+    if ($Mode -eq 'Issue' -and $certificate.PSObject.Properties['probe_timeout']) {
+        Write-Warning 'External HTTPS check timed out. Access closed. Checking the saved certificate on the VM.'
+        $certificate = Get-PrivateVmHeldHttpsReadiness -EnvironmentName $EnvironmentName -ApprovedBinding $ApprovedBinding -CertificateStatus
+        if ($certificate.VmInstanceId -ne $selection.Target.VmInstanceId) { throw 'Certificate target changed.' }
+    }
+    [pscustomobject]@{ AttemptDirectory = $directory; Certificate = $certificate }
 }
 
 function Invoke-PrivateVmRestrictedHttpsWindow {

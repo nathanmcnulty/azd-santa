@@ -40,6 +40,18 @@ def configuration(request, hardware_uuid):
         route(['POST'], [f'/public/santa/sync/{stage}/{device}' for stage in STAGES],
               ['Cookie', 'Authorization'])
     if portal:
+        # Only a fresh navigation can safely retry while the VM is starting.
+        entry = dict(base['match'][0], method=['GET'], path=['/', '/santa/', '/accounts/login/'],
+                     vars={'{http.error.status_code}': ['502', '503']})
+        wait = dict(handler='static_response', status_code=503,
+                    headers={'Content-Type': ['text/html; charset=utf-8'], 'Cache-Control': ['no-store'],
+                             'Retry-After': ['15'], 'Referrer-Policy': ['no-referrer']},
+                    body=('<!doctype html><meta http-equiv="refresh" content="15;url=/accounts/login/">'
+                          '<title>Santa dashboard</title><h1>Santa dashboard unavailable</h1>'
+                          '<p>The server may be starting. Retrying sign-in in 15 seconds.</p>'))
+        server['errors'] = {'routes': [
+            {'match': [entry], 'handle': [wait]},
+            {'handle': [{'handler': 'static_response', 'status_code': '{http.error.status_code}'}]}]}
         strip = ['Authorization', 'Zentral-Authorization']
         # Send only the normal Entra login. Never forward the local recovery selector.
         login = route(['GET'], ['/accounts/login/'], strip)

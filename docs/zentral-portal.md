@@ -42,3 +42,22 @@ access without changing group membership, sessions, Intune or rules.
   rejected paths and sources. Exercise mode selection, maintenance and
   shutdown offline. A live VM reboot and Entra callback through this new
   route remain separate pilot checks.
+
+## Startup and recovery
+
+The December 29 pilot confirmed personal sign-in without a consent prompt and
+a completed Monitor sync before and after reboot. It also exposed two startup
+problems. A late certificate required manual reconciliation, and the browser
+showed a gateway error while Zentral started.
+
+- Reuse the existing held listener and account. On an initial probe timeout,
+  require verified network closure and listener shutdown before checking the
+  saved certificate. Distinguish local certificate validation from an external
+  HTTP 503 observation. Never submit a second order automatically. If no
+  certificate storage exists, let the operator retry just Certificate.
+  Ambiguous closure or partial certificate storage must stop setup.
+- Use the existing proxy for a short, noncached waiting page on dashboard
+  entry while the backend is unavailable. Retry only ordinary browser navigation.
+  Never replay a callback, a form submission or a device request.
+- No new VM, scheduled task, permission or public route. Keep the existing
+  five-minute guest limit and the normal renewal path.

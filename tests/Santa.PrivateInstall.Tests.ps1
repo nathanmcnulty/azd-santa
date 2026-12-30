@@ -261,6 +261,27 @@ Describe 'Optional private VM azd installation' {
                 Test-Path $pending | Should -BeFalse
             } finally { [IO.File]::Delete($pending) }
         }
+        It 'checks a late certificate only after verified closure on the same VM' {
+            Mock Get-PrivateHeldHttpsSelection { @{Facts=@{Fqdn='lab.example'};Target=@{VmInstanceId='same'}} }
+            Mock Get-PrivateVmHeldHttpsReadiness {
+                Test-Path (Join-Path $script:privateDirectory 'https-window.pending') | Should -BeFalse
+                @{VmInstanceId='same';Fingerprint='a'*64}
+            } -ParameterFilter { $CertificateStatus }
+            $old = $script:server
+            try {
+                $script:server = $script:privateDirectory
+                @'
+import pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+(folder / 'guest-stop.json').write_text('{"action":"stop","vm_instance_id":"same"}')
+(folder / 'ingress-outcome.json').write_text('{"original_observed":true,"verified_closed":true}')
+print('{"probe_timeout":true}')
+'@ | Set-Content (Join-Path $script:server 'run_held_certificate_trial.py')
+                $result = Invoke-PrivateVmHeldCertificateTrial synthetic -Confirm:$false
+                $result.Certificate.Fingerprint | Should -BeExactly ('a'*64)
+                Should -Invoke Get-PrivateVmHeldHttpsReadiness -Exactly -Times 1
+            } finally { $script:server = $old }
+        }
         It 'validates the staged guest proof through the selected azd environment' {
             $script:values.SANTA_PRIVATE_HTTPS_ORIGIN = 'true'
             $root = '/subscriptions/11111111-1111-4111-8111-111111111111/resourceGroups/rg-azd-santa-vm-synthetic/providers'
@@ -285,6 +306,9 @@ Describe 'Optional private VM azd installation' {
             }
             (Get-PrivateVmHeldHttpsReadiness -EnvironmentName synthetic).acme_empty | Should -BeTrue
             { Get-PrivateVmHeldHttpsReadiness synthetic -CertificateStatus } | Should -Throw '*No issued*'
+            $script:leaf = @{can_issue=$true}
+            (Get-PrivateVmHeldHttpsReadiness synthetic -CertificateStatus -AllowUnissued).CanIssue | Should -BeTrue
+            { Get-PrivateVmHeldHttpsReadiness synthetic -CertificateStatus } | Should -Throw '*No issued*'
             $script:leaf = @{ certificate_sha256='a'*64; certificate_expires_utc='2099-06-01T00:00:00+00:00'
                 renew_after_utc='2099-05-01T00:00:00.000000+00:00' }
             (Get-PrivateVmHeldHttpsReadiness synthetic -CertificateStatus).RenewalDue | Should -BeFalse
@@ -292,7 +316,7 @@ Describe 'Optional private VM azd installation' {
             (Get-PrivateVmHeldHttpsReadiness synthetic -CertificateStatus).RenewalDue | Should -BeTrue
             $script:leaf.renew_after_utc = '2099-05-01T00:00:00'
             { Get-PrivateVmHeldHttpsReadiness synthetic -CertificateStatus } | Should -Throw '*certificate evidence*'
-            Should -Invoke Invoke-PrivateAzure -Times 5 -Exactly
+            Should -Invoke Invoke-PrivateAzure -Times 7 -Exactly
         }
         It 'rejects invalid <flag> input <label> in either phase before writes or target selection' -ForEach @(
             @{ Flag = 'SANTA_PRIVATE_BACKEND_INSTALL'; Value = 'True'; Label = 'uppercase' },

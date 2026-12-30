@@ -150,7 +150,8 @@ $source = Read-Host 'Approved public IPv4 followed by /32'
 
 **Everyday dashboard.** With approval for persistent access, start the portal,
 bookmark the printed link and sign in. You can close the terminal. Keep the
-portal running through enrollment in step 3.
+portal running through enrollment in step 3. During a restart, leave the
+sign-in page open. It retries every 15 seconds while the server starts.
 
 ```powershell
 & $server @lab -Action StartPortal -SourceCidr $source
@@ -289,8 +290,10 @@ registration or group creation, use `role` and `readerRole` in `<lab>.entra.json
 `azd-santa-<role ID>` app tag or group description in Entra. If setup or deletion was partial, inspect
 and retire only the matching lab objects manually. Check the
 [VM status](../experiments/vm/README.md#cost-and-stop-controls) before
-proceeding. After a successful install, use `-Action Certificate` separately
-if issuance has not started. For uncertain network changes use the
+proceeding. If the external check times out, setup closes access and checks
+for a certificate saved on the VM. If setup reports **No issued certificate**,
+run `& $server @lab -Action Certificate` to retry on the same VM. Keep the
+existing files. For uncertain network changes use the
 [network recovery steps](https-edge.md#restricted-one-mac-application-window).
 For enrollment [inspect the saved attempt](pilot-enrollment-transport.md).
 After an uncertain Connect or Restore, run `& $pilot @mac -Action Observe`.
