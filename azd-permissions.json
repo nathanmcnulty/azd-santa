@@ -19,7 +19,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
@@ -41,7 +41,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
@@ -72,15 +72,15 @@
         { "path": "experiments/vm/Set-SantaMaintenance.ps1", "sha256": "2f48d354123fc81dea7ba27d6d96a975cce8939778aeea2733c70cc0cd743041" },
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/server/run_held_certificate_trial.py",
-          "sha256": "cf5c3a48fb5f7eecf8ff4f57fbcb2f271ed30050ae052240392791b5d3b48dec"
+          "sha256": "b202296b740ba7df20cfe58fc1132d2975e98f281baef8e05b27e8db09c0d470"
         },
         {
           "path": "experiments/server/device_https.py",
-          "sha256": "74155c5635e9cec5ce16433fb903ca1c250368fed311199ebd031d46e158be2f"
+          "sha256": "c9ad13c41c5af3c2c69f6106b47f50489abbb6275102a2e60d39ac2e1b2ca36c"
         },
         {
           "path": "experiments/server/certificate_ingress.py",
@@ -88,7 +88,7 @@
         },
         {
           "path": "experiments/server/held_https_readiness.py",
-          "sha256": "5dce6532ae833dd8414d0eeacce9c69e853fb0086e76549d16bc9b4b067e0ff7"
+          "sha256": "1a484a9068317b82773dbc3c673920df7c70f3d59ad98b9a45e32fbd9f90b8b3"
         }
       ]
     },
@@ -136,7 +136,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/vm/infra/main.bicep",
@@ -178,7 +178,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
@@ -200,7 +200,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
@@ -222,7 +222,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         },
         {
           "path": "experiments/vm/Invoke-SantaZentralIdentity.ps1",
@@ -244,7 +244,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         }
       ]
     },
@@ -262,7 +262,7 @@
       "evidence": [
         {
           "path": "experiments/vm/Invoke-SantaZentralServer.ps1",
-          "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"
+          "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"
         }
       ]
     },
@@ -296,7 +296,7 @@
       "rationale": "Default Plan has no cloud calls. Explicit Create reuses read-only host attestation and one recipient-sealed enrollment worker; exclusive local intent precedes one bounded Run Command. Optional same-invocation Observe cannot create. Full Monitor profile is written owner-private without console credential exposure. No new scopes, grants, authentication, operator reset or MDM assignment.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16" },
+        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871" },
         {
           "path": "experiments/server/PilotEnrollmentTransport.psm1",
           "sha256": "871b79de9f7024bea3772df88520c0311c86356e6f33ca1991eac069c758ff14"
@@ -678,10 +678,10 @@
       "rationale": "Nested VM postprovision validates the selected account/group/VM outputs and schedules two-hour shutdown for that exact VM, including host-only mode. When SANTA_PRIVATE_BACKEND_INSTALL=true, it transports bounded pinned sources, submits one durable privileged fresh-install job and observes it before nonmutating finalization. SANTA_PRIVATE_HTTPS_ORIGIN=true additionally verifies the selected endpoint and stages the held certificate service and private state on the guest within that same job. SANTA_PRIVATE_ENTRA=true checks guest cryptography support, installs python3-cryptography if absent and delivers sealed fresh settings through the same Run Command permission. A separate readiness command verifies that staged service using the same selected VM Run Command permission. The service stays stopped and the selected network policy stays closed. No root Intune hook, certificate order, tenant grant or operator reset is added. Cold deployment with integrated HTTPS staging remains unqualified.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16" },
-        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "b4ba76caa618732b0cd6fc9b905e4a31b7780c9bc1e133f2ac19344568b4068f" },
+        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871" },
+        { "path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "e48e7636333a00a24623599b2403b14f4b7b2f7c4b86542ed1b5c0984e05c60c" },
         { "path": "experiments/vm/Get-SantaHeldHttpsReadiness.ps1", "sha256": "1a26bff3ef546ced1eb315ca99731458532416c00e13ba38ff5623d2478c9d0a" },
-        { "path": "experiments/server/held_https_readiness.py", "sha256": "5dce6532ae833dd8414d0eeacce9c69e853fb0086e76549d16bc9b4b067e0ff7" },
+        { "path": "experiments/server/held_https_readiness.py", "sha256": "1a484a9068317b82773dbc3c673920df7c70f3d59ad98b9a45e32fbd9f90b8b3" },
         { "path": "experiments/vm/Install-PrivateBackend.ps1", "sha256": "33c620439f5abadef688f4a6f0477e80e4676986beac0cb6d43b975c092320d5" },
         { "path": "experiments/server/seal_install_entra.py", "sha256": "d99cdbc6b57839399652d07269724d5f6ba29dfabccbcee3943e65d51b38c0a5" },
         { "path": "experiments/server/sealed_setup.py", "sha256": "b2834ed3e1983990c68ede1356e4c56105130bdac427e2e08a0df848e104d25c" },
@@ -706,10 +706,10 @@
       "rationale": "CertificateStatus reads the installed leaf via guest Run Command. Explicit Maintain offers renewal in its final third. The issuance or renewal trial verifies the staged held-only service and its TCP cap, then attempts one ETag-bound temporary TCP443 opening to the selected private address. The separate restricted application window reuses these rights after issuance with one public IPv4 /32, a runtime-only guest override and the existing five-minute limit. Both paths save the attempt and restore the original policy only from the exact temporary state. The launcher does not grant rights or run through the Intune lifecycle.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16" },
+        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871" },
         { "path": "experiments/vm/Invoke-SantaRestrictedHttpsWindow.ps1", "sha256": "b88d378f3f0f7ef7d4f50bf9156d6c2a6c4bdf4a9b593b8c74c582db34dcd7c2" },
         { "path": "experiments/vm/Invoke-SantaHeldCertificateTrial.ps1", "sha256": "d8f6c0f834d60be9b18ae0aa8202f5f1eb844dae71ed76eb41517dd3ee570c50" },
-        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "cf5c3a48fb5f7eecf8ff4f57fbcb2f271ed30050ae052240392791b5d3b48dec" },
+        { "path": "experiments/server/run_held_certificate_trial.py", "sha256": "b202296b740ba7df20cfe58fc1132d2975e98f281baef8e05b27e8db09c0d470" },
         { "path": "experiments/server/certificate_ingress.py", "sha256": "44d505927d7c0789fe2e405de0712d6c4f954ca77f1fe96b85709c1ae31921d7" }
       ]
     },
@@ -726,7 +726,7 @@
       "evidenceState": "code",
       "evidence": [
         {"path": "experiments/vm/Get-SantaPrivateVmStatus.ps1", "sha256": "7d2e683d0c6bac6cdecfdf09d55f794028b1c20c2e6e74ccb7252e9341f4ad5c"},
-        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "b4ba76caa618732b0cd6fc9b905e4a31b7780c9bc1e133f2ac19344568b4068f"},
+        {"path": "experiments/vm/PrivateVmInstall.psm1", "sha256": "e48e7636333a00a24623599b2403b14f4b7b2f7c4b86542ed1b5c0984e05c60c"},
         {"path": "experiments/server/SetupTransport.psm1", "sha256": "57477e6564746a00a113dbbf76379c45a8a2edc24a9338697d63f41700bc6cc1"}
       ]
     },
@@ -742,7 +742,7 @@
       "rationale": "Explicit standalone cleanup requires the accepted immutable VM instance, deallocated power state, exact lab inventory and no visible Storage subnet dependency or lock. It observes Azure deletion before reporting completion. For policy backups only, disconnect the selected host subnet from the matching tagged store before retirement. Keep all backups and recheck dependencies. No Intune changes.",
       "evidenceState": "code",
       "evidence": [
-        {"path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16"},
+        {"path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871"},
         { "path": "experiments/vm/Remove-SantaVmLab.ps1", "sha256": "e2f3ff0600c0df5f560a4f97049207fb046e215bc60a6adb12bb680fe124bbfc" }
       ]
     },
@@ -822,7 +822,7 @@
       "rationale": "Optional nested azd project provisions a synthetic-only test host, disk and isolated network. This inventories operations, not consent or authorization to grant Contributor. A minimal custom deployment role has not been established.",
       "evidenceState": "code",
       "evidence": [
-        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "604f05d8e5277de3e65097894c0f81f4ff0ac005db6b3be014146151985a4a16" },
+        { "path": "experiments/vm/Invoke-SantaZentralServer.ps1", "sha256": "ad125ba7049db4df3e310df21cb00a6514b41fe695746676e614b34d78003871" },
         { "path": "experiments/vm/infra/main.bicep", "sha256": "4d2e2bace2edc7fe2569ceba4b3775f45d11f0076d75c0ff92a861182eb2fb59" },
         { "path": "experiments/vm/infra/host.bicep", "sha256": "513e99d5165d6451b04ee9d23c29dcc760f4168b2149653fbc87a9aa03f53567" }
       ]

@@ -171,6 +171,10 @@ def run(facts, directory, mode='issue', source=None, device=None):
         if unchanged is not None:
             record('certificate', unchanged)
             return unchanged
+        if mode == 'issue':
+            # The order can finish during shutdown. The caller verifies closure
+            # before checking the stored leaf; this is not a successful probe.
+            return {'probe_timeout': True}
         raise TimeoutError('Trusted HTTPS did not return the held response during the certificate window.')
 
     try:

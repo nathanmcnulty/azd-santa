@@ -199,11 +199,29 @@ def checked_certificate(request):
     return leaf
 
 
+def can_issue(request):
+    # Caddy may have saved its ACME account before an order failed. Preserve it.
+    # Any certificate storage, even partial or a dangling link, needs inspection.
+    try:
+        (Path(request['state']) / 'acme/certificates').lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def check_companions(path):
+    metadata = json.loads(path.with_suffix('.json').read_bytes())
+    require(isinstance(metadata, dict) and metadata, 'Invalid certificate metadata.')
+    # Check the pair in memory on the guest. Never prompt or emit key material.
+    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(path, path.with_suffix('.key'), password=b'')
+
+
 def certificate_status(request):
     proof = observe(request)
-    if proof['acme_empty']:
-        return proof
+    if proof['acme_empty'] or can_issue(request):
+        return dict(proof, can_issue=True)
     leaf = checked_certificate(request)
+    check_companions(certificate_path(request))
     start = command('/usr/bin/openssl', 'x509', '-in', str(certificate_path(request)), '-noout', '-startdate')
     require(start.startswith('notBefore='), 'Missing certificate start time.')
     issued = datetime.fromtimestamp(ssl.cert_time_to_seconds(start.split('=', 1)[1]), timezone.utc)
@@ -268,7 +286,7 @@ def trial_guest(request):
         proof = observe(request)
         mode = request.get('mode', 'issue')
         if mode == 'issue':
-            require(proof['acme_empty'], 'This initial certificate trial requires empty ACME state.')
+            require(can_issue(request), 'Inspect existing certificate storage before issuance.')
         elif mode == 'restricted':
             require(not proof['acme_empty'], 'An issued certificate is required.')
         elif mode == 'renew':

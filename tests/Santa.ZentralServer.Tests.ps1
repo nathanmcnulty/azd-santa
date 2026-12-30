@@ -79,8 +79,9 @@ function Assert-PrivateProvisionedVmOutputs {}
 function Assert-TestApproval($binding) {
     if ($binding.Origin -cnotin 'https://lab.example','https://santa-1234567812345678-school-vm.westus2.cloudapp.azure.com' -or $binding.VmInstanceId -cne 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') { throw 'Missing approval' }
 }
-function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding,[switch]$CertificateStatus) {
+function Get-PrivateVmHeldHttpsReadiness($EnvironmentName,$ApprovedBinding,[switch]$CertificateStatus,[switch]$AllowUnissued) {
     Assert-TestApproval $ApprovedBinding
+    if ($CertificateStatus -and $AllowUnissued) { return @{CanIssue=($EnvironmentName -ne 'full')} }
     if ($CertificateStatus) {
         $changed = $script:attempted -and $EnvironmentName -ne 'unchanged'
         return [pscustomobject]@{
@@ -258,9 +259,12 @@ else:
         & $command drift -Action Open -SourceCidr 192.0.2.1/32 -WhatIf | Should -BeNullOrEmpty
         & $command drift -Action Certificate -WhatIf | Should -BeNullOrEmpty
     }
-    It 'issues only for empty storage and passes through the restricted source' {
+    It 'issues only when the guest confirms missing certificates and passes through the restricted source' {
+        $null = New-Item "$vm/https-window.pending" -ItemType File
+        try { { & $command full -Action Certificate -Confirm:$false } | Should -Throw '*Reconcile*' }
+        finally { Remove-Item "$vm/https-window.pending" }
         (& $command empty -Action Certificate -Confirm:$false) | Should -Be 'empty Issue'
-        (& $command full -Action Certificate -Confirm:$false).acme_empty | Should -BeFalse
+        (& $command full -Action Certificate -Confirm:$false).CanIssue | Should -BeFalse
         (& $command lab01 -Action Open -SourceCidr 192.0.2.1/32 -Confirm:$false) | Should -Be 'lab01 192.0.2.1/32'
     }
     It 'checks the selected backup before shutdown without enrolling or stopping the Mac' -Skip:$IsWindows {
