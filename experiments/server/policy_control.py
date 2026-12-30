@@ -120,24 +120,15 @@ def load_recovery(path, sub, tenant):
     return saved
 
 
-def provision(b, operator, path, restore):
-    sub = b['SubscriptionId']
-    verify(b, operator)
-    if restore:
-        record = load_recovery(path, sub, b['TenantId'])
-    else:
-        command.pilot.private_directory(path.parent)
-        host.need(not os.path.lexists(path))
-        record = dict(subscription=sub, tenant=b['TenantId'], source=b['EnvironmentName'],
-                      key=base64.b64encode(os.urandom(32)).decode())
-    source = record['source']
+def check_store(sub, source, recovery):
+    restore = recovery is not None
     group = 'rg-azd-santa-policy-' + source
     exists = az(sub, 'group', 'exists', '-n', group)
     host.need(exists is restore)
     if restore:
         resource = az(sub, 'group', 'show', '-n', group)
         host.need(resource['tags'] == {'azd-santa-policy': source} and resource['location'] == 'westus2')
-        storage = az(sub, 'storage', 'account', 'show', '-g', group, '-n', record['account'])
+        storage = az(sub, 'storage', 'account', 'show', '-g', group, '-n', recovery['account'])
         rules = storage['networkRuleSet']
         host.need(rules['defaultAction'] == 'Deny' and not rules['ipRules'] and rules['bypass'] == 'None')
         prefix = f'/subscriptions/{sub}/resourcegroups/'
@@ -151,6 +142,20 @@ def provision(b, operator, path, restore):
             host.need(az(sub, 'group', 'exists', '-n', group_name) is False)
         host.need(storage['tags'] == resource['tags'] and storage['location'] == 'westus2'
                   and storage['allowSharedKeyAccess'] is False and storage['allowBlobPublicAccess'] is False)
+
+
+def provision(b, operator, path, restore):
+    sub = b['SubscriptionId']
+    verify(b, operator)
+    if restore:
+        record = load_recovery(path, sub, b['TenantId'])
+    else:
+        command.pilot.private_directory(path.parent)
+        host.need(not os.path.lexists(path))
+        record = dict(subscription=sub, tenant=b['TenantId'], source=b['EnvironmentName'],
+                      key=base64.b64encode(os.urandom(32)).decode())
+    source = record['source']
+    check_store(sub, source, record if restore else None)
     template = Path(__file__).resolve().parents[1] / 'policy-store/main.bicep'
     deployment = az(sub, 'deployment', 'sub', 'create', '--location', 'westus2', '--name',
                     'santa-policy-' + b['EnvironmentName'], '--template-file', str(template),
@@ -173,6 +178,10 @@ def main():
               and re.fullmatch('[a-z0-9][a-z0-9-]{1,31}', environment))
     restore = selector != 'new'
     host.need(not restore or selector == 'latest' or store.NAME.fullmatch(selector))
+    if mode == 'preflight':
+        record = load_recovery(path, subscription, tenant) if restore else None
+        check_store(subscription, record['source'] if restore else environment, record)
+        return
     if mode == 'location':
         record = load_recovery(path, subscription, tenant)
         print(json.dumps(dict(source=record['source'], account=record['account'])))

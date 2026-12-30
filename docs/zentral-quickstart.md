@@ -2,10 +2,11 @@
 
 Use this optional lab to see one Mac check in, then return it to standalone
 Monitor mode. If you only want Santa installed, [stop at the Intune pilot](deployment.md#intune-only-monitor-pilot).
-The lab uses a billable VM in West US 2 and defaults to temporary HTTPS access.
-For a [bookmarkable dashboard](zentral-portal.md), add `-ManagedSignIn -KeepRunning`
-to the guided Up command and follow the portal option below. The VM stays
-billable until you stop it.
+The lab uses a billable VM in West US 2. [Guided setup](../zentral/README.md)
+starts a [bookmarkable dashboard](zentral-portal.md) and offers continuous
+operation. For the manual PowerShell setup below, add `-ManagedSignIn -KeepRunning`
+to the Up command for continuous operation and choose the portal option.
+The VM stays billable until you stop it.
 
 Start in the full checkout used for your [Intune deployment](deployment.md).
 Keep its original profile and status files in place. If you used the standalone
@@ -19,7 +20,7 @@ Get approval for the lab, Entra app, network access and profile change. Keep
 credentials off the command line and disable transcripts. Replace the examples
 below with your own values.
 
-For a guided installation, [run azd up in the zentral folder](../zentral/README.md).
+For guided installation, run `azd up` in the `zentral` folder.
 The guide handles steps 1 and 2 and starts the dashboard. Use the commands
 below for manual setup, a different Graph setup account, or a specific snapshot.
 

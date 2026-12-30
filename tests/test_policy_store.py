@@ -24,6 +24,20 @@ class Storage(unittest.TestCase):
         self.name = '20261228T000000Z-' + 'a'*32 + '.santa'
         self.data = dict(scope=policy.scope(self.intent['request']), rules=[], settings=self.settings)
 
+    def test_restore_checks_the_current_vm_even_after_multiple_replacements(self):
+        group = dict(tags={'azd-santa-policy': 'original'}, location='westus2')
+        subnet = ('/subscriptions/sub/resourcegroups/rg-azd-santa-vm-second/'
+                  'providers/microsoft.network/virtualnetworks/vnet-santa-lab/subnets/host')
+        storage = dict(group, allowSharedKeyAccess=False, allowBlobPublicAccess=False,
+                       networkRuleSet=dict(defaultAction='Deny', ipRules=[], bypass='None',
+                                           virtualNetworkRules=[dict(id=subnet)]))
+        with patch.object(control, 'az', side_effect=[True, group, storage, True,
+                                                     True, group, storage, False]) as read:
+            with self.assertRaises(ValueError):
+                control.check_store('sub', 'original', dict(account='backup'))
+            read.assert_called_with('sub', 'group', 'exists', '-n', 'rg-azd-santa-vm-second')
+            control.check_store('sub', 'original', dict(account='backup'))
+
     def test_backup_identity_can_coexist_only_with_the_lab_operator_identity(self):
         b = dict(SubscriptionId='sub', TenantId='tenant', ResourceGroup='rg-azd-santa-vm-lab',
                  VmName='vm-santa-lab', VmId='/vm', VmInstanceId='instance', EnvironmentName='lab')

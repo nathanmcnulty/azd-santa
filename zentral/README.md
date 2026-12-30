@@ -23,7 +23,8 @@ azd up
    supply a new recovery file path. For **Restore latest**, supply your
    existing recovery file after [retiring the old VM](../docs/portable-policy.md).
    Use an absolute path in a private folder outside Git. Keep the key safe.
-   Storage is billed separately and survives VM retirement.
+   Storage is billed separately and survives VM retirement. Setup checks
+   the store before creating an app or VM and again before changing access.
 4. Choose continuous billing or accept scheduled shutdown roughly two hours
    after provisioning. Supply the stable public IPv4 of your trusted network.
    Everyone sharing that address can reach the sign-in page.

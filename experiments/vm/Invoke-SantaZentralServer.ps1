@@ -99,6 +99,10 @@ if ($Action -in 'Install','Up') {
         $operation += ". Configure a VM identity and a separate policy store with container-level create/read access. Selection: $selection"
     }
     if (!$PSCmdlet.ShouldProcess($origin, $operation)) { return }
+    if ($policyFile) {
+        & python3 -I -B $controller preflight $policyFile $ExpectedAccount $selection $EnvironmentName $SubscriptionId $TenantId
+        if ($LASTEXITCODE) { throw 'Check policy storage and confirm the previous VM was retired. No app or VM created.' }
+    }
 } elseif ($Action -eq 'AddReadOnlyGroup') {
     if (!$PSCmdlet.ShouldProcess("$EnvironmentName in $TenantId", 'Create and assign an empty Santa read-only group')) { return }
 } elseif ($Action -eq 'RemoveOperator') {

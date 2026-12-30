@@ -187,7 +187,10 @@ import sys, json
 action, file, user, selection, env, subscription, tenant = sys.argv[1:]
 assert selection == 'latest' and user == 'setup@example.invalid'
 assert file.endswith('/recovery.json')
-if action == 'provision':
+if action == 'preflight':
+    from pathlib import Path
+    sys.exit(1 if Path(file).exists() else 0)
+elif action == 'provision':
     assert json.load(sys.stdin)['binding']['EnvironmentName'] == env
     print('private-store-selected')
 else:
@@ -197,6 +200,11 @@ else:
         $key = "$TestDrive/recovery.json"
         { & $command @up -RestoreFrom $key -BackupKeyFile $key } | Should -Throw '*one absolute*'
         { & $command @up -RestoreFrom 'relative' } | Should -Throw '*one absolute*'
+        $null = New-Item $key -ItemType File
+        $null = & $command @up -RestoreFrom $key -WhatIf
+        { & $command @up -RestoreFrom $key } | Should -Throw '*No app or VM created*'
+        Test-Path "$vm/registered" | Should -BeFalse
+        Remove-Item $key
         $output = & $command @up -RestoreFrom $key -KeepRunning
         $output | Should -Contain 'env set SANTA_KEEP_RUNNING true --environment school --no-prompt'
         $output | Should -Contain 'env set SANTA_POLICY_BACKUP true --environment school --no-prompt'
