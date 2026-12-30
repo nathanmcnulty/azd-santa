@@ -21,7 +21,7 @@ Enroll and Status require -Account (cached Azure CLI UPN), -OperatorObjectId
 and -PrivateDirectory (existing absolute POSIX 0700 directory outside Git).
 Backup checks the current policy against storage using the Status inputs.
 StartSync, CheckSync and StopSync use the Status inputs and -SourceCidr.
-StartPortal and StopPortal use -SourceCidr for browser access before enrollment.
+StartPortal, CheckPortal and StopPortal use -SourceCidr for browser access before enrollment.
 Add -Portal to sync commands for the same access alongside device HTTPS.
 Enroll also requires -Serial and -HardwareUuid. Keep export.mobileconfig and
 its sidecars private. Use Status with the same directory after an unknown result.
@@ -31,7 +31,7 @@ its sidecars private. Use Status with the same directory after an unknown result
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z', Options='None')][string]$EnvironmentName,
-    [ValidateSet('Plan','Up','AddReadOnlyGroup','RemoveOperator','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','StartPortal','StopPortal','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
+    [ValidateSet('Plan','Up','AddReadOnlyGroup','RemoveOperator','Install','Stop','Resume','Retire','Certificate','CertificateStatus','Maintain','Open','StartPortal','CheckPortal','StopPortal','Enroll','Status','Backup','StartSync','CheckSync','StopSync','MaintainSync')][string]$Action = 'Plan',
     [switch]$ManagedSignIn, [switch]$KeepRunning, [switch]$RegisterOperator, [switch]$SetupSignIn, [switch]$AdminGroup, [switch]$ReadOnlyGroup, [guid]$TenantId, [string]$ExpectedAccount,
     [guid]$SubscriptionId, [guid]$ExpectedVmInstanceId, [string]$SourceCidr, [switch]$Portal, [string]$Account, [guid]$OperatorObjectId,
     [string]$Serial, [guid]$HardwareUuid, [string]$PrivateDirectory,
@@ -351,9 +351,9 @@ function Invoke-PersistentHttps([string]$Task, $Uuid, [bool]$Browser) {
     }
 }
 
-if ($syncAction -or $Action -in 'StartPortal','StopPortal') {
+if ($syncAction -or $Action -in 'StartPortal','CheckPortal','StopPortal') {
     if ($SourceCidr -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Supply -SourceCidr (IPv4 /32).' }
-    $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain';StartPortal='start';StopPortal='stop'}[$Action]
+    $task = @{StartSync='start';CheckSync='check';StopSync='stop';MaintainSync='maintain';StartPortal='start';CheckPortal='check';StopPortal='stop'}[$Action]
     $access = if (!$syncAction) { 'Entra dashboard only' } elseif ($Portal) { 'one Mac and Entra dashboard' } else { 'one Mac only' }
     $operation = "$task persistent HTTPS from $SourceCidr ($access)"
     if ($task -eq 'maintain') {

@@ -35,6 +35,11 @@ azd up
 **Recovery finishes during enrollment.** A working dashboard confirms access
 only. Neither opening it nor running this guide connects a Mac to Zentral.
 
+## Check on the server
+
+Run `pwsh -File ./Status.ps1 school` from this folder with your environment
+name. See [server status](status.md) for the HTTPS, backup and Mac checks.
+
 ## Continue or stop
 
 In PowerShell from the repository root, reuse your setup values. The ID

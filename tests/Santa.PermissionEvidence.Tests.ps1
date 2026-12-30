@@ -62,6 +62,7 @@ Describe 'Current permission evidence inventory' {
         )
         $requirement[0].permission | Should -BeExactly ($actions -join '; ')
         $paths = @(
+            'zentral/Status.ps1'
             'experiments/vm/Get-SantaPrivateVmStatus.ps1'
             'experiments/vm/PrivateVmInstall.psm1'
             'experiments/server/SetupTransport.psm1'
