@@ -305,6 +305,11 @@ print(json.dumps({'action':'unchanged','bytes':123}))
         $start.device.uuid | Should -BeNullOrEmpty
         $start.device.action | Should -BeExactly 'start'
         $start.source | Should -BeExactly $network.SourceCidr
+        $check = & $command school -Action CheckPortal @network
+        $check.device.action | Should -BeExactly 'check'
+        $check.device.portal | Should -BeTrue
+        $check.device.uuid | Should -BeNullOrEmpty
+        $check.facts.DeviceSource | Should -BeExactly $network.SourceCidr
         $stop = & $command school -Action StopPortal @network
         $stop.device.action | Should -BeExactly 'stop'
         $stop.facts.DeviceSource | Should -BeExactly $network.SourceCidr

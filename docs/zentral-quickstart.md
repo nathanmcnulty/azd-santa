@@ -232,6 +232,12 @@ and wait for it to close after the sync. Then run
 postflight matching the Mac’s successful sync time. Confirm Monitor mode and
 the active extension on the Mac. No rule publication is needed for this check.
 
+### Daily checks
+
+Run `./zentral/Status.ps1 @lab @device @access` after starting sync.
+Use just `@lab` to check power and estimated cost without contacting the guest.
+See [server status and recovery](../zentral/status.md) for the dashboard-only check.
+
 ### Pause and resume
 
 **Everyday access.** A persistent listener restarts when the VM boots.
