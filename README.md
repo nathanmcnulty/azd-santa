@@ -24,6 +24,18 @@ time.
 
 ## Optional one-Mac Zentral pilot
 
+For [guided setup](zentral/README.md), use the full checkout on Linux or
+macOS with azd 1.40+ and PowerShell 7.6+. Run these commands from the root.
+
+```sh
+cd zentral
+azd up
+```
+
+Choose fresh setup or policy recovery and enter the administrator’s sign-in
+name. The guide starts a billable VM and a restricted dashboard only after
+you confirm. Enrollment and Intune changes are separate.
+
 [Connect the pilot Mac to Zentral](docs/zentral-quickstart.md) for a temporary
 Entra sign-in and sync check. Setup can register the app and preapprove sign-in
 for one operator. Connect using your existing Intune

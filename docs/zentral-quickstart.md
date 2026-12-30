@@ -19,6 +19,10 @@ Get approval for the lab, Entra app, network access and profile change. Keep
 credentials off the command line and disable transcripts. Replace the examples
 below with your own values.
 
+For a guided installation, [run azd up in the zentral folder](../zentral/README.md).
+The guide handles steps 1 and 2 and starts the dashboard. Use the commands
+below for manual setup, a different Graph setup account, or a specific snapshot.
+
 ## 1. Choose the enrollment operator and preview the lab
 
 Use a fresh lab name. Enter the **user object ID** of the person signing in to
@@ -54,7 +58,7 @@ permissions, zero retries and a 30-second timeout, omit `-SetupSignIn`.
 
 The new app gets [single-user consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-consent-single-user)
 for `openid profile`. The administrator may still need to authorize Graph
-PowerShell. Bare `azd up` skips registration. If Zentral asks for consent,
+PowerShell. Bare `azd up` in `experiments/vm` skips registration. If Zentral asks for consent,
 leave organization-wide consent unchecked and check the app and account.
 
 ```powershell
@@ -261,6 +265,9 @@ Wait for `santactl status` to show Monitor and sync disabled. Verify the
 extension and original rules. Confirm nothing else depends on the server.
 For the combined service, remove any maintenance schedule and run
 `& $server @lab @device @access -Action StopSync` before deallocating.
+
+### Retire the server
+
 Stop deallocates the VM. Check for `PowerState = deallocated` before Retire,
 which [deletes the lab group, disk and public IP](../experiments/vm/README.md#cost-and-stop-controls).
 

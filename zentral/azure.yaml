@@ -1,0 +1,7 @@
+name: santa-zentral
+requiredVersions:
+  azd: ">= 1.40.0"
+# The existing VM project owns infrastructure, environment state and teardown.
+workflows:
+  up:
+    - azd: exec --interactive --shell pwsh ./Start.ps1

@@ -8,6 +8,22 @@
     {
       "resource": "Microsoft Graph",
       "kind": "delegated",
+      "permission": "User.ReadBasic.All",
+      "principal": "Existing Azure CLI user",
+      "phase": "deployment",
+      "feature": "optional-zentral-administrator-lookup",
+      "defaultEnabled": false,
+      "scope": "Look up the selected administrator by user principal name in the subscription tenant.",
+      "rationale": "Reuse Azure CLI access to identify the user before setup. No new grants to the operator app.",
+      "evidenceState": "code",
+      "evidence": [
+        { "path": "zentral/Start.ps1", "sha256": "70553ac9deb2934eddf21796a62ae1459ce0ecccfea4b057f81fa24cbe46d75e" },
+        { "path": "zentral/azure.yaml", "sha256": "467a6d6a70e95d337c33a0771f12e6bec281969908728c6670c17eff70fb0eb9" }
+      ]
+    },
+    {
+      "resource": "Microsoft Graph",
+      "kind": "delegated",
       "permission": "Group.ReadWrite.All",
       "principal": "Existing authorized delegated setup administrator",
       "phase": "deployment",
