@@ -42,7 +42,7 @@ def configuration(request, hardware_uuid):
     if portal:
         # Only a fresh navigation can safely retry while the VM is starting.
         entry = dict(base['match'][0], method=['GET'], path=['/', '/santa/', '/accounts/login/'],
-                     vars={'{http.error.status_code}': ['502', '503']})
+                     vars={'{http.error.status_code}': ['502', '503', '504']})
         wait = dict(handler='static_response', status_code=503,
                     headers={'Content-Type': ['text/html; charset=utf-8'], 'Cache-Control': ['no-store'],
                              'Retry-After': ['15'], 'Referrer-Policy': ['no-referrer']},

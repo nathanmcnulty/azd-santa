@@ -260,6 +260,9 @@ else:
         & $command drift -Action Certificate -WhatIf | Should -BeNullOrEmpty
     }
     It 'issues only when the guest confirms missing certificates and passes through the restricted source' {
+        $null = New-Item "$vm/https-window.pending" -ItemType File
+        try { { & $command full -Action Certificate -Confirm:$false } | Should -Throw '*Reconcile*' }
+        finally { Remove-Item "$vm/https-window.pending" }
         (& $command empty -Action Certificate -Confirm:$false) | Should -Be 'empty Issue'
         (& $command full -Action Certificate -Confirm:$false).CanIssue | Should -BeFalse
         (& $command lab01 -Action Open -SourceCidr 192.0.2.1/32 -Confirm:$false) | Should -Be 'lab01 192.0.2.1/32'

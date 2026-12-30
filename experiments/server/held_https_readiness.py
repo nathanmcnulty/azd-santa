@@ -209,11 +209,19 @@ def can_issue(request):
     return False
 
 
+def check_companions(path):
+    metadata = json.loads(path.with_suffix('.json').read_bytes())
+    require(isinstance(metadata, dict) and metadata, 'Invalid certificate metadata.')
+    # Check the pair in memory on the guest. Never prompt or emit key material.
+    ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(path, path.with_suffix('.key'), password=b'')
+
+
 def certificate_status(request):
     proof = observe(request)
     if proof['acme_empty'] or can_issue(request):
         return dict(proof, can_issue=True)
     leaf = checked_certificate(request)
+    check_companions(certificate_path(request))
     start = command('/usr/bin/openssl', 'x509', '-in', str(certificate_path(request)), '-noout', '-startdate')
     require(start.startswith('notBefore='), 'Missing certificate start time.')
     issued = datetime.fromtimestamp(ssl.cert_time_to_seconds(start.split('=', 1)[1]), timezone.utc)

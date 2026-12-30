@@ -101,6 +101,7 @@ class CertificateWindow(unittest.TestCase):
         request = dict(readiness.render_request(self.selected), action='certificate-status')
         leaf = dict(certificate_sha256='c' * 64, certificate_expires_utc='2030-04-01T00:00:00+00:00')
         with patch.object(readiness, 'observe', return_value={'acme_empty': True}) as observe, \
+             patch.object(readiness, 'check_companions'), \
              patch.object(readiness, 'checked_certificate', return_value=leaf) as checked, \
              patch.object(readiness, 'command', return_value='notBefore=Jan  1 00:00:00 2030 GMT') as command:
             self.assertTrue(readiness.trial_guest(request)['can_issue'])

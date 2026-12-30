@@ -140,10 +140,11 @@ Run the initial laboratory trial from `experiments/vm` with an existing,
 running VM without an ACME certificates directory. Caddy can reuse account
 files from a failed order. Partial certificate storage requires inspection.
 After an initial probe timeout, the controller requires confirmed network and
-listener closure before checking the saved certificate. A valid local result
-reports a fingerprint and expiry. Only an external observation reports HTTP 503.
-A timeout during renewal still requires reconciliation. The command reuses the selected nested `azd`
-environment and asks before any guest activation or Azure network write.
+listener closure before checking the saved certificate, its matching private
+key and the metadata on the VM. A local result reports a fingerprint and
+expiry. Only an external observation reports HTTP 503. A timeout during
+renewal still requires reconciliation. The command reuses the selected
+nested `azd` environment and asks before any guest activation or Azure network write.
 
 ```powershell
 ./Invoke-SantaHeldCertificateTrial.ps1 -EnvironmentName $environment

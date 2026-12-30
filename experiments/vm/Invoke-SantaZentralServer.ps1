@@ -13,7 +13,7 @@ Stop deallocates the selected VM. Resume starts that same deallocated VM
 with auto-shutdown. Retire deletes the verified disposable group.
 Plan (offline), Up and Install require -SubscriptionId. Register the Web callback
 and prepare ~/.config/azd-santa/<environment>.entra before a fresh Install.
-Certificate checks readiness and issues only into empty ACME storage.
+Certificate reuses ACME account files and issues only if certificate storage is absent.
 CertificateStatus checks stored TLS state without opening ingress. Maintain
 requires -ExpectedVmInstanceId and offers renewal only in the final third.
 Open requires -SourceCidr (one public IPv4 /32). Wait for the opening notice.
@@ -311,6 +311,9 @@ if ($Action -in 'Certificate','Open') {
             Write-Host "After the opening notice, visit $($approved.Origin)/accounts/login/"
             Invoke-PrivateVmRestrictedHttpsWindow -EnvironmentName $name -ApprovedBinding $approved -SourceCidr $cidr -Confirm:$false
             return
+        }
+        if ([IO.Path]::Exists((Join-Path (Get-PrivateEnvironmentDirectory $name) 'https-window.pending'))) {
+            throw 'Reconcile the previous HTTPS window first.'
         }
         $ready = Get-PrivateVmHeldHttpsReadiness -EnvironmentName $name -ApprovedBinding $approved -CertificateStatus -AllowUnissued
         if ($ready.CanIssue -isnot [bool]) { throw 'Missing certificate readiness evidence.' }

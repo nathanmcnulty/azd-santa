@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 from test_https_edge import edge, facts
 import probe_held_https as held_probe
+import held_https_readiness as readiness
 
 
 @unittest.skipUnless(os.environ.get('SANTA_CADDY_EXE'), 'Set SANTA_CADDY_EXE for pinned binary proof')
@@ -37,6 +38,15 @@ class ActualHeaders(unittest.TestCase):
             def do_GET(self):
                 if unavailable.is_set():
                     self.close_connection = True
+                    return
+                if self.path == '/santa/?slow':
+                    time.sleep(.5)
+                    self.close_connection = True
+                    return
+                if self.path == '/santa/?maintenance':
+                    self.send_response(503)
+                    self.end_headers()
+                    self.wfile.write(b'Maintenance')
                     return
                 calls.append(self.path)
                 body = json.dumps(dict(self.headers)).encode()
@@ -69,6 +79,16 @@ class ActualHeaders(unittest.TestCase):
             (state / 'cert.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
             (state / 'key.pem').write_bytes(key.private_bytes(serialization.Encoding.PEM,
                 serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            (state / 'cert.json').write_bytes(b'{}')
+            with self.assertRaises(ValueError):
+                readiness.check_companions(state / 'cert.pem')
+            (state / 'cert.json').write_bytes(b'{"sans":["localhost"]}')
+            (state / 'cert.key').write_bytes(ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+            with self.assertRaises(ssl.SSLError):
+                readiness.check_companions(state / 'cert.pem')
+            (state / 'cert.key').write_bytes((state / 'key.pem').read_bytes())
+            readiness.check_companions(state / 'cert.pem')
             config = edge.configuration(facts(), '/private', certificate='/private/cert.pem', key='/private/key.pem')
             config['storage']['root'] = str(state / 'storage')
             config['logging'] = {'logs': {'default': {'writer': {'output': 'discard'}}}}
@@ -117,7 +137,7 @@ class ActualHeaders(unittest.TestCase):
                 device = 'AABBCCDD-1111-4111-8111-AABBCCDDEEFF'
                 selected = dict(facts=facts(), state='/private', destination='10.247.0.4', source='1.1.1.1/32')
                 def request(method, url, source='127.0.0.1'):
-                    raw = socket.create_connection(('127.0.0.1', port), timeout=2, source_address=(source, 0))
+                    raw = socket.create_connection(('127.0.0.1', port), timeout=5, source_address=(source, 0))
                     with ctx.wrap_socket(raw, server_hostname=host) as connection:
                         connection.sendall((f'{method} {url} HTTP/1.1\r\nHost: {host}\r\n'
                             'Connection: close\r\nContent-Length: 0\r\nCookie: synthetic\r\n'
@@ -135,9 +155,17 @@ class ActualHeaders(unittest.TestCase):
                     endpoint['listen'] = listener['listen']
                     for route in endpoint['routes'][:-1]:
                         route['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
+                        route['handle'][-1]['transport']['response_header_timeout'] = '200ms'
                         route['handle'][-1]['upstreams'] = listener['routes'][0]['handle'][-1]['upstreams']
                     if portal:
                         endpoint['errors']['routes'][0]['match'][0]['remote_ip']['ranges'] = ['127.0.0.1/32']
+                    if portal and enrolled:
+                        # Caddy can start before the application binds its socket.
+                        cold = http.server.HTTPServer(('127.0.0.1', 0), Echo, bind_and_activate=False)
+                        self.addCleanup(cold.server_close)
+                        cold.server_bind()
+                        for route in endpoint['routes'][:-1]:
+                            route['handle'][-1]['upstreams'] = [{'dial': f'127.0.0.1:{cold.server_port}'}]
                     path.write_text(json.dumps(sync))
                     process = subprocess.Popen([str(binary), 'run', '--config', str(path)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -151,6 +179,11 @@ class ActualHeaders(unittest.TestCase):
                                 self.fail('Persistent Caddy failed to start')
                             time.sleep(.05)
 
+                    if portal and enrolled:
+                        self.assertEqual(request('GET', '/accounts/login/')[0], 503)
+                        cold.server_activate()
+                        threading.Thread(target=cold.serve_forever, daemon=True).start()
+                        self.addCleanup(cold.shutdown)
                     blocked = [('GET', url), ('POST', '/accounts/login/'), ('POST', '/accounts/entra/callback/'),
                                ('POST', url.replace(device, 'other')), ('GET', '/accounts/users/'),
                                ('GET', '/api/santa/'), ('GET', '/metrics/'), ('POST', '/santa/sync/preflight/other')]
@@ -193,6 +226,7 @@ class ActualHeaders(unittest.TestCase):
                         self.assertEqual(request(method, target)[0], 421, target)
                     self.assertEqual(len(calls), count)
                     if portal:
+                        self.assertEqual(request('GET', '/santa/?maintenance'), (503, b'Maintenance'))
                         unavailable.set()
                         for page in ('/', '/accounts/login/', '/santa/'):
                             status, body = request('GET', page)
@@ -205,6 +239,10 @@ class ActualHeaders(unittest.TestCase):
                             self.assertNotIn(b'refresh', body)
                         unavailable.clear()
                         self.assertEqual(request('GET', '/accounts/login/')[0], 200)
+                    if portal:
+                        status, body = request('GET', '/santa/?slow')
+                        self.assertEqual(status, 503)
+                        self.assertIn(b'15;url=/accounts/login/', body)
                     process.terminate()
                     process.wait(timeout=10)
                 count = len(calls)
