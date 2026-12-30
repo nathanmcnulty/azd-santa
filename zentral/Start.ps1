@@ -71,5 +71,5 @@ if (!(Read-SetupChoice 'Create this server and start the dashboard')) { throw 'S
 & $server @lab @options -Action Up -Confirm:$false | Out-Null
 & $server @lab -Action StartPortal -SourceCidr $source -Confirm:$false | Out-Null
 Write-Host "Sign in as $upn. Follow the next steps in zentral/README.md."
-Write-Host "To stop billing for VM compute from this folder, run ../experiments/vm/Invoke-SantaZentralServer.ps1 -EnvironmentName $name -Action Stop"
+Write-Host "To stop billing for VM compute from this folder, run pwsh -File ../experiments/vm/Invoke-SantaZentralServer.ps1 -EnvironmentName $name -Action Stop"
 if ($choice -eq '3') { Write-Host 'Restore is pending until enrollment completes.' }
