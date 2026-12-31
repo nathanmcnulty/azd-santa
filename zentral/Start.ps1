@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory,ParameterSetName='Recover')][string]$ReplacementName,
     [Parameter(Mandatory,ParameterSetName='Recover')][guid]$SubscriptionId,
-    [Parameter(Mandatory,ParameterSetName='Recover')][string]$RecoveryFile
+    [Parameter(Mandatory,ParameterSetName='Recover')][string]$RecoveryFile,
+    [Parameter(Mandatory,ParameterSetName='Recover')][guid]$OriginalOperatorId
 )
 $ErrorActionPreference = 'Stop'
 $server = Join-Path $PSScriptRoot '../experiments/vm/Invoke-SantaZentralServer.ps1'
@@ -26,11 +27,17 @@ if ($LASTEXITCODE -or $account.id -ne "$sub" -or $account.state -ne 'Enabled' -o
     throw 'Sign in to Azure CLI with a user who can access the selected subscription.'
 }
 Write-Host "Subscription $($account.name) ($sub), West US 2. Setup account $($account.user.name)."
-$upn = (Read-Host "Dashboard administrator UPN [$($account.user.name)]").Trim()
-if (!$upn) { $upn = $account.user.name }
-if ($upn -notmatch '\A[\w.+-]+@[\w.-]+\z') { throw 'Enter an Entra user principal name.' }
-$user = az ad user show --subscription "$sub" --id $upn --query "{id:id,userPrincipalName:userPrincipalName}" --only-show-errors -o json | ConvertFrom-Json
-if ($LASTEXITCODE -or $user.userPrincipalName -ine $upn -or !$user.id -or [guid]$user.id -eq [guid]::Empty) {
+if ($recover) {
+    $lookup = "$OriginalOperatorId"
+} else {
+    $lookup = (Read-Host "Dashboard administrator UPN [$($account.user.name)]").Trim()
+    if (!$lookup) { $lookup = $account.user.name }
+    if ($lookup -notmatch '\A[\w.+-]+@[\w.-]+\z') { throw 'Enter an Entra user principal name.' }
+}
+$user = az ad user show --subscription "$sub" --id $lookup --query "{id:id,userPrincipalName:userPrincipalName}" --only-show-errors -o json | ConvertFrom-Json
+$upn = $user.userPrincipalName
+if ($LASTEXITCODE -or !$upn -or !$user.id -or [guid]$user.id -eq [guid]::Empty -or
+    ($recover -and [guid]$user.id -ne $OriginalOperatorId) -or (!$recover -and $upn -ine $lookup)) {
     throw 'Could not verify the selected Entra user. Check their UPN in this directory.'
 }
 $options = @{
@@ -41,7 +48,7 @@ $choice = if ($recover) { '3' } else { Read-Host 'Policy [1] Fresh, [2] Fresh wi
 switch ($choice) {
     { $_ -in '','1' } { $policy = 'Fresh without backup' }
     '2' { $policy = 'Fresh with separate encrypted policy storage'; $file = 'BackupKeyFile' }
-    '3' { $policy = 'Restore latest policy at enrollment and reuse its storage'; $file = 'RestoreFrom' }
+    '3' { $policy = 'Restore latest policy for the original operator, Zentral revision and Mac only'; $file = 'RestoreFrom' }
     default { throw 'Choose 1, 2 or 3.' }
 }
 if ($choice -in '2','3') {

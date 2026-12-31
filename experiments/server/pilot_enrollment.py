@@ -197,8 +197,13 @@ def run(request, checkpoint_root, operation):
     """create is once-only; observe never creates or reissues a credential."""
     digest, _ = validate(request)
     need(operation in ('create', 'observe', 'status'))
-    root = private_directory(checkpoint_root)
     check_runtime(request)
+    if operation == 'create':
+        # Reserve the entire one-Mac deployment, even if a new client picks a different nonce.
+        root = Path(checkpoint_root)
+        root.mkdir(mode=0o700)
+        sync_directory(root.parent)
+    root = private_directory(checkpoint_root)
     folder = root / digest
     if operation == 'create':
         folder.mkdir(mode=0o700)  # Exclusive durable attempt; do not replay.

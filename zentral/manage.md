@@ -41,13 +41,15 @@ These interactive commands do not replace a [pinned maintenance schedule](../doc
    secure recovery file. If backup fails, keep the VM and resolve the failure.
 2. Follow [planned retirement](../docs/portable-policy.md#choose-backup-or-restore-during-setup).
    Verify standalone Monitor mode and retire the old VM. Keep its local azd
-   environment and the separate policy store.
+   environment, private enrollment folder and separate policy store.
 3. Run `./zentral/Manage.ps1 school Recover`. Choose a fresh name such as
    `school2` and verify the administrator and network. Confirm a new billable
    VM only after reviewing the plan. This uses the original subscription and
    recovery file and selects the **latest** policy at enrollment. For a
    particular archive use the [manual snapshot option](../docs/portable-policy.md).
-4. Sign in to the replacement dashboard as the new enrollment operator.
+4. Sign in to the replacement dashboard as the original enrollment operator.
+   Recovery checks the original operator and Zentral revision before setup.
+   Use `-PrivateDirectory` with Recover if the old folder is outside the default location.
    Run `./zentral/Manage.ps1 school2 Enroll` once. Enter the serial and
    hardware UUID of the same approved Mac. This applies the policy and starts
    hourly backups. Check that it completed before connecting Intune. If the

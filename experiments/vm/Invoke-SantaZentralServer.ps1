@@ -224,7 +224,8 @@ if ($Action -in 'Resume','Stop') {
     if ($KeepRunning -and !$context.KeepRunning) { throw 'Resume without shutdown requires a continuous deployment.' }
     $operation = if ($KeepRunning) { 'Start the billable VM without scheduling auto-shutdown' }
         elseif ($Action -eq 'Resume') { 'Set auto-shutdown two hours ahead and start the billable VM' }
-        else { 'Deallocate the lab VM' }
+        elseif ($context.KeepRunning) { 'Deallocate the lab VM. Resume will use continuous billing' }
+        else { 'Deallocate the lab VM. Resume will schedule shutdown in two hours' }
     if (!$PSCmdlet.ShouldProcess("$($binding.VmId) ($($binding.VmInstanceId))",$operation)) { return }
     & $vm {
         param($approved,$task,$continuous)

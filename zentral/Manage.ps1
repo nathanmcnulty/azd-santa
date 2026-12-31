@@ -37,9 +37,22 @@ if ($Action -eq 'Recover') {
         Invoke-PrivateAzure @('group','exists','--subscription',$target.SubscriptionId,'--name',$target.ResourceGroup) -SingleDocument
     } $binding
     if ($exists -isnot [bool] -or $exists) { throw 'Confirm retirement of the previous VM group before recovery.' }
+    $revision = (Get-Content "$folder/../server/zentral-source.lock.json" -Raw | ConvertFrom-Json).commit
+    $operator = & $vm {
+        param($target,$directory,$pin)
+        $path = Join-Path $directory 'export.mobileconfig.intent.json'
+        $saved = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $path 16384)
+        if ($saved.scope -cne 'one-pilot-enrollment-attempt-v1' -or
+            $saved.binding.VmInstanceId -cne $target.VmInstanceId -or $saved.request.origin -cne $target.Origin -or
+            $pin -cnotmatch '\A[a-f0-9]{40}\z' -or $saved.request.source_commit -cne $pin -or
+            $saved.request.operator_username -cnotmatch "\Aentra-$($target.TenantId)-([0-9a-f-]{36})\z") {
+            throw 'Use the original enrollment directory and Zentral revision for recovery.'
+        }
+        [guid]::ParseExact($Matches[1],'D')
+    } $binding $PrivateDirectory $revision
     $new = (Read-Host 'Fresh replacement environment name').Trim()
-    if (!$new -or $new -eq $EnvironmentName) { throw 'Choose a fresh name for the replacement.' }
-    & "$PSScriptRoot/Start.ps1" -ReplacementName $new -SubscriptionId $binding.SubscriptionId -RecoveryFile $context.PolicyFile
+    if ($new -cnotmatch '\A[a-z0-9][a-z0-9-]{1,31}\z' -or $new -eq $EnvironmentName) { throw 'Choose a fresh name for the replacement.' }
+    & "$PSScriptRoot/Start.ps1" -ReplacementName $new -SubscriptionId $binding.SubscriptionId -RecoveryFile $context.PolicyFile -OriginalOperatorId $operator -WhatIf:$WhatIfPreference
     return
 }
 

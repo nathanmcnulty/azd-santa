@@ -23,7 +23,7 @@ def attest_metadata(binding):builtins._pilot_calls.append('metadata')
 def attest_runtime(request):builtins._pilot_calls.append('runtime');return {'web':'a'*64}
 def docker(arguments,**kwargs):
  builtins._pilot_calls.append('worker');compile(arguments[-1],'container_wrapper','exec')
- assert 'operator_access' not in arguments[-1] and 'os.fsync(parent)' in arguments[-1]
+ assert 'operator_access' not in arguments[-1] and 'root.mkdir' not in arguments[-1]
  assert arguments[:2]==['exec','-i'] and kwargs['timeout']==180
  payload=loads(kwargs['input']);assert payload['operation'] in ('create','observe','status')
  return ('SANTA_PILOT_ENVELOPE:'+json.dumps(builtins._pilot_envelope)).encode()

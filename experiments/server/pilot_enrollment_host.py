@@ -38,7 +38,7 @@ def run(context):
     unpack(context['worker'], context['worker_sha256'])
     payload = json.dumps(dict(source=context['worker'], sha256=context['worker_sha256'],
         request=enrollment, operator_email=request['email'], operation=context['operation'])).encode('ascii')
-    program = """import sys,json,base64,gzip,hashlib,io,types,os
+    program = """import sys,json,base64,gzip,hashlib,io,types
 from pathlib import Path
 try:
  p=json.loads(sys.stdin.buffer.read(65537));assert len(json.dumps(p))<=65536
@@ -48,11 +48,6 @@ try:
  from accounts.models import User
  assert User.objects.filter(username=p['request']['operator_username'],email=p['operator_email'],is_active=True,is_superuser=True).exists()
  root=Path('/var/zentral/azd-santa-pilot-enrollment')
- if p['operation']=='create':
-  root.mkdir(mode=0o700,exist_ok=True)
-  parent=os.open(root.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-  try:os.fsync(parent)
-  finally:os.close(parent)
  result=worker.run(p['request'],root,p['operation'])
  print('SANTA_PILOT_ENVELOPE:'+json.dumps(result,separators=(',',':')))
 except BaseException:

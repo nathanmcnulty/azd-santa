@@ -56,10 +56,14 @@ if ($Action -eq 'Up' -and $failInstall) { throw 'install failed' }
         $steps[0].SourceCidr | Should -BeExactly '1.1.1.1/32'
         $steps[1].SourceCidr | Should -BeExactly '1.1.1.1/32'
     }
+    It 'stops before setup if the resolved operator differs from the original' {
+        { & $start -ReplacementName second -SubscriptionId $selectedSubscription -OriginalOperatorId cccccccc-cccc-cccc-cccc-cccccccccccc -RecoveryFile '/private/recovery.json' } | Should -Throw '*Entra user*'
+        $steps.Count | Should -Be 0
+    }
     It 'recovers in a fresh environment using the original subscription and file' {
         $original = $env:AZURE_SUBSCRIPTION_ID
-        '','','','1.1.1.1','y' | ForEach-Object { $answers.Enqueue($_) }
-        & $start -ReplacementName second -SubscriptionId $original -RecoveryFile '/private/recovery.json'
+        '','','1.1.1.1','y' | ForEach-Object { $answers.Enqueue($_) }
+        & $start -OriginalOperatorId bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb -ReplacementName second -SubscriptionId $original -RecoveryFile '/private/recovery.json'
         $steps[0].EnvironmentName | Should -Be second
         $steps[0].SubscriptionId | Should -Be $original
         $steps[0].RestoreFrom | Should -BeExactly '/private/recovery.json'

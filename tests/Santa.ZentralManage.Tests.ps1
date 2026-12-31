@@ -4,6 +4,8 @@ Describe 'Daily Zentral administration by name' -Skip:$IsWindows {
         $root = Split-Path $PSScriptRoot -Parent
         $vm = New-Item "$TestDrive/experiments/vm" -ItemType Directory -Force
         $guide = New-Item "$TestDrive/zentral" -ItemType Directory
+        $null = New-Item "$TestDrive/experiments/server" -ItemType Directory
+        Copy-Item "$root/experiments/server/zentral-source.lock.json" "$TestDrive/experiments/server"
         $manage = "$guide/Manage.ps1"
         Copy-Item "$root/zentral/Manage.ps1" $manage
         Copy-Item "$root/experiments/vm/ZentralContext.ps1" $vm
@@ -22,6 +24,12 @@ function Assert-SantaPrivateDestination {}
 function Assert-SantaSetupBinding {}
 function Assert-PrivateProvisionedVmOutputs {}
 function Read-PrivateVmStatusFile($path) {
+    if ($path.EndsWith('.intent.json')) {
+        $pin = (Get-Content "$PSScriptRoot/../server/zentral-source.lock.json" -Raw | ConvertFrom-Json).commit
+        if ($path -like '*/wrong/*') { $pin = 'a'*40 }
+        return @{scope='one-pilot-enrollment-attempt-v1';binding=@{VmInstanceId='44444444-4444-4444-8444-444444444444'}
+            request=@{origin="https://$script:lab";source_commit=$pin;operator_username="entra-$tenant-33333333-3333-4333-8333-333333333333"}}
+    }
     if ($path.EndsWith('.complete')) {
         if ($script:lab -eq 'anonymous') { throw 'Unexpected account lookup' }
         $hostName = if ($script:lab -eq 'mismatch') { 'foreign' } else { $script:lab }
@@ -42,7 +50,7 @@ Export-ModuleMember -Function @()
         @'
 [CmdletBinding(SupportsShouldProcess)]
 param($Action,$EnvironmentName,$PrivateDirectory,$OperatorObjectId,$Account,$ExpectedVmInstanceId,
-      $SourceCidr,[switch]$Portal,[switch]$KeepRunning,$Serial,$HardwareUuid,$ReplacementName,$SubscriptionId,$RecoveryFile)
+      $SourceCidr,[switch]$Portal,[switch]$KeepRunning,$Serial,$HardwareUuid,$ReplacementName,$SubscriptionId,$RecoveryFile,$OriginalOperatorId)
 if ($PSCmdlet.ShouldProcess('test target','run')) { $PSBoundParameters }
 '@ | Set-Content "$vm/Invoke-SantaZentralServer.ps1","$guide/Start.ps1","$guide/Status.ps1"
     }
@@ -65,6 +73,7 @@ if ($PSCmdlet.ShouldProcess('test target','run')) { $PSBoundParameters }
         (& $manage school Maintain -Mode Device).Portal | Should -BeFalse
     }
     It 'uses the original operator and directory without passing recovery material to Backup' {
+        & $manage school Backup -WhatIf | Should -BeNullOrEmpty
         $backup = & $manage school Backup
         $backup.PrivateDirectory | Should -Be (Join-Path $HOME school)
         $backup.Account | Should -Be admin@example.org
@@ -76,9 +85,11 @@ if ($PSCmdlet.ShouldProcess('test target','run')) { $PSBoundParameters }
     It 'requires retirement and starts only a replacement with the saved file' {
         Mock Read-Host { 'second' }
         { & $manage school Recover } | Should -Throw '*retirement*'
+        { & $manage retired Recover -PrivateDirectory /private/wrong } | Should -Throw '*revision*'
         $replacement = & $manage retired Recover
         $replacement.ReplacementName | Should -Be second
         $replacement.SubscriptionId | Should -Be '11111111-1111-4111-8111-111111111111'
+        $replacement.OriginalOperatorId | Should -Be '33333333-3333-4333-8333-333333333333'
         $replacement.RecoveryFile | Should -Be '/private/recovery.json'
         & $manage retired Recover -WhatIf | Should -BeNullOrEmpty
     }

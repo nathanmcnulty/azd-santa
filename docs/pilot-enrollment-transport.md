@@ -39,7 +39,8 @@ with that path refuses before cloud access. After a lost Create response, explic
 `-ReadbackOnUnknown` can send one Observe using the SAME in-memory request/key.
 Observe never creates the checkpoint root or invokes worker Create. The root's
 parent is fsynced after a new root directory; the worker independently fsyncs its
-attempt reservation before database effects. Unknown outcomes never retry Create.
+attempt reservation before database effects. The server reserves one attempt across all client paths and nonces.
+Unknown outcomes never retry Create.
 One CLI submission is not a claim that every SDK/distributed effect is exactly once.
 
 C# first performs OAEP-SHA256 decryption, duplicate/extra-field rejection and
