@@ -1,0 +1,80 @@
+#Requires -Version 7.6
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [Parameter(Mandatory,Position=0)]
+    [ValidatePattern('\A[a-z0-9][a-z0-9-]{1,31}\z',Options='None')][string]$EnvironmentName,
+    [Parameter(Position=1)]
+    [ValidateSet('Status','Check','Stop','Resume','Backup','Maintain','Recover','Enroll')]
+    [string]$Action='Status',
+    [ValidateSet('Dashboard','Combined','Device')][string]$Mode,
+    [string]$PrivateDirectory=(Join-Path $HOME $EnvironmentName)
+)
+$ErrorActionPreference = 'Stop'
+$lab = @{EnvironmentName=$EnvironmentName}
+if ($Mode -and $Action -notin 'Check','Maintain') { throw 'Mode applies only to Check and Maintain.' }
+if ($Action -eq 'Status') { & "$PSScriptRoot/Status.ps1" @lab; return }
+if ($IsWindows) { throw 'Run guided administration on the Linux or macOS setup workstation.' }
+$folder = Join-Path $PSScriptRoot '../experiments/vm'
+$server = Join-Path $folder 'Invoke-SantaZentralServer.ps1'
+$vm = Import-Module "$folder/PrivateVmInstall.psm1" -PassThru
+. "$folder/ZentralContext.ps1"
+$context = Get-SantaZentralContext $vm $EnvironmentName
+$binding = $context.Binding
+$instance = $binding.VmInstanceId
+
+# The server rechecks its own binding and confirms changes against the target.
+if ($Action -in 'Stop','Resume') {
+    $continuous = $Action -eq 'Resume' -and $context.KeepRunning
+    & $server @lab -Action $Action -KeepRunning:$continuous -ExpectedVmInstanceId $instance
+    return
+}
+if ($Action -in 'Backup','Recover' -and (!$context.BackupEnabled -or !$context.PolicyFile)) {
+    throw 'No saved recovery file for this environment. Check the policy backup settings.'
+}
+if ($Action -eq 'Recover') {
+    $exists = & $vm {
+        param($target)
+        Invoke-PrivateAzure @('group','exists','--subscription',$target.SubscriptionId,'--name',$target.ResourceGroup) -SingleDocument
+    } $binding
+    if ($exists -isnot [bool] -or $exists) { throw 'Confirm retirement of the previous VM group before recovery.' }
+    $new = (Read-Host 'Fresh replacement environment name').Trim()
+    if (!$new -or $new -eq $EnvironmentName) { throw 'Choose a fresh name for the replacement.' }
+    & "$PSScriptRoot/Start.ps1" -ReplacementName $new -SubscriptionId $binding.SubscriptionId -RecoveryFile $context.PolicyFile
+    return
+}
+
+$access = @{}
+if ($Action -in 'Check','Maintain') {
+    if (!$Mode) {
+        $Mode = if (Test-Path -LiteralPath (Join-Path $PrivateDirectory 'export.mobileconfig.intent.json')) { 'Combined' } else { 'Dashboard' }
+    }
+    $source = $context.SourceCidr
+    if (!$source) { $source = (Read-Host 'Original public IPv4 followed by /32').Trim() }
+    if ($source -cnotmatch '\A([0-9]{1,3}\.){3}[0-9]{1,3}/32\z') { throw 'Use the original IPv4 /32.' }
+    $access.SourceCidr = $source
+    if ($Mode -ne 'Dashboard') { $access.Portal = $Mode -eq 'Combined' }
+}
+
+$device = @{}
+if ($Action -in 'Backup','Enroll' -or $Mode -ne 'Dashboard') {
+    $operator = Get-SantaZentralOperator $vm $binding
+    $device = @{ Account=$operator.Account; OperatorObjectId=$operator.OperatorObjectId; PrivateDirectory=$PrivateDirectory }
+}
+switch ($Action) {
+    Check { & "$PSScriptRoot/Status.ps1" @lab @device @access }
+    Maintain {
+        $task = if ($Mode -eq 'Dashboard') { 'MaintainPortal' } else { 'MaintainSync' }
+        & $server @lab @device @access -Action $task -ExpectedVmInstanceId $instance
+    }
+    Backup { & $server @lab @device -Action Backup -ExpectedVmInstanceId $instance }
+    Enroll {
+        if (![IO.Path]::IsPathFullyQualified($PrivateDirectory)) { throw 'Use an absolute enrollment directory.' }
+        if (![IO.Directory]::Exists($PrivateDirectory)) {
+            if (!$PSCmdlet.ShouldProcess($PrivateDirectory,'Create private enrollment directory')) { return }
+            $null = [IO.Directory]::CreateDirectory($PrivateDirectory,[IO.UnixFileMode]448)
+        }
+        $serial = Read-Host 'Mac serial number'
+        $uuid = Read-Host 'Mac hardware UUID'
+        & $server @lab @device -Action Enroll -Serial $serial -HardwareUuid $uuid -ExpectedVmInstanceId $instance
+    }
+}

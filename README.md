@@ -35,6 +35,8 @@ azd up
 Choose fresh setup or policy recovery and enter the administrator’s sign-in
 name. The guide starts a billable VM and a restricted dashboard only after
 you confirm. Enrollment and Intune changes are separate.
+For [day-to-day administration](zentral/manage.md), run
+`pwsh -File ./Manage.ps1 school` from that folder with your environment name.
 
 [Connect the pilot Mac to Zentral](docs/zentral-quickstart.md) for a temporary
 Entra sign-in and sync check. Setup can register the app and preapprove sign-in

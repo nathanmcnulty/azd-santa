@@ -164,7 +164,12 @@ class CertificateWindow(unittest.TestCase):
         self.assertEqual(routes[-1]['handle'][0]['status_code'], 421)
 
     def test_maintenance_renews_only_after_exact_health_and_reopens_only_after_verified_trial(self):
-        selected = dict(facts=self.selected, source='1.1.1.1/32', device=dict(uuid='device', portal=True))
+        for device in ('device', None):
+            with self.subTest(device=device):
+                self.check_maintenance(device)
+
+    def check_maintenance(self, device):
+        selected = dict(facts=self.selected, source='1.1.1.1/32', device=dict(uuid=device, portal=True))
         previous = dict(certificate_sha256='a'*64, certificate_expires_utc='2027-01-10T00:00:00+00:00')
         changed = dict(previous_certificate=previous, http_status=503, renewal_observed=True,
                        certificate_sha256='b'*64, certificate_expires_utc='2027-04-10T00:00:00+00:00')
@@ -185,7 +190,7 @@ class CertificateWindow(unittest.TestCase):
                 for call in perform.call_args_list:
                     if call.args[2] == 'device':
                         self.assertIs(call.args[4]['portal'], True)
-                        self.assertEqual(call.args[4]['uuid'], 'device')
+                        self.assertEqual(call.args[4]['uuid'], device)
 
     def test_durable_device_ingress_and_exact_removal(self):
         import device_https
