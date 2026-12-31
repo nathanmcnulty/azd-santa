@@ -363,17 +363,7 @@ if ($Action -eq 'Enroll') {
 } elseif ($PSBoundParameters.ContainsKey('Serial') -or $PSBoundParameters.ContainsKey('HardwareUuid')) {
     throw 'Status uses only the saved device intent.'
 }
-if ($IsWindows -or ![IO.Path]::IsPathFullyQualified($PrivateDirectory) -or
-    [IO.Path]::TrimEndingDirectorySeparator($PrivateDirectory) -cne [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($PrivateDirectory))) {
-    throw 'Supply a canonical absolute POSIX -PrivateDirectory.'
-}
-$directory = Get-Item -LiteralPath $PrivateDirectory -Force
-if ($directory -isnot [IO.DirectoryInfo] -or [int]$directory.UnixFileMode -ne 448 -or
-    $directory.UnixStat.UserId -ne [int](& id -u)) { throw 'Use an existing owner-only directory (0700).' }
-for ($parent = $directory; $parent; $parent = $parent.Parent) {
-    if (($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $parent.Name -eq '.git' -or
-        (Test-Path -LiteralPath (Join-Path $parent.FullName '.git'))) { throw 'Choose a non-link directory outside Git.' }
-}
+$directory = Get-SantaEnrollmentDirectory $PrivateDirectory
 
 $username = "entra-$($binding.TenantId)-$OperatorObjectId"
 $pilot = Join-Path $PSScriptRoot '../server/Invoke-SantaPilotEnrollment.ps1'

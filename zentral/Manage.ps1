@@ -38,18 +38,27 @@ if ($Action -eq 'Recover') {
     } $binding
     if ($exists -isnot [bool] -or $exists) { throw 'Confirm retirement of the previous VM group before recovery.' }
     $revision = (Get-Content "$folder/../server/zentral-source.lock.json" -Raw | ConvertFrom-Json).commit
-    $operator = & $vm {
-        param($target,$directory,$pin)
-        $path = Join-Path $directory 'export.mobileconfig.intent.json'
-        $saved = ConvertFrom-PrivateVmStatusJson (Read-PrivateVmStatusFile $path 16384)
-        if ($saved.scope -cne 'one-pilot-enrollment-attempt-v1' -or
-            $saved.binding.VmInstanceId -cne $target.VmInstanceId -or $saved.request.origin -cne $target.Origin -or
-            $pin -cnotmatch '\A[a-f0-9]{40}\z' -or $saved.request.source_commit -cne $pin -or
-            $saved.request.operator_username -cnotmatch "\Aentra-$($target.TenantId)-([0-9a-f-]{36})\z") {
+    $directory = Get-SantaEnrollmentDirectory $PrivateDirectory
+    $intent = Join-Path $directory.FullName 'export.mobileconfig.intent.json'
+    $transport = Import-Module "$folder/../server/PilotEnrollmentTransport.psm1" -PassThru
+    $operator = & $transport {
+        param($target,$path,$pin)
+        $file = Get-Item -LiteralPath $path -Force
+        if ($file -isnot [IO.FileInfo] -or $file.LinkTarget -or $file.Length -gt 16384 -or
+            [int]$file.UnixFileMode -ne 384 -or $file.UnixStat.UserId -ne [int](& id -u)) {
+            throw 'Use the original private enrollment file (0600).'
+        }
+        $saved = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable -DateKind String
+        $request = Read-PilotIntent $path $saved.binding $saved.request.operator_username
+        foreach ($key in $target.Keys) {
+            if ($saved.binding[$key] -cne $target[$key]) { throw 'Enrollment belongs to another deployment.' }
+        }
+        if ($pin -cnotmatch '\A[a-f0-9]{40}\z' -or $request.source_commit -cne $pin -or
+            $request.operator_username -cnotmatch "\Aentra-$($target.TenantId)-([0-9a-f-]{36})\z") {
             throw 'Use the original enrollment directory and Zentral revision for recovery.'
         }
         [guid]::ParseExact($Matches[1],'D')
-    } $binding $PrivateDirectory $revision
+    } $binding $intent $revision
     $new = (Read-Host 'Fresh replacement environment name').Trim()
     if ($new -cnotmatch '\A[a-z0-9][a-z0-9-]{1,31}\z' -or $new -eq $EnvironmentName) { throw 'Choose a fresh name for the replacement.' }
     & "$PSScriptRoot/Start.ps1" -ReplacementName $new -SubscriptionId $binding.SubscriptionId -RecoveryFile $context.PolicyFile -OriginalOperatorId $operator -WhatIf:$WhatIfPreference
