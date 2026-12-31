@@ -154,7 +154,8 @@ class EnrollmentTests(unittest.TestCase):
              patch.object(pilot, 'sync_directory'), patch.object(pilot, 'read_private', return_value=request):
             for operation in ('create', 'observe'):
                 with self.subTest(operation=operation), self.assertRaises(ValueError):
-                    pilot.run(request, '/unused', operation)
+                    with tempfile.TemporaryDirectory() as directory:
+                        pilot.run(request, Path(directory) / 'pilot', operation)
                 rule.objects.filter.assert_called_once_with(configuration=config.objects.get.return_value)
                 rule.objects.filter.reset_mock()
 
@@ -226,7 +227,8 @@ class EnrollmentTests(unittest.TestCase):
                  patch.object(pilot, 'sync_directory'), patch.object(pilot, 'write_new'), \
                  patch.object(pilot, 'check_runtime'), patch.object(pilot, 'models', return_value=types):
                 with self.assertRaises(ValueError):
-                    pilot.run(self.request(), '/unused-private-root', 'create')
+                    with tempfile.TemporaryDirectory() as directory:
+                        pilot.run(self.request(), Path(directory) / 'pilot', 'create')
                 config.objects.create.assert_not_called()
                 mbu.objects.create.assert_not_called()
                 secret.objects.create.assert_not_called()
@@ -251,6 +253,8 @@ class EnrollmentTests(unittest.TestCase):
                  patch.object(pilot, 'projection', return_value=(SimpleNamespace(pk=3), SimpleNamespace(pk=7), None)):
                 with self.assertRaises(FileExistsError):
                     pilot.run(request, root, 'create')
+                with self.assertRaises(FileExistsError):
+                    pilot.run(dict(request, nonce='c' * 32), root, 'create')
                 self.assertEqual(pilot.run(request, root, 'observe'), envelope)
                 models.assert_not_called()
             self.assertEqual(os.stat(folder / 'sealed.json').st_mode & 0o777, 0o600)

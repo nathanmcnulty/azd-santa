@@ -234,6 +234,9 @@ the active extension on the Mac. No rule publication is needed for this check.
 
 ### Daily checks
 
+With guided setup, use `./zentral/Manage.ps1 school Check` with your
+[environment name](../zentral/manage.md). For manual checks, use your setup variables.
+
 Run `./zentral/Status.ps1 @lab @device @access` after starting sync.
 Use just `@lab` to check power and estimated cost without contacting the guest.
 See [server status and recovery](../zentral/status.md) for the dashboard-only check.

@@ -5,6 +5,7 @@ Describe 'Temporary Zentral server orchestration' {
         $server = New-Item -ItemType Directory -Path "$TestDrive/server"
         $command = "$vm/Invoke-SantaZentralServer.ps1"
         Copy-Item "$PSScriptRoot/../experiments/vm/Invoke-SantaZentralServer.ps1" $command
+        Copy-Item "$PSScriptRoot/../experiments/vm/ZentralContext.ps1" $vm
         $sub = '12345678-1234-5678-abcd-012345678901'
         $install = @{EnvironmentName='lab01'; SubscriptionId=$sub; Action='Install'; Confirm=$false}
         # Isolate every executable dependency, including private module functions.
@@ -205,7 +206,8 @@ else:
         { & $command @up -RestoreFrom $key } | Should -Throw '*No app or VM created*'
         Test-Path "$vm/registered" | Should -BeFalse
         Remove-Item $key
-        $output = & $command @up -RestoreFrom $key -KeepRunning
+        $output = & $command @up -RestoreFrom $key -KeepRunning -SourceCidr '1.1.1.1/32'
+        $output | Should -Contain 'env set SANTA_PORTAL_SOURCE 1.1.1.1/32 --environment school --no-prompt'
         $output | Should -Contain 'env set SANTA_KEEP_RUNNING true --environment school --no-prompt'
         $output | Should -Contain 'env set SANTA_POLICY_BACKUP true --environment school --no-prompt'
         $output | Should -Contain 'env set SANTA_POLICY_SELECTION latest --environment school --no-prompt'
@@ -213,6 +215,8 @@ else:
         $output[-1] | Should -BeExactly 'school Issue'
     }
     It 'resumes only the deallocated installation after scheduling shutdown and rechecking its identity' {
+        { & $command lab01 -Action Resume -KeepRunning -Confirm:$false } | Should -Throw '*continuous deployment*'
+        { & $command lab01 -Action Resume -ExpectedVmInstanceId $sub -Confirm:$false } | Should -Throw '*instance ID*'
         (& $command lab01 -Action Resume -Confirm:$false).PowerState | Should -Be running
         & $command failed -Action Resume -WhatIf | Should -BeNullOrEmpty
         { & $command active -Action Resume -Confirm:$false } | Should -Throw '*deallocated*'
@@ -310,6 +314,11 @@ print(json.dumps({'action':'unchanged','bytes':123}))
         $check.device.portal | Should -BeTrue
         $check.device.uuid | Should -BeNullOrEmpty
         $check.facts.DeviceSource | Should -BeExactly $network.SourceCidr
+        { & $command school -Action MaintainPortal @network } | Should -Throw '*instance ID*'
+        $maintain = & $command school -Action MaintainPortal @network -ExpectedVmInstanceId 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        $maintain.device.action | Should -BeExactly 'maintain'
+        $maintain.device.portal | Should -BeTrue
+        $maintain.device.uuid | Should -BeNullOrEmpty
         $stop = & $command school -Action StopPortal @network
         $stop.device.action | Should -BeExactly 'stop'
         $stop.facts.DeviceSource | Should -BeExactly $network.SourceCidr

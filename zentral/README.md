@@ -21,7 +21,9 @@ azd up
    The Administrators group starts empty. [Add Read Only now or later](../docs/zentral-quickstart.md#give-teammates-access).
 3. Choose **Fresh** for the lowest cost. For **Fresh with hourly backup**,
    supply a new recovery file path. For **Restore latest**, supply your
-   existing recovery file after [retiring the old VM](../docs/portable-policy.md).
+   existing recovery file. You must use the original enrollment operator,
+   Zentral revision and Mac. If the old environment is available, use
+   [Recover](manage.md) to check the operator and revision first. Restore only after [retiring the old VM](../docs/portable-policy.md).
    Use an absolute path in a private folder outside Git. Keep the key safe.
    Storage is billed separately and survives VM retirement. Setup checks
    the store before creating an app or VM and again before changing access.
@@ -35,10 +37,11 @@ azd up
 **Recovery finishes during enrollment.** A working dashboard confirms access
 only. Neither opening it nor running this guide connects a Mac to Zentral.
 
-## Check on the server
+## Manage the server
 
-Run `pwsh -File ./Status.ps1 school` from this folder with your environment
-name. See [server status](status.md) for the HTTPS, backup and Mac checks.
+Run `pwsh -File ./Manage.ps1 school` from this folder with your environment
+name. Add `Check`, `Stop`, `Resume`, `Maintain`, `Backup` or `Recover` for
+[everyday administration](manage.md). Advanced manual commands follow.
 
 ## Continue or stop
 

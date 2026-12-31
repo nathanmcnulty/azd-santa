@@ -65,6 +65,11 @@ backup job cannot prove the recovery file works or an archive is current.
 
 ### Dashboard-only renewal
 
+Use `./zentral/Manage.ps1 school Maintain -Mode Dashboard` with your
+environment name for [guided renewal](manage.md). It checks the active
+portal and only pauses it for renewal when due. For manual maintenance,
+follow the steps below.
+
 With approval, run `& $server @lab -Action StopPortal -SourceCidr $source`
 using the [original setup values](README.md#continue-or-stop). Follow
 [standalone certificate maintenance](../docs/https-edge.md#certificate-maintenance)

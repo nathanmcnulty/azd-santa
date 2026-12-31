@@ -1,14 +1,20 @@
 #Requires -Version 7.6
-[CmdletBinding(SupportsShouldProcess)]
-param()
+[CmdletBinding(SupportsShouldProcess,DefaultParameterSetName='Setup',PositionalBinding=$false)]
+param(
+    [Parameter(Mandatory,ParameterSetName='Recover')][string]$ReplacementName,
+    [Parameter(Mandatory,ParameterSetName='Recover')][guid]$SubscriptionId,
+    [Parameter(Mandatory,ParameterSetName='Recover')][string]$RecoveryFile,
+    [Parameter(Mandatory,ParameterSetName='Recover')][guid]$OriginalOperatorId
+)
 $ErrorActionPreference = 'Stop'
 $server = Join-Path $PSScriptRoot '../experiments/vm/Invoke-SantaZentralServer.ps1'
-$name = $env:AZURE_ENV_NAME
-if ($IsWindows -or $env:AZURE_LOCATION -cne 'westus2') {
+$recover = $PSCmdlet.ParameterSetName -eq 'Recover'
+$name = if ($recover) { $ReplacementName } else { $env:AZURE_ENV_NAME }
+if ($IsWindows -or (!$recover -and $env:AZURE_LOCATION -cne 'westus2')) {
     throw 'Run azd up on Linux or macOS and choose West US 2.'
 }
 $lab = @{ EnvironmentName=$name }
-$sub = [guid]$env:AZURE_SUBSCRIPTION_ID
+$sub = if ($recover) { $SubscriptionId } else { [guid]$env:AZURE_SUBSCRIPTION_ID }
 $plan = & $server @lab -Action Plan -SubscriptionId $sub
 if (Test-Path -LiteralPath (Join-Path (Split-Path $server) ".azure/$name")) {
     throw 'This server environment exists. Check its status before continuing. Use a fresh name for a replacement.'
@@ -21,26 +27,33 @@ if ($LASTEXITCODE -or $account.id -ne "$sub" -or $account.state -ne 'Enabled' -o
     throw 'Sign in to Azure CLI with a user who can access the selected subscription.'
 }
 Write-Host "Subscription $($account.name) ($sub), West US 2. Setup account $($account.user.name)."
-$upn = (Read-Host "Dashboard administrator UPN [$($account.user.name)]").Trim()
-if (!$upn) { $upn = $account.user.name }
-if ($upn -notmatch '\A[\w.+-]+@[\w.-]+\z') { throw 'Enter an Entra user principal name.' }
-$user = az ad user show --subscription "$sub" --id $upn --query "{id:id,userPrincipalName:userPrincipalName}" --only-show-errors -o json | ConvertFrom-Json
-if ($LASTEXITCODE -or $user.userPrincipalName -ine $upn -or !$user.id -or [guid]$user.id -eq [guid]::Empty) {
+if ($recover) {
+    $lookup = "$OriginalOperatorId"
+} else {
+    $lookup = (Read-Host "Dashboard administrator UPN [$($account.user.name)]").Trim()
+    if (!$lookup) { $lookup = $account.user.name }
+    if ($lookup -notmatch '\A[\w.+-]+@[\w.-]+\z') { throw 'Enter an Entra user principal name.' }
+}
+$user = az ad user show --subscription "$sub" --id $lookup --query "{id:id,userPrincipalName:userPrincipalName}" --only-show-errors -o json | ConvertFrom-Json
+$upn = $user.userPrincipalName
+if ($LASTEXITCODE -or !$upn -or !$user.id -or [guid]$user.id -eq [guid]::Empty -or
+    ($recover -and [guid]$user.id -ne $OriginalOperatorId) -or (!$recover -and $upn -ine $lookup)) {
     throw 'Could not verify the selected Entra user. Check their UPN in this directory.'
 }
 $options = @{
     SubscriptionId=$sub; TenantId=[guid]$account.tenantId; ExpectedAccount=$account.user.name
     OperatorObjectId=[guid]$user.id; RegisterOperator=$true; SetupSignIn=$true; ManagedSignIn=$true
 }
-$choice = Read-Host 'Policy [1] Fresh, [2] Fresh with hourly backup, [3] Restore latest (default 1)'
+$choice = if ($recover) { '3' } else { Read-Host 'Policy [1] Fresh, [2] Fresh with hourly backup, [3] Restore latest (default 1)' }
 switch ($choice) {
     { $_ -in '','1' } { $policy = 'Fresh without backup' }
     '2' { $policy = 'Fresh with separate encrypted policy storage'; $file = 'BackupKeyFile' }
-    '3' { $policy = 'Restore latest policy at enrollment and reuse its storage'; $file = 'RestoreFrom' }
+    '3' { $policy = 'Restore latest policy for the original operator, Zentral revision and Mac only'; $file = 'RestoreFrom' }
     default { throw 'Choose 1, 2 or 3.' }
 }
 if ($choice -in '2','3') {
-    $path = (Read-Host 'Absolute recovery file path in a private folder outside Git').Trim()
+    $path = if ($recover) { $RecoveryFile }
+            else { (Read-Host 'Absolute recovery file path in a private folder outside Git').Trim() }
     if (![IO.Path]::IsPathFullyQualified($path)) { throw 'Supply an absolute recovery file path.' }
     $options[$file] = $path
     $policy += ' with a separate policy storage role and assignment'
@@ -68,8 +81,8 @@ Allow temporary public certificate validation, then dashboard access from $sourc
 Write-Host "$($plan.Origin)`n$summary"
 if ($WhatIfPreference) { return }
 if (!(Read-SetupChoice 'Create this server and start the dashboard')) { throw 'Setup cancelled before deployment.' }
-& $server @lab @options -Action Up -Confirm:$false | Out-Null
+& $server @lab @options -SourceCidr $source -Action Up -Confirm:$false | Out-Null
 & $server @lab -Action StartPortal -SourceCidr $source -Confirm:$false | Out-Null
 Write-Host "Sign in as $upn. Follow the next steps in zentral/README.md."
-Write-Host "To stop billing for VM compute from this folder, run pwsh -File ../experiments/vm/Invoke-SantaZentralServer.ps1 -EnvironmentName $name -Action Stop"
-if ($choice -eq '3') { Write-Host 'Restore is pending until enrollment completes.' }
+Write-Host "To stop VM compute billing, run pwsh -File `"$PSScriptRoot/Manage.ps1`" $name Stop"
+if ($choice -eq '3') { Write-Host "After sign-in, finish recovery with pwsh -File `"$PSScriptRoot/Manage.ps1`" $name Enroll" }
